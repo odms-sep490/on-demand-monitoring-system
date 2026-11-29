@@ -970,6 +970,7 @@ public class MissionService implements IMissionService {
         List<MissionStatus> activeStatuses = List.of(MissionStatus.values());
         return missionRepository.findByStaffIdAndStatusIn(staffId, activeStatuses)
                 .stream()
+                .filter(MissionRuntimeGate::isVisibleToStaff)
                 .sorted(java.util.Comparator.comparing(
                         Mission::getScheduledStartAt,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))

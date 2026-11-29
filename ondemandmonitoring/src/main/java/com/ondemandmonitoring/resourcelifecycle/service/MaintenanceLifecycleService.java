@@ -279,6 +279,27 @@ public class MaintenanceLifecycleService {
                 .orElse(false);
     }
 
+    /** Checkpoint a technician's direct completion; this does not fabricate an inspection result. */
+    @Transactional
+    public void completeFromTicket(String ticketId, String notes) {
+        cycleRepository.findByTicketId(ticketId).filter(cycle -> cycle.getCheckpointAt() == null).ifPresent(cycle -> {
+            Device device = deviceRepository.findById(cycle.getDeviceId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Device not found"));
+            DroneHealthResponse health = droneHealthService.evaluateDevice(device, null);
+            Instant now = Instant.now();
+            String actorId = userResolver.getCurrentUserId();
+            cycle.setWorkNotes(notes);
+            cycle.setCompletedBy(actorId);
+            cycle.setSubmittedAt(now);
+            cycle.setCheckpointAt(now);
+            cycle.setCheckpointSeconds(health.lifetimeActualSeconds() == null ? 0L : health.lifetimeActualSeconds());
+            cycle.setCheckpointCycles(health.lifetimeCycles());
+            cycleRepository.saveAndFlush(cycle);
+            auditService.record(actorId, "MAINTENANCE_COMPLETED_DIRECTLY", cycle.getId().toString(),
+                    Map.of("ticketId", ticketId), Map.of("checkpointAt", now.toString()), notes);
+        });
+    }
+
     @Transactional(readOnly = true)
     public boolean hasBlockingCycleForDevice(String deviceId) {
         return cycleRepository.existsByDeviceIdAndCheckpointAtIsNull(deviceId);

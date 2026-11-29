@@ -233,6 +233,18 @@ class MissionAuthorizationServiceTest {
     }
 
     @Test
+    void staffCannotReadDraftMissionEvenWhenAlreadyAssigned() {
+        assign(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.PLANNING);
+        mission.setStatus(MissionStatus.PLANNING);
+        assertThat(policy.canViewMission("mission-1")).isFalse();
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
+        mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.DRAFT);
+        assertThat(policy.canViewMission("mission-1")).isFalse();
+        mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+        assertThat(policy.canViewMission("mission-1")).isTrue();
+    }
+
+    @Test
     void staffCannotQueryAnotherStaffsMissions() {
         assertThat(policy.canViewStaffMissions("staff-1")).isTrue();
         assertThat(policy.canViewStaffMissions("staff-2")).isFalse();

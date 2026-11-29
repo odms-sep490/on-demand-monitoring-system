@@ -41,6 +41,10 @@ public class MaintenanceTicketService implements IMaintenanceTicketService {
     @Autowired(required = false)
     MaintenanceLifecycleService maintenanceLifecycleService;
 
+    @NonFinal
+    @Autowired
+    com.ondemandmonitoring.user.service.AuthenticatedUserResolver currentUser;
+
     @Override
     @Transactional(readOnly = true)
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN','STAFF')")
@@ -84,14 +88,54 @@ public class MaintenanceTicketService implements IMaintenanceTicketService {
     @Transactional
     @PreAuthorize("@maintenanceAuthorizationService.canResolveTicket(#id)")
     public MaintenanceTicketResponse resolveTicket(String id, ResolveMaintenanceTicketRequest request) {
-        MaintenanceTicket ticket = maintenanceTicketRepository.findById(id)
+        MaintenanceTicket ticket = maintenanceTicketRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Maintenance ticket not found: " + id));
-
-        // Prevent legacy resolve endpoint from bypassing the handover, report, and Manager acceptance workflow.
-        throw new ApiException(
-                HttpStatus.CONFLICT,
-                "Direct ticket resolution is disabled. Complete the maintenance handover, report, "
-                        + "and Manager return acceptance workflow for ticket " + ticket.getTicketCode() + ".");
+        User actor = currentUser.getCurrentUser();
+        if (!authorization.canResolveTicket(id) || (ticket.getAssignedStaff() != null
+                && !actor.getId().equals(ticket.getAssignedStaff().getId()))) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the responsible technician may update this ticket");
+        }
+        if (!"OPEN".equalsIgnoreCase(ticket.getStatus()) && !"IN_PROGRESS".equalsIgnoreCase(ticket.getStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "Maintenance ticket is already completed");
+        }
+        if (request.getResolutionNotes() == null || request.getResolutionNotes().isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Resolution notes are required");
+        }
+        DeviceStatus target = request.getNewDeviceStatus() == null ? DeviceStatus.AVAILABLE : request.getNewDeviceStatus();
+        if (!java.util.Set.of(DeviceStatus.AVAILABLE, DeviceStatus.IDLE_CHARGING, DeviceStatus.MAINTENANCE).contains(target)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Choose Available, Charging or Maintenance");
+        }
+        if (ticket.getDevice() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "Maintenance ticket has no device");
+        }
+        Device device = deviceRepository.findByIdForUpdate(ticket.getDevice().getId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Device not found"));
+        if (!java.util.Set.of(DeviceStatus.MAINTENANCE, DeviceStatus.OUT_OF_SERVICE, DeviceStatus.OFFLINE,
+                DeviceStatus.AVAILABLE, DeviceStatus.CHARGING, DeviceStatus.IDLE_CHARGING).contains(device.getStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT, "Device is reserved or in an active flight workflow");
+        }
+        boolean completed = target != DeviceStatus.MAINTENANCE;
+        if (completed && maintenanceTicketRepository.existsBlockingTicketForDevice(device.getId(), id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "Device still has another open maintenance ticket");
+        }
+        if (completed && maintenanceLifecycleService != null) {
+            maintenanceLifecycleService.completeFromTicket(id, request.getResolutionNotes().trim());
+            if (maintenanceLifecycleService.hasBlockingCycleForDevice(device.getId())) {
+                throw new ApiException(HttpStatus.CONFLICT, "Device still has another open maintenance cycle");
+            }
+        }
+        Instant now = Instant.now();
+        ticket.setAssignedStaff(actor);
+        ticket.setResolutionNotes(request.getResolutionNotes().trim());
+        ticket.setStatus(completed ? "RESOLVED" : "IN_PROGRESS");
+        ticket.setResolvedAt(completed ? now : null);
+        ticket.setWorkflowStage(completed
+                ? com.ondemandmonitoring.device.maintenance.enums.MaintenanceWorkflowStage.COMPLETED
+                : com.ondemandmonitoring.device.maintenance.enums.MaintenanceWorkflowStage.IN_MAINTENANCE);
+        ticket.setWorkflowUpdatedAt(now);
+        device.setStatus(target);
+        deviceRepository.save(device);
+        return mapToResponse(maintenanceTicketRepository.saveAndFlush(ticket));
     }
 
     private MaintenanceTicketResponse mapToResponse(MaintenanceTicket ticket) {

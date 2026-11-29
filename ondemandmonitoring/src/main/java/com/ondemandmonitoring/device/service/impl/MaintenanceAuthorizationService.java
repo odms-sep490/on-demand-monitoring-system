@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class MaintenanceAuthorizationService implements IMaintenanceAuthorizationService {
     private final MaintenanceTicketRepository tickets;
     private final AuthenticatedUserResolver currentUser;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ondemandmonitoring.device.maintenance.policy.TechnicalCapabilityResolver capability;
 
     @Override
     public boolean canManageTickets() {
@@ -32,6 +34,7 @@ public class MaintenanceAuthorizationService implements IMaintenanceAuthorizatio
         User user = currentUser.getCurrentUser();
         if (user.getRole().getCode() != RoleCode.STAFF) return false;
         return tickets.findById(id).map(ticket -> ticket.getAssignedStaff() != null
-                && user.getId().equals(ticket.getAssignedStaff().getId())).orElse(false);
+                ? user.getId().equals(ticket.getAssignedStaff().getId())
+                : capability.isQualifiedTechnical(user)).orElse(false);
     }
 }

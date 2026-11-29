@@ -317,6 +317,20 @@ class MissionServiceTest {
     }
 
     @Test
+    void staffListExcludesPlanningMissionsAndUnfinalizedPlans() {
+        Mission draft = buildMission("draft-hidden", MissionStatus.PLANNING);
+        Mission unpublished = buildMission("plan-hidden", MissionStatus.PENDING_CONFIRMATION);
+        unpublished.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.DRAFT);
+        Mission published = buildMission("published", MissionStatus.PENDING_CONFIRMATION);
+        when(missionRepository.findByStaffIdAndStatusIn(eq("staff-1"), anyList()))
+                .thenReturn(List.of(draft, unpublished, published));
+        assertThat(missionService.getByStaffId("staff-1")).hasSize(1);
+        verify(missionMapper, never()).toResponse(draft);
+        verify(missionMapper, never()).toResponse(unpublished);
+        verify(missionMapper).toResponse(published);
+    }
+
+    @Test
     void searchStaffMissionsMapsRepositoryPage() {
         Mission mission = new Mission();
         mission.setMissionCode("MS-001");

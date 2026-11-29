@@ -82,6 +82,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
         if (canManageMissions()) return true;
         User user = currentUser.getCurrentUser();
         if (!hasRole(user, RoleCode.STAFF)) return false;
+        if (!MissionRuntimeGate.isVisibleToStaff(mission.get())) return false;
         if (!ownAssignments(mission.get().getId(), user).isEmpty()) return true;
         return assignments.existsByMissionIdAndStaffId(mission.get().getId(), user.getId());
     }

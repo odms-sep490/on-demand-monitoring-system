@@ -6,6 +6,11 @@ import com.ondemandmonitoring.mission.domain.Mission;
 /** Structural metadata gate; runtime callers must additionally verify Assignment/Execution integrity. */
 public final class MissionRuntimeGate {
     private MissionRuntimeGate() {}
+    /** Draft resource assignments do not publish a Mission to its crew. */
+    public static boolean isVisibleToStaff(Mission mission) {
+        return mission.getStatus() != com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING
+                && isStructurallyFinalized(mission);
+    }
     public static boolean isStructurallyFinalized(Mission mission) {
         return mission.getOrder() != null
                 && mission.getOrder().getExecutionPlan().getStatus()

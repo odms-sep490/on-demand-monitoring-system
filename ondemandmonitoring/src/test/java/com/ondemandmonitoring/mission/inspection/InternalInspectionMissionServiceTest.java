@@ -115,8 +115,8 @@ class InternalInspectionMissionServiceTest {
         0L,
         UUID.fromString("00000000-0000-0000-0000-000000000002"),
         "Recapture fence",
-        Instant.parse("2026-11-15T01:00:00Z"),
-        Instant.parse("2026-11-15T02:00:00Z"));
+        Instant.parse("2026-11-22T01:00:00Z"),
+        Instant.parse("2026-11-22T02:00:00Z"));
   }
 
   @Test
@@ -208,9 +208,20 @@ class InternalInspectionMissionServiceTest {
     verify(activation, never()).activate(any());
   }
 
-  @Test
-  void finalizationUsesExistingActivationAndAdvancesPlanRevision() {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {6, 7, 8})
+  void finalizationUsesExistingActivationAndAdvancesPlanRevision(int days) {
     service.create("parent", "c", request());
+    var finalizedAt = Instant.parse("2026-11-14T00:00:00Z");
+    saved.setScheduledStartAt(finalizedAt.plus(Duration.ofDays(days)));
+    saved.setScheduledEndAt(saved.getScheduledStartAt().plusSeconds(3600));
+    var realActivation = new MissionPlanningActivationService(
+        mock(com.ondemandmonitoring.mission.service.IMissionChecklistMaterializationService.class),
+        mock(com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository.class),
+        mock(com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository.class),
+        Clock.fixed(finalizedAt, ZoneOffset.UTC));
+    doAnswer(invocation -> { realActivation.activate(invocation.getArgument(0)); return null; })
+        .when(activation).activate(saved);
     when(payment.isResourceAssignmentReady(saved)).thenReturn(true);
     when(assignments.get("child"))
         .thenReturn(
@@ -228,7 +239,16 @@ class InternalInspectionMissionServiceTest {
                         0L,
                         1,
                         com.ondemandmonitoring.order.enums.RequiredEvidenceType.IMAGE))));
+    if (days < 7) {
+      assertThatThrownBy(() -> service.finalizePlan("parent", "c", new ExecutionPlanFinalizeRequest(2L, true)))
+          .isInstanceOf(ApiException.class).extracting("errorCode")
+          .isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
+      assertThat(order.getExecutionPlan().getRevision()).isEqualTo(2);
+      verify(orders, never()).saveAndFlush(any());
+      return;
+    }
     service.finalizePlan("parent", "c", new ExecutionPlanFinalizeRequest(2L, true));
+    assertThat(saved.getPlanningFinalizedAt()).isEqualTo(finalizedAt);
     verify(activation).activate(saved);
     assertThat(order.getExecutionPlan().getRevision()).isEqualTo(3);
   }

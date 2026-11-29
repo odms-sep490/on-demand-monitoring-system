@@ -2,6 +2,12 @@
 -- psql -v ON_ERROR_STOP=1 -f verify_current_schema.sql
 -- No DDL, data writes, backfill or lifecycle commands.
 BEGIN READ ONLY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='missions' AND column_name='planning_finalized_at' AND data_type='timestamp with time zone') THEN
+        RAISE EXCEPTION 'Mission permit lead-time anchor is missing';
+    END IF;
+END $$;
 SET LOCAL search_path = public, pg_catalog;
 DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; BEGIN
     FOREACH actual IN ARRAY ARRAY['postgis','vector','btree_gist'] LOOP

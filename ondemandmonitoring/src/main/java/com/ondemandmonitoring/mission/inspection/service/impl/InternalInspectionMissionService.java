@@ -218,6 +218,7 @@ public class InternalInspectionMissionService implements IInternalInspectionMiss
             .toLocalDate()
             .equals(end.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate()))
       throw new ApiException(ErrorCode.INVALID_REQUEST);
+    ReworkFlightSchedulePolicy.requireLeadTime(start, Instant.now(clock));
   }
 
   private void audit(InspectionCorrection correction, String action, String note) {

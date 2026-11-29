@@ -805,4 +805,7 @@ CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox (
 CREATE INDEX IF NOT EXISTS ix_object_cleanup_ready ON public.object_cleanup_outbox(status,next_attempt_at,lease_until);
 CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention ON public.object_cleanup_outbox(status,completed_at);
 
+-- Permit lead-time anchor; existing finalized missions remain readable without a fabricated timestamp.
+ALTER TABLE public.missions ADD COLUMN IF NOT EXISTS planning_finalized_at timestamptz;
+
 COMMIT;

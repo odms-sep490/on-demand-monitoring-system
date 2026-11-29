@@ -208,13 +208,25 @@ public class QuoteService implements IQuoteService {
             ChecklistGuidanceContent content = ChecklistGuidanceContent.normalize(item.getCustomGuidance());
             return new ChecklistGuidanceSnapshot.Item(item.getId(), item.getChecklistRevision(), item.getGuidanceVersion(),
                     content.description(), content.executionSteps(), content.inputRequirements(), content.expectedOutputs());
-        }).toList());
+        }).toList(), items.stream().filter(item -> item.getChecklistRevision() == effectiveRevision(order))
+                .filter(item -> !com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.executable(item))
+                .sorted(Comparator.comparing(OrderChecklistItem::getId))
+                .map(item -> {
+                    com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.validate(item, item.getReviewStatus(),
+                            item.getManagerNote(), item.getDuplicateOfItem(), items.stream()
+                                    .filter(row -> row.getChecklistRevision() == effectiveRevision(order)).toList());
+                    var target = item.getDuplicateOfItem();
+                    return new ChecklistGuidanceSnapshot.Review(item.getId(), item.getContent(), item.getReviewStatus(),
+                            item.getManagerNote(), target == null ? null : target.getId(), target == null ? null : target.getContent());
+                }).toList());
     }
 
     private void requireGuidanceSnapshot(Order order, Quote quote, List<OrderChecklistItem> items) {
         List<OrderChecklistItem> custom = effectiveCustomItems(order, items);
         // Catalog-only legacy quotes have no custom guidance scope to rebuild.
-        if (custom.isEmpty() && quote.getChecklistGuidanceSnapshot() == null) return;
+        boolean hasExcluded = items.stream().filter(item -> item.getChecklistRevision() == effectiveRevision(order))
+                .anyMatch(item -> !com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.executable(item));
+        if (custom.isEmpty() && !hasExcluded && quote.getChecklistGuidanceSnapshot() == null) return;
         if (quote.getChecklistGuidanceSnapshot() == null)
             throw new ApiException(ErrorCode.QUOTE_GUIDANCE_SNAPSHOT_STALE, "Rebuild this quote to include custom guidance");
         List<String> missing = custom.stream().filter(item -> !item.isGuidanceReady())
@@ -243,6 +255,8 @@ public class QuoteService implements IQuoteService {
         if (item.getChecklistRevision() != effectiveOrderRev) {
             throw new ApiException(ErrorCode.STALE_PRICING_REVISION);
         }
+        if (request.status() != ChecklistReviewStatus.DUPLICATE && request.duplicateOfItemId() != null)
+            throw new ApiException(ErrorCode.CHECKLIST_DUPLICATE_TARGET_INVALID);
         if (item.getSourceType() == OrderChecklistSourceType.SERVICE_TEMPLATE) {
             if (request.status() != ChecklistReviewStatus.INCLUDED) {
                 throw new ApiException(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID,
@@ -267,10 +281,19 @@ public class QuoteService implements IQuoteService {
             throw new ApiException(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID,
                     "A rejection reason is required");
         }
+        var currentItems = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId).stream()
+                .filter(row -> row.getChecklistRevision() == effectiveOrderRev).toList();
+        var duplicateTarget = request.duplicateOfItemId() == null ? null
+                : currentItems.stream().filter(row -> request.duplicateOfItemId().equals(row.getId()))
+                    .findFirst().orElseThrow(() -> new ApiException(ErrorCode.CHECKLIST_DUPLICATE_TARGET_INVALID));
+        com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.validate(item, request.status(),
+                request.managerNote(), duplicateTarget, currentItems);
         String note = trimToNull(request.managerNote());
-        if (item.getReviewStatus() == request.status() && Objects.equals(item.getManagerNote(), note))
+        if (item.getReviewStatus() == request.status() && Objects.equals(item.getManagerNote(), note)
+                && Objects.equals(item.getDuplicateOfItem(), duplicateTarget))
             return guidanceResponse(order, item, isManager(currentUser.getCurrentUser()), null);
         supersedeQuotes(active);
+        item.setDuplicateOfItem(duplicateTarget);
         item.setReviewStatus(request.status());
         item.setManagerNote(note);
         if (request.status() == ChecklistReviewStatus.DUPLICATE) {

@@ -78,10 +78,17 @@ class QuoteServiceTest {
     }
 
     @Test void includedDuplicateAndRejectedItemsContributeZero() {
-        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(
-                item("included", ChecklistReviewStatus.INCLUDED), item("duplicate", ChecklistReviewStatus.DUPLICATE),
-                item("rejected", ChecklistReviewStatus.REJECTED)));
+        var original = item("included", ChecklistReviewStatus.INCLUDED);
+        var duplicate = item("duplicate", ChecklistReviewStatus.DUPLICATE); duplicate.setDuplicateOfItem(original);
+        var rejected = item("rejected", ChecklistReviewStatus.REJECTED); rejected.setManagerNote("Outside scope");
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(original, duplicate, rejected));
         var result = service.saveDraft("o1", request("5000000", "200000", "0", Map.of()));
+        assertThat(result.checklistGuidanceSnapshot().reviews()).hasSize(2);
+        duplicate.setDuplicateOfItem(null); rejected.setManagerNote("Changed later");
+        assertThat(result.checklistGuidanceSnapshot().reviews()).filteredOn(r -> r.status() == ChecklistReviewStatus.DUPLICATE)
+                .singleElement().satisfies(r -> assertThat(r.duplicateOfItemId()).isEqualTo("included"));
+        assertThat(result.checklistGuidanceSnapshot().reviews()).filteredOn(r -> r.status() == ChecklistReviewStatus.REJECTED)
+                .singleElement().satisfies(r -> assertThat(r.managerNote()).isEqualTo("Outside scope"));
         assertThat(result.additionalAmount()).isEqualByComparingTo("0");
         assertThat(result.totalAmount()).isEqualByComparingTo("5000000");
         assertThat(result.items()).allMatch(line -> line.type() == QuoteItemType.PACKAGE);
@@ -470,7 +477,7 @@ class QuoteServiceTest {
     }
 
     private OrderChecklistItem item(String id, ChecklistReviewStatus status) {
-        OrderChecklistItem item = new OrderChecklistItem(); item.setId(id); item.setContent(id); item.setReviewStatus(status); return item;
+        OrderChecklistItem item = new OrderChecklistItem(); item.setId(id); item.setContent(id); item.setOrder(order); item.setReviewStatus(status); return item;
     }
     @Test void editingAQuoteWithPreparedDocumentCreatesANewVersionAndPreservesTheOriginal() {
         Quote previous=new Quote();previous.setId("old");previous.setOrder(order);previous.setStatus(QuoteStatus.DRAFT);

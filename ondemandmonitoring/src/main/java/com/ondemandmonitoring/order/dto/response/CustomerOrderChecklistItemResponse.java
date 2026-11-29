@@ -32,6 +32,9 @@ public class CustomerOrderChecklistItemResponse {
     private int displayOrder;
     private OrderChecklistSourceType sourceType;
     private ChecklistReviewStatus reviewStatus;
+    private String duplicateOfItemId;
+    private String duplicateOfItemContent;
+    private String managerNote;
     private int evidencePolicyVersion;
     private int pricingSnapshotVersion;
     private int minimumEvidenceCount;

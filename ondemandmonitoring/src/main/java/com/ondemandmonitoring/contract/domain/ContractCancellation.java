@@ -13,7 +13,9 @@ import lombok.Setter;
     name = "ck_contract_cancellation_state",
     constraints =
         "deposit_paid >= 0 and ((status = 'REVIEW_REQUIRED' and responsibility = 'UNRESOLVED' and"
-            + " decided_at is null and decided_by is null) or (status <> 'REVIEW_REQUIRED' and"
+            + " decided_at is null and decided_by is null) or (status = 'NO_PAYMENT_DUE' and"
+            + " deposit_paid = 0 and responsibility = 'UNRESOLVED' and decided_at is not null"
+            + " and decided_by is not null) or (status <> 'REVIEW_REQUIRED' and"
             + " responsibility <> 'UNRESOLVED' and decided_at is not null and decided_by is not"
             + " null and basis is not null and length(trim(basis)) >= 10)) and (status <>"
             + " 'REFUND_REQUESTED' or (responsibility = 'SYSTEM' and deposit_paid > 0)) and (status"

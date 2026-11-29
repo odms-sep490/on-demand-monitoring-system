@@ -20,6 +20,12 @@ public class ContractCancellationController {
     return ApiResponse.ok(service.get(orderId));
   }
 
+  @GetMapping("/context")
+  @PreAuthorize("hasRole('MANAGER')")
+  public ApiResponse<ContractCancellationContext> context(@PathVariable String orderId) {
+    return ApiResponse.ok(service.context(orderId));
+  }
+
   @PostMapping
   @PreAuthorize("hasRole('MANAGER')")
   public ApiResponse<ContractCancellationResponse> request(

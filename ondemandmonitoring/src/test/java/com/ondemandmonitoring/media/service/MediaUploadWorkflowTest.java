@@ -47,11 +47,14 @@ class MediaUploadWorkflowTest {
             mock(com.ondemandmonitoring.mission.service.IMissionAuthorizationService.class);
     private final MissionMediaAccessServiceImpl missionAccess = new MissionMediaAccessServiceImpl(
             missions, deviceAssignments, userResolver, authorization);
+    private final com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository corrections =
+            mock(com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository.class);
     private final MediaUploadServiceImpl service = new MediaUploadServiceImpl(missionAccess, devices,
             media, attempts, manualTasks,
             new com.ondemandmonitoring.media.service.impl.ManualUploadTaskServiceImpl(manualTasks),
             audit, storage, userResolver, mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class),
-            new com.ondemandmonitoring.media.policy.MediaUploadPolicy());
+            new com.ondemandmonitoring.media.policy.MediaUploadPolicy(),
+            new com.ondemandmonitoring.media.policy.MediaDossierUploadPolicy(corrections, authorization));
 
     @BeforeEach
     void setUp() {
@@ -245,8 +248,9 @@ class MediaUploadWorkflowTest {
         verify(media, never()).saveAndFlush(any());
     }
 
-    @Test
-    void staffCanCreateDroneCaptureFromFileAfterFlightWithoutManualTaskAndRecordTransportChannel() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void staffCanCreateDroneCaptureFromFileAfterFlightWithoutManualTaskAndRecordTransportChannel(boolean dossier) {
         Mission mission = missions.findById("mission-id").orElseThrow();
         Instant now = Instant.now();
         mission.setStatus(MissionStatus.COMPLETED);
@@ -254,6 +258,17 @@ class MediaUploadWorkflowTest {
         mission.setActualEndAt(now.minusSeconds(300));
         var request = request("IMAGE", "image/jpeg");
         request.setCapturedAt(now.minusSeconds(600));
+        if (dossier) {
+            mission.setActualStartAt(now.minusSeconds(86400));
+            mission.setActualEndAt(now.minusSeconds(86000));
+            request.setInspectionCorrectionId("correction");
+            var correction = new com.ondemandmonitoring.mission.inspection.domain.InspectionCorrection();
+            correction.setMission(mission);
+            correction.setStatus(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.OPEN);
+            correction.setMode(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT);
+            when(corrections.findById("correction")).thenReturn(Optional.of(correction));
+            when(authorization.canAttachChecklistEvidence("mission-id")).thenReturn(true);
+        }
         request.setSourceType("DRONE_CAMERA");
         request.setCaptureTimeSource("METADATA");
         request.setCaptureTimeZone("+07:00");
@@ -275,6 +290,7 @@ class MediaUploadWorkflowTest {
         var asset = org.mockito.ArgumentCaptor.forClass(MediaAsset.class);
         verify(media).saveAndFlush(asset.capture());
         assertThat(asset.getValue().getSourceType()).isEqualTo("DRONE_CAMERA");
+        assertThat(asset.getValue().getInspectionCorrectionId()).isEqualTo(dossier ? "correction" : null);
         assertThat(asset.getValue().getCaptureTimeSource()).isEqualTo("METADATA");
         assertThat(asset.getValue().getCaptureTimeZone()).isEqualTo("+07:00");
         assertThat(asset.getValue().getCaptureTimeConfirmedBy()).isEqualTo(userResolver.getCurrentUserId());
@@ -389,6 +405,40 @@ class MediaUploadWorkflowTest {
         assertThatThrownBy(() -> service.prepareStaffFile("mission-id",request)).isInstanceOfSatisfying(ApiException.class,e ->
             assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.MEDIA_DUPLICATE_CONTENT));
         verify(media,never()).saveAndFlush(any());verify(storage,never()).createPresignedPutUrl(any(),any(),anyLong(),any());verify(storage,never()).createMultipartUpload(any(),any(),any());
+    }
+
+    @Test void staffImportRejectsInvalidAndFutureDeclaredTimesBeforeCreatingStorage() {
+        for (var time : List.of(Instant.parse("1999-12-31T23:59:59Z"), Instant.now().plusSeconds(600))) {
+            var request = newStaffIntentRequest(); request.setCapturedAt(time);
+            assertThatThrownBy(() -> service.prepareStaffFile("mission-id", request)).isInstanceOf(ApiException.class);
+        }
+        verifyNoInteractions(storage); verify(media, never()).saveAndFlush(any());
+    }
+
+    @Test void closingDossierRequestPreventsFurtherUploadAcknowledgementOrRetry() {
+        var mission = missions.findById("mission-id").orElseThrow();
+        var correction = new com.ondemandmonitoring.mission.inspection.domain.InspectionCorrection();
+        correction.setMission(mission);
+        correction.setMode(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT);
+        correction.setStatus(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.SUBMITTED);
+        when(corrections.findById("correction")).thenReturn(Optional.of(correction));
+        when(authorization.canAttachChecklistEvidence("mission-id")).thenReturn(true);
+        var asset = new MediaAsset(); asset.setId("asset"); asset.setMission(mission);
+        asset.setInspectionCorrectionId("correction"); asset.setMediaStatus(MediaStatus.UPLOAD_PENDING);
+        when(media.findById("asset")).thenReturn(Optional.of(asset));
+        assertThatThrownBy(() -> service.markUploaded("asset", "attempt")).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.retry("asset", false)).isInstanceOf(ApiException.class);
+        verifyNoInteractions(storage, attempts);
+    }
+
+    @Test void uploadIntentCannotSwitchFromDossierToFlightContext() {
+        var request = newStaffIntentRequest();
+        var asset = new MediaAsset(); asset.setInspectionCorrectionId("original-correction");
+        when(media.findByMissionIdAndDeviceIdAndLocalMediaId("mission-id", "device-id", request.getLocalMediaId()))
+                .thenReturn(Optional.of(asset));
+        assertThatThrownBy(() -> service.prepareStaffFile("mission-id", request)).isInstanceOfSatisfying(ApiException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.MEDIA_IDEMPOTENCY_CONFLICT));
+        verifyNoInteractions(storage); verify(media, never()).saveAndFlush(any());
     }
 
 }

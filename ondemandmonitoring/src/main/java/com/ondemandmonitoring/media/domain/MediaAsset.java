@@ -142,6 +142,10 @@ public class MediaAsset extends BaseEntity {
     @Setter(AccessLevel.NONE)
     MediaDerivative derivative = new MediaDerivative(this);
 
+    public String getInspectionCorrectionId() { return captureMetadata == null ? null : captureMetadata.getInspectionCorrectionId(); }
+
+    public void setInspectionCorrectionId(String value) { ensureMediaCaptureMetadata().setInspectionCorrectionId(value); }
+
     public String getCaptureTimeSource() { return captureMetadata == null ? null : captureMetadata.getCaptureTimeSource(); }
 
     public void setCaptureTimeSource(String value) { ensureMediaCaptureMetadata().setCaptureTimeSource(value); }

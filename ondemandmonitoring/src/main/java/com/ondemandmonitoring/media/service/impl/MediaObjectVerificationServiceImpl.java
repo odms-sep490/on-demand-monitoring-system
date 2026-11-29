@@ -100,8 +100,8 @@ public class MediaObjectVerificationServiceImpl implements IMediaObjectVerificat
         if (mission == null) return "Mission capture window is unavailable";
         var start = mission.getActualStartAt() != null ? mission.getActualStartAt() : mission.getScheduledStartAt();
         var end = mission.getActualEndAt() != null ? mission.getActualEndAt() : mission.getScheduledEndAt();
-        if (start == null || end == null || !end.isAfter(start)
-                || instant.isBefore(start.minusSeconds(1800)) || instant.isAfter(end.plusSeconds(1800)))
+        if (asset.getInspectionCorrectionId() == null && (start == null || end == null || !end.isAfter(start)
+                || instant.isBefore(start.minusSeconds(1800)) || instant.isAfter(end.plusSeconds(1800))))
             return "Capture metadata time is outside this Mission's flight window";
         if (Math.abs(java.time.Duration.between(asset.getCapturedAt(), instant).getSeconds()) > 2 && !confirmed)
             return "Capture metadata differs from declared time; confirm the correction and provide a reason";

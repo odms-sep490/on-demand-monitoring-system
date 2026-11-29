@@ -214,6 +214,7 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         RAISE EXCEPTION 'Media upload channel constraint missing';
     END IF;
     FOR meta IN SELECT * FROM (VALUES
+        ('media_capture_metadata','inspection_correction_id','character varying(255)'),
         ('media_capture_metadata','capture_time_source','character varying(30)'),
         ('media_capture_metadata','capture_time_zone','character varying(40)'),
         ('media_capture_metadata','metadata_captured_at','timestamp with time zone'),
@@ -254,6 +255,11 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_derivatives'::regclass
         AND conname='ck_media_derivative_state' AND convalidated) THEN
         RAISE EXCEPTION 'Media detail invariant checks missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass
+        AND conname='fk_capture_metadata_correction' AND contype='f'
+        AND confrelid='public.mission_inspection_corrections'::regclass AND convalidated) THEN
+        RAISE EXCEPTION 'Media dossier upload context FK missing';
     END IF;
     IF EXISTS (SELECT 1 FROM drone_media m LEFT JOIN media_derivatives d ON d.media_id=m.id WHERE d.media_id IS NULL) THEN
         RAISE EXCEPTION 'Media detail invariant violated: every media asset must own a derivative row';

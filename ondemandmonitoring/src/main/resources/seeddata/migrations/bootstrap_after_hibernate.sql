@@ -664,6 +664,18 @@ CREATE INDEX IF NOT EXISTS ix_review_evidence_source
 CREATE INDEX IF NOT EXISTS ix_review_evidence_replaced
     ON result_review_round_evidence(supersedes_round_evidence_id) WHERE supersedes_round_evidence_id IS NOT NULL;
 
+-- Upload policy context is immutable once the upload is authorized. Hibernate supplies the column.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass AND conname='fk_capture_metadata_correction') THEN
+        ALTER TABLE public.media_capture_metadata ADD CONSTRAINT fk_capture_metadata_correction
+            FOREIGN KEY (inspection_correction_id) REFERENCES public.mission_inspection_corrections(id);
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS ix_capture_metadata_correction
+    ON public.media_capture_metadata(inspection_correction_id, media_id)
+    WHERE inspection_correction_id IS NOT NULL;
+
 -- Media details: tables, columns and shared PK/FK are created by current JPA.
 -- Bootstrap supplies checks absent from mapping and the PostgreSQL partial queue index.
 DO $$ BEGIN

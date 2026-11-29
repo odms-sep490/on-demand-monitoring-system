@@ -115,6 +115,31 @@ class InspectionCorrectionControllerTest {
     verifyNoInteractions(planning);
   }
 
+
+  @Test void inspectorReturnAcceptsTheSelectedMethodInTheHttpContract() throws Exception {
+    when(authorization.canAssessMonitoringChecklist("m")).thenReturn(true);
+    mvc.perform(post("/api/missions/m/inspection-corrections/c/return")
+        .with(user("inspector").roles("STAFF"))
+        .contentType("application/json").content("""
+          {"expectedVersion":2,"reviewToken":"token","note":"Still blurred","mode":"SUPPLEMENTAL_FLIGHT",
+           "items":[{"executionId":"bad","expectedVersion":3,"reason":"Still blurred","mediaIds":["media"]}]}
+          """))
+        .andExpect(status().isOk());
+    verify(service).returnToStaff(eq("m"), eq("c"), argThat(r ->
+        r.mode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT
+            && r.items().size() == 1 && r.items().getFirst().executionId().equals("bad")));
+  }
+  @Test void unknownReturnMethodIsRejectedBeforeReachingTheService() throws Exception {
+    when(authorization.canAssessMonitoringChecklist("m")).thenReturn(true);
+    mvc.perform(post("/api/missions/m/inspection-corrections/c/return")
+        .with(user("inspector").roles("STAFF"))
+        .contentType("application/json").content("""
+          {"expectedVersion":2,"reviewToken":"token","note":"Still blurred","mode":"UNKNOWN"}
+          """))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(service);
+  }
+
   @Test
   void invalidDecisionDoesNotReachService() throws Exception {
     when(authorization.canAssessMonitoringChecklist("m")).thenReturn(true);

@@ -34,6 +34,10 @@ public class InspectionCorrectionEvent extends BaseEntity {
   @Column(name = "occurred_at", nullable = false, updatable = false)
   private Instant occurredAt;
 
+  @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+  @Column(name = "rejection_snapshot", updatable = false, columnDefinition = "jsonb")
+  private java.util.List<InspectionRejectionSnapshot.Entry> rejectionSnapshot;
+
   @Column(updatable = false, length = 2000)
   private String note;
 }

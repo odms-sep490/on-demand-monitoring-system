@@ -48,6 +48,7 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
   private com.ondemandmonitoring.mission.service.impl.ChecklistEvidencePolicy evidenceEligibility;
   private final com.ondemandmonitoring.order.service.IOrderExecutionCompletionPolicy aggregate;
   private final InspectionCorrectionPolicy correctionPolicy;
+  private final com.ondemandmonitoring.media.repository.MediaAssetRepository media;
   @org.springframework.beans.factory.annotation.Autowired
   @org.springframework.context.annotation.Lazy
   private IMissionResultService resultWorkflow;
@@ -152,6 +153,7 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     if (!failed.equals(requested.keySet()))
       throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
           "Request correction for every failed checklist and exclude compliant or unassessed checklists");
+    var snapshots = new HashMap<String, com.ondemandmonitoring.mission.inspection.domain.InspectionRejectionSnapshot>();
     for (var entry : requested.values()) {
       var execution = actual.get(entry.executionId());
       if (frozen.containsKey(entry.executionId()))
@@ -167,8 +169,9 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
               .filter(e -> e.getMissionChecklistExecution().getId().equals(execution.getId()))
               .map(e -> e.getMediaAsset().getId())
               .collect(java.util.stream.Collectors.toSet());
-      if (!mediaIds.containsAll(entry.mediaIds()))
-        throw new ApiException(ErrorCode.EVIDENCE_NOT_FOUND);
+      if (!mediaIds.containsAll(entry.mediaIds())) throw new ApiException(ErrorCode.EVIDENCE_NOT_FOUND);
+      boolean requireSelection = request.mode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT || !mediaIds.isEmpty();
+      snapshots.put(entry.executionId(), InspectionReplacementPolicy.snapshot(entry.executionId(), entry.reason(), entry.mediaIds(), links, requireSelection));
     }
     var correction = new InspectionCorrection();
     correction.setMission(mission);
@@ -186,6 +189,7 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
       row.setRequestedExecutionVersion(entry.expectedVersion());
       row.setContentSnapshot(row.getExecution().getOrderChecklistItem().getContent());
       row.setReason(entry.reason().trim());
+      row.setRejectionSnapshot(snapshots.get(entry.executionId()));
       row.setMediaIds(List.copyOf(new TreeSet<>(entry.mediaIds())));
       items.save(row);
     }
@@ -211,7 +215,8 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
       correctionPolicy.acceptedSupplement(correction);
     else
       for (var item : items.findItems(id))
-        if (!evidencePolicy.ready(item.getExecution(), evidencePolicy.active(missionId), false))
+        if (!evidencePolicy.ready(item.getExecution(), evidencePolicy.active(missionId), false)
+            || !evidencePolicy.evidenceRequirementsSatisfied(item.getExecution(), evidencePolicy.active(missionId), false))
           throw new ApiException(ErrorCode.CHECKLIST_NOT_READY);
     var activeLinks = evidencePolicy.active(missionId);
     if (correction.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT
@@ -219,6 +224,14 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
             .filter(l -> i.getExecution().getId().equals(l.getMissionChecklistExecution().getId())))
             .anyMatch(l -> evidenceEligibility.ineligibilityReason(l.getMediaAsset(), false) != null))
       throw new ApiException(ErrorCode.CHECKLIST_NOT_READY);
+    if (correction.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT) {
+      var replacements = new HashSet<>(replacementMediaIds(correction));
+      boolean missingNewEvidence = items.findItems(id).stream()
+          .filter(item -> item.getExecution().getAssessmentStatus() != ChecklistAssessmentStatus.COMPLIANT)
+          .anyMatch(item -> !InspectionReplacementPolicy.progress(item, activeLinks, replacements, evidenceEligibility).ready());
+      if (missingNewEvidence) throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
+          "Replace every failed image/video with enough distinct new validated files and detach the failed evidence");
+    }
     submissions.capture(mission, "correction:" + id + ":" + correction.getVersion(), id);
     // Only failed work is reassessed. Preserve accepted checklist decisions and their delivery selections.
     if (correction.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT) {
@@ -258,10 +271,8 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     if (!failed.isEmpty()) {
       if (failed.stream().anyMatch(item -> item.getExecution().getAssessmentNote() == null
           || item.getExecution().getAssessmentNote().isBlank())) return;
-      correction.setStatus(InspectionCorrectionStatus.OPEN);
-      corrections.saveAndFlush(correction);
-      event(correction, "RETURNED", failed.stream().map(item ->
-          item.getExecution().getAssessmentNote()).collect(java.util.stream.Collectors.joining("\n")));
+      // A failed reinspection needs an explicit, versioned selection of rejected files.
+      // Never reopen automatically from checklist assessment alone.
       return;
     }
     var links = evidencePolicy.active(missionId);
@@ -310,9 +321,43 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     if (correction.getStatus() != InspectionCorrectionStatus.SUBMITTED) throw conflict();
     if (correction.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT)
       throw new ApiException(ErrorCode.INVALID_REQUEST, "Supplemental checklist acceptance belongs to its assigned Inspector");
+    var nextMode = decision.mode() == null
+        ? com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT : decision.mode();
+    boolean flight = nextMode == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT;
+    if (flight && mission.getInspectionCorrection() != null)
+      throw new ApiException(ErrorCode.INVALID_REQUEST, "Nested internal correction missions are not supported");
+    var currentItems = items.findItems(id);
+    var failedItems = currentItems.stream().filter(item -> item.getExecution().getAssessmentStatus() == ChecklistAssessmentStatus.NON_COMPLIANT).toList();
+    if (currentItems.stream().anyMatch(item -> item.getExecution().getAssessmentStatus() == ChecklistAssessmentStatus.NOT_ASSESSED)
+        || failedItems.isEmpty() || decision.items() == null || decision.items().size() != failedItems.size()) throw invalid();
+    var updates = new HashMap<String, com.ondemandmonitoring.mission.inspection.dto.request.InspectionCorrectionRequest.Item>();
+    for (var update : decision.items()) {
+      if (update == null || update.executionId() == null || update.expectedVersion() == null || update.reason() == null
+          || update.reason().isBlank() || update.reason().length() > 2000 || update.mediaIds() == null
+          || (!flight && update.mediaIds().isEmpty()) || update.mediaIds().size() > 100
+          || update.mediaIds().stream().anyMatch(value -> value == null || value.isBlank())
+          || new HashSet<>(update.mediaIds()).size() != update.mediaIds().size()
+          || updates.put(update.executionId(), update) != null) throw invalid();
+    }
+    var activeLinks = evidence.findActiveByMissionId(missionId);
+    for (var item : failedItems) {
+      var update = updates.remove(item.getExecution().getId());
+      if (update == null) throw invalid();
+      if (!update.expectedVersion().equals(item.getExecution().getVersion())) throw new ApiException(ErrorCode.CONCURRENT_UPDATE);
+      boolean selectionRequired = !flight || activeLinks.stream().anyMatch(link -> link.getDetachedAt() == null
+          && item.getExecution().getId().equals(link.getMissionChecklistExecution().getId()));
+      item.setRejectionSnapshot(InspectionReplacementPolicy.snapshot(item.getExecution().getId(), update.reason(), update.mediaIds(), activeLinks, selectionRequired));
+    }
+    if (!updates.isEmpty()) throw invalid();
+    items.flush();
+    correction.setMode(nextMode);
     correction.setStatus(InspectionCorrectionStatus.OPEN);
     corrections.saveAndFlush(correction);
     event(correction, "RETURNED", decision.note().trim());
+    if (flight) {
+      event(correction, "FLIGHT_REQUIRED", decision.note().trim());
+      draftMissions.ensureDraft(missionId, id, false);
+    }
     return response(correction);
   }
 
@@ -433,13 +478,27 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     event.setCorrection(correction);
     event.setSequenceNumber(Math.incrementExact(events.countByCorrection_Id(correction.getId())));
     event.setAction(action);
+    if ("REQUESTED".equals(action) || "RETURNED".equals(action)) event.setRejectionSnapshot(items.findItems(correction.getId()).stream()
+        .map(item -> new com.ondemandmonitoring.mission.inspection.domain.InspectionRejectionSnapshot.Entry(item.getExecution().getId(), item.getRejectionSnapshot())).toList());
     event.setActor(users.getCurrentUserId());
     event.setOccurredAt(Instant.now(clock));
     event.setNote(note);
     events.saveAndFlush(event);
   }
 
+  private List<String> replacementMediaIds(InspectionCorrection row) {
+    if (row.getMode() != com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT)
+      return List.of();
+    Instant since = events.findByCorrection_IdOrderBySequenceNumberAsc(row.getId()).stream()
+        .filter(event -> "RETURNED".equals(event.getAction()))
+        .map(InspectionCorrectionEvent::getOccurredAt)
+        .max(Comparator.naturalOrder()).orElse(row.getRequestedAt());
+    return media.findValidatedCorrectionUploadIds(row.getMission().getId(), row.getId(), since);
+  }
+
   private InspectionCorrectionResponse response(InspectionCorrection row) {
+    var newIds = new HashSet<>(replacementMediaIds(row));
+    var activeLinks = evidencePolicy.active(row.getMission().getId());
     return new InspectionCorrectionResponse(
         row.getId(),
         row.getMission().getId(),
@@ -455,10 +514,18 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
         row.getSupplementalMission() == null
             ? null
             : row.getSupplementalMission().getStatus().name(),
-        items.findItems(row.getId()).stream().map(mapper::item).toList(),
+        items.findItems(row.getId()).stream().map(item -> {
+          var mapped = mapper.item(item); var snapshot = item.getRejectionSnapshot();
+          var progress = row.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT
+              ? InspectionReplacementPolicy.progress(item, activeLinks, newIds, evidenceEligibility) : null;
+          return new InspectionCorrectionResponse.Item(mapped.executionId(), mapped.orderChecklistItemId(), mapped.content(),
+              mapped.requestedExecutionVersion(), snapshot == null ? mapped.reason() : snapshot.reason(),
+              snapshot == null ? mapped.mediaIds() : snapshot.files().stream().map(com.ondemandmonitoring.mission.inspection.domain.InspectionRejectionSnapshot.File::mediaId).toList(), progress);
+        }).toList(),
         events.findByCorrection_IdOrderBySequenceNumberAsc(row.getId()).stream()
             .map(mapper::event)
-            .toList());
+            .toList(),
+        List.copyOf(newIds));
   }
 
   private String reviewToken(InspectionCorrection row) {

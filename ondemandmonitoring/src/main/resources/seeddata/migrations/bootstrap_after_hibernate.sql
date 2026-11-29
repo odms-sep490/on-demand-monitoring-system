@@ -664,6 +664,13 @@ CREATE INDEX IF NOT EXISTS ix_review_evidence_source
 CREATE INDEX IF NOT EXISTS ix_review_evidence_replaced
     ON result_review_round_evidence(supersedes_round_evidence_id) WHERE supersedes_round_evidence_id IS NOT NULL;
 
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.mission_inspection_correction_items'::regclass AND conname='ck_inspection_rejection_snapshot') THEN
+        ALTER TABLE public.mission_inspection_correction_items ADD CONSTRAINT ck_inspection_rejection_snapshot
+            CHECK (rejection_snapshot IS NULL OR (jsonb_typeof(rejection_snapshot) = 'object' AND rejection_snapshot ? 'files' AND jsonb_typeof(rejection_snapshot->'files') = 'array'));
+    END IF;
+END $$;
+
 -- Upload policy context is immutable once the upload is authorized. Hibernate supplies the column.
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass AND conname='fk_capture_metadata_correction') THEN

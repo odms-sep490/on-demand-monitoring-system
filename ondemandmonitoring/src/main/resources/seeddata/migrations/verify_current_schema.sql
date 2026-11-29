@@ -214,6 +214,8 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         RAISE EXCEPTION 'Media upload channel constraint missing';
     END IF;
     FOR meta IN SELECT * FROM (VALUES
+        ('mission_inspection_correction_items','rejection_snapshot','jsonb'),
+        ('mission_inspection_correction_events','rejection_snapshot','jsonb'),
         ('media_capture_metadata','inspection_correction_id','character varying(255)'),
         ('media_capture_metadata','capture_time_source','character varying(30)'),
         ('media_capture_metadata','capture_time_zone','character varying(40)'),

@@ -101,6 +101,44 @@ class RuleBasedPricingEngineTest {
         assertThat(result.systemCalculatedAmount()).isEqualByComparingTo(expected);
     }
 
+    @Test void rejectedCustomChecklistsDoNotChangeThePriceOfAnAcceptedCatalogChecklist() {
+        Order order = order("0");
+        var geometry = new GeometryFactory();
+        order.setTargetArea(geometry.createPolygon(new Coordinate[] {
+                new Coordinate(0, 0), new Coordinate(0.001, 0), new Coordinate(0.001, 0.001),
+                new Coordinate(0, 0.001), new Coordinate(0, 0)
+        }));
+        OrderChecklistItem accepted = new OrderChecklistItem();
+        accepted.setId("accepted");
+        accepted.setSourceType(OrderChecklistSourceType.CUSTOMER_SELECTED);
+        accepted.setReviewStatus(ChecklistReviewStatus.ADDITIONAL);
+        accepted.setPricingSnapshotVersion(2);
+        accepted.setContent("Accepted catalog checklist");
+        accepted.setBasePriceSnapshot(new BigDecimal("1000000"));
+        ChecklistDefinition definition = new ChecklistDefinition();
+        definition.setId("catalog");
+        definition.setStandardAreaM2(new BigDecimal("100"));
+        accepted.setSourceChecklist(definition);
+
+        OrderChecklistItem rejected = new OrderChecklistItem();
+        rejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        rejected.setReviewStatus(ChecklistReviewStatus.REJECTED);
+        rejected.setPricingSnapshotVersion(1);
+        rejected.setManagerQuoteRequired(true);
+        OrderChecklistItem alsoRejected = new OrderChecklistItem();
+        alsoRejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        alsoRejected.setReviewStatus(ChecklistReviewStatus.REJECTED);
+        alsoRejected.setPricingSnapshotVersion(1);
+        alsoRejected.setManagerQuoteRequired(true);
+
+        var acceptedOnly = engine.calculate(order, List.of(accepted));
+        var mixed = engine.calculate(order, List.of(accepted, rejected, alsoRejected));
+
+        assertThat(mixed.customWork()).isFalse();
+        assertThat(mixed.systemCalculatedAmount()).isEqualByComparingTo(acceptedOnly.systemCalculatedAmount());
+        assertThat(mixed.items()).extracting(item -> item.orderChecklistItemId()).containsOnly("accepted");
+    }
+
     private PricingPolicy policy() { PricingPolicy p = new PricingPolicy(); p.setId("p1"); p.setPolicyVersion(3); p.setStatus(PricingPolicyStatus.ACTIVE); p.setCurrency("VND"); return p; }
     private Order order(String price) { var service = new com.ondemandmonitoring.service.domain.Service(); service.setName("Inspection"); service.setBasePrice(new BigDecimal(price)); Order o = new Order(); o.setId("o1"); o.setService(service); return o; }
     private PricingRule fixed(PricingCategory c, String key, String text, String amount, int priority) { PricingRule r = base(c, key, text, PricingCalculationType.FIXED, priority); r.setFixedAmount(new BigDecimal(amount)); return r; }

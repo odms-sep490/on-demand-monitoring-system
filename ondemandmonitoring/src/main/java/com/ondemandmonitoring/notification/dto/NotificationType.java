@@ -1,6 +1,7 @@
 package com.ondemandmonitoring.notification.dto;
 
 public enum NotificationType {
+    MANAGER_MISSION_ACTION_REQUIRED,
     ORDER_CONTRACT_ISSUED,
     ORDER_CONTRACT_SUBMITTED,
     ORDER_CONTRACT_CHANGES_REQUESTED,

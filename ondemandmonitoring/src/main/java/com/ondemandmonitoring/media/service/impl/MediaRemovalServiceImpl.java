@@ -51,8 +51,14 @@ public class MediaRemovalServiceImpl implements IMediaRemovalService {
             throw new ApiException(ErrorCode.CONCURRENT_UPDATE);
         }
         var first = attempts.findFirstByMediaIdOrderByAttemptNumberAsc(mediaId);
-        if (first.isEmpty() || first.get().getUploadChannel() != MediaUploadChannel.STAFF_FILE) {
-            throw new ApiException(ErrorCode.MEDIA_EVIDENCE_PROTECTED, "Chỉ được gỡ media được tạo từ file upload thủ công.");
+        if (first.isEmpty() || (first.get().getUploadChannel() != MediaUploadChannel.STAFF_FILE
+                && first.get().getUploadChannel() != MediaUploadChannel.FLIGHT_CONTROLLER)) {
+            throw new ApiException(ErrorCode.MEDIA_EVIDENCE_PROTECTED, "Media không thuộc luồng tải lên của nhiệm vụ.");
+        }
+        if (asset.getMediaStatus() != MediaStatus.AVAILABLE
+                && asset.getMediaStatus() != MediaStatus.PENDING_MANAGER_APPROVAL
+                && asset.getMediaStatus() != MediaStatus.REJECTED) {
+            throw new ApiException(ErrorCode.MEDIA_EVIDENCE_PROTECTED, "Chỉ được gỡ media đã tải lên và xác thực xong.");
         }
         if (asset.isPreviewSelected() || guard.hasEvidenceOrResultReferences(mediaId)
                 || publishedEvidence.existsByMediaAsset_Id(mediaId)) {

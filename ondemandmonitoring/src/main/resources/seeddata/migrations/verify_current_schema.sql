@@ -2,6 +2,12 @@
 -- psql -v ON_ERROR_STOP=1 -f verify_current_schema.sql
 -- No DDL, data writes, backfill or lifecycle commands.
 BEGIN READ ONLY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='missions' AND column_name='planning_finalized_at' AND data_type='timestamp with time zone') THEN
+        RAISE EXCEPTION 'Mission permit lead-time anchor is missing';
+    END IF;
+END $$;
 SET LOCAL search_path = public, pg_catalog;
 DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; BEGIN
     FOREACH actual IN ARRAY ARRAY['postgis','vector','btree_gist'] LOOP
@@ -214,6 +220,9 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         RAISE EXCEPTION 'Media upload channel constraint missing';
     END IF;
     FOR meta IN SELECT * FROM (VALUES
+        ('mission_inspection_correction_items','rejection_snapshot','jsonb'),
+        ('mission_inspection_correction_events','rejection_snapshot','jsonb'),
+        ('media_capture_metadata','inspection_correction_id','character varying(255)'),
         ('media_capture_metadata','capture_time_source','character varying(30)'),
         ('media_capture_metadata','capture_time_zone','character varying(40)'),
         ('media_capture_metadata','metadata_captured_at','timestamp with time zone'),
@@ -254,6 +263,11 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_derivatives'::regclass
         AND conname='ck_media_derivative_state' AND convalidated) THEN
         RAISE EXCEPTION 'Media detail invariant checks missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass
+        AND conname='fk_capture_metadata_correction' AND contype='f'
+        AND confrelid='public.mission_inspection_corrections'::regclass AND convalidated) THEN
+        RAISE EXCEPTION 'Media dossier upload context FK missing';
     END IF;
     IF EXISTS (SELECT 1 FROM drone_media m LEFT JOIN media_derivatives d ON d.media_id=m.id WHERE d.media_id IS NULL) THEN
         RAISE EXCEPTION 'Media detail invariant violated: every media asset must own a derivative row';

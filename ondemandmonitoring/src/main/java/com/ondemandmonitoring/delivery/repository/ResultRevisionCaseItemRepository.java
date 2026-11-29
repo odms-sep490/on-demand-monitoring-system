@@ -12,6 +12,9 @@ import java.util.Optional;
 import java.util.Collection;
 
 public interface ResultRevisionCaseItemRepository extends JpaRepository<ResultRevisionCaseItem, String> {
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"resultRevisionCase", "resultRevisionCase.order"})
+    List<ResultRevisionCaseItem> findByResultRevisionCaseActiveTrueAndStatusInOrderByUpdatedAtDesc(
+        Collection<com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus> statuses);
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"orderChecklistItem"})
     List<ResultRevisionCaseItem> findByResultRevisionCaseIdOrderByCreatedAtAsc(String caseId);
     List<ResultRevisionCaseItem> findByResultRevisionCaseIdAndIdInOrderByCreatedAtAsc(String caseId, Collection<String> ids);

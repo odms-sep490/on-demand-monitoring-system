@@ -106,6 +106,24 @@ class MediaCaptureMetadataVerificationTest {
         assertThat(verification.verify(asset, "key")).contains("outside this Mission");
     }
 
+    @Test void dossierUploadVerifiesExifOutsideOldFlightWindowAndStillRejectsMismatch() throws Exception {
+        var asset = asset(jpeg(true), "image/jpeg");
+        asset.getMission().setActualStartAt(TIME.plusSeconds(7200));
+        asset.getMission().setActualEndAt(TIME.plusSeconds(7800));
+        asset.setInspectionCorrectionId("authorized-dossier-request");
+        assertThat(verification.verify(asset, "key")).isNull();
+        asset.setCapturedAt(TIME.plusSeconds(60));
+        assertThat(verification.verify(asset, "key")).contains("differs from declared");
+    }
+
+    @Test void dossierUploadStillRejectsMissingConfirmationAndChecksumMismatch() throws Exception {
+        var asset = asset(new byte[]{(byte)255,(byte)216,(byte)255,(byte)217}, "image/jpeg");
+        asset.setInspectionCorrectionId("authorized-dossier-request");
+        assertThat(verification.verify(asset, "key")).contains("metadata missing");
+        asset.setChecksumSha256("0".repeat(64));
+        assertThat(verification.verify(asset, "key")).isNotNull();
+    }
+
     @Test void historicalAndFlightControllerAssetsKeepTheirExistingVerificationContract() throws Exception {
         var asset = asset(new byte[]{(byte)255,(byte)216,(byte)255,(byte)217}, "image/jpeg");
         asset.setCaptureTimeSource(null);

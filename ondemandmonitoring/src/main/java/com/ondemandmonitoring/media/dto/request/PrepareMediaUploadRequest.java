@@ -61,11 +61,23 @@ public class PrepareMediaUploadRequest {
     @Size(max = 500)
     String captureTimeConfirmationReason;
 
+    /** Staff-file imports only; the server verifies the open dossier request and responder permissions. */
+    @Size(max = 255)
+    String inspectionCorrectionId;
+
+    public PrepareMediaUploadRequest(String deviceId, String localMediaId, String mediaType,
+            String fileName, String contentType, Long fileSize, String checksumSha256,
+            Instant capturedAt, String sourceType, String captureTimeSource,
+            String captureTimeZone, String captureTimeConfirmationReason) {
+        this(deviceId, localMediaId, mediaType, fileName, contentType, fileSize, checksumSha256,
+                capturedAt, sourceType, captureTimeSource, captureTimeZone, captureTimeConfirmationReason, null);
+    }
+
     public PrepareMediaUploadRequest(String deviceId, String localMediaId, String mediaType,
             String fileName, String contentType, Long fileSize, String checksumSha256,
             Instant capturedAt, String sourceType) {
         this(deviceId, localMediaId, mediaType, fileName, contentType, fileSize, checksumSha256,
-                capturedAt, sourceType, null, null, null);
+                capturedAt, sourceType, null, null, null, null);
     }
 
     public PrepareMediaUploadRequest(String deviceId, String localMediaId, String mediaType,

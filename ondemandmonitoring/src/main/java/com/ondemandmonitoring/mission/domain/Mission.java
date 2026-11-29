@@ -92,6 +92,10 @@ public class Mission extends BaseEntity {
     @Column(name = "cancellation_reason", length = 1000)
     String cancellationReason;
 
+    /** Immutable anchor for permit lead time after planning activation. */
+    @Column(name = "planning_finalized_at")
+    Instant planningFinalizedAt;
+
     // ===== Schedule =====
 
     @Column(name = "scheduled_start_at")

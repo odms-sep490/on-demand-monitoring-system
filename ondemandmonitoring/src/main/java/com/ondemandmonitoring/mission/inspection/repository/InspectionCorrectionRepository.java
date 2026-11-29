@@ -7,6 +7,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface InspectionCorrectionRepository
     extends JpaRepository<InspectionCorrection, String> {
+  @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"mission", "mission.order", "supplementalMission"})
+  List<InspectionCorrection> findByStatusAndMode(InspectionCorrectionStatus status,
+      com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode mode);
+
   List<InspectionCorrection> findByMission_IdOrderByRequestedAtDescIdDesc(String missionId);
 
   Optional<InspectionCorrection> findByMission_IdAndClientRequestId(

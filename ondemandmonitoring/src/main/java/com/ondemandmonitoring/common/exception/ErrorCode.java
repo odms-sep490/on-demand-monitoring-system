@@ -85,6 +85,7 @@ public enum ErrorCode {
     MISSION_CANCELLATION_NOT_ALLOWED("Mission cancellation is not allowed", HttpStatus.CONFLICT),
     RESOURCE_TIME_CONFLICT("Resource is reserved during the requested interval", HttpStatus.CONFLICT),
     MISSION_RESULT_ALREADY_APPROVED("Accepted Mission history cannot be cancelled or replaced", HttpStatus.CONFLICT),
+    MISSION_PERMIT_LEAD_TIME_REQUIRED("Lịch bay bổ sung hoặc thực hiện lại phải cách thời điểm chốt kế hoạch ít nhất 7 ngày để xin giấy phép bay", HttpStatus.BAD_REQUEST),
     MISSION_PLANNING_ONLY("Planning Mission cannot enter runtime before finalize/materialization cutover", HttpStatus.CONFLICT),
     CHECKLIST_ASSIGNMENT_CROSS_ORDER("Checklist assignment must belong to the same Mission and Order", HttpStatus.CONFLICT),
     CHECKLIST_ASSIGNMENT_DUPLICATE("Checklist selection contains duplicate items", HttpStatus.CONFLICT),

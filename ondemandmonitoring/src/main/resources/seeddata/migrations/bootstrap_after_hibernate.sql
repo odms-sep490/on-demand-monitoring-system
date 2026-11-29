@@ -664,6 +664,25 @@ CREATE INDEX IF NOT EXISTS ix_review_evidence_source
 CREATE INDEX IF NOT EXISTS ix_review_evidence_replaced
     ON result_review_round_evidence(supersedes_round_evidence_id) WHERE supersedes_round_evidence_id IS NOT NULL;
 
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.mission_inspection_correction_items'::regclass AND conname='ck_inspection_rejection_snapshot') THEN
+        ALTER TABLE public.mission_inspection_correction_items ADD CONSTRAINT ck_inspection_rejection_snapshot
+            CHECK (rejection_snapshot IS NULL OR (jsonb_typeof(rejection_snapshot) = 'object' AND rejection_snapshot ? 'files' AND jsonb_typeof(rejection_snapshot->'files') = 'array'));
+    END IF;
+END $$;
+
+-- Upload policy context is immutable once the upload is authorized. Hibernate supplies the column.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass AND conname='fk_capture_metadata_correction') THEN
+        ALTER TABLE public.media_capture_metadata ADD CONSTRAINT fk_capture_metadata_correction
+            FOREIGN KEY (inspection_correction_id) REFERENCES public.mission_inspection_corrections(id);
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS ix_capture_metadata_correction
+    ON public.media_capture_metadata(inspection_correction_id, media_id)
+    WHERE inspection_correction_id IS NOT NULL;
+
 -- Media details: tables, columns and shared PK/FK are created by current JPA.
 -- Bootstrap supplies checks absent from mapping and the PostgreSQL partial queue index.
 DO $$ BEGIN
@@ -785,5 +804,8 @@ CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox (
 );
 CREATE INDEX IF NOT EXISTS ix_object_cleanup_ready ON public.object_cleanup_outbox(status,next_attempt_at,lease_until);
 CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention ON public.object_cleanup_outbox(status,completed_at);
+
+-- Permit lead-time anchor; existing finalized missions remain readable without a fabricated timestamp.
+ALTER TABLE public.missions ADD COLUMN IF NOT EXISTS planning_finalized_at timestamptz;
 
 COMMIT;

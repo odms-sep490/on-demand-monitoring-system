@@ -127,6 +127,7 @@ public class MissionResponse {
     MissionPlanResponse plan;
 
     @Schema(description = "Scheduled start timestamp")
+    Instant planningFinalizedAt;
     Instant scheduledStartAt;
 
     @Schema(description = "Scheduled end timestamp")

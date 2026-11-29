@@ -16,6 +16,7 @@ import com.ondemandmonitoring.media.dto.request.ManualMediaFileRequest;
 import com.ondemandmonitoring.media.dto.response.ManualMediaUploadResponse;
 import com.ondemandmonitoring.media.dto.response.MediaUploadResponse;
 import com.ondemandmonitoring.media.policy.MediaUploadPolicy;
+import com.ondemandmonitoring.media.policy.MediaDossierUploadPolicy;
 import com.ondemandmonitoring.media.repository.*;
 import com.ondemandmonitoring.media.service.IMediaUploadService;
 import com.ondemandmonitoring.mission.dto.response.MissionMediaContext;
@@ -47,6 +48,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
     private final AuthenticatedUserResolver currentUser;
     private final IMissionMediaEvidenceGuard missionLock;
     private final MediaUploadPolicy policy;
+    private final MediaDossierUploadPolicy dossierUploads;
 
     @Value("${app.media.max-image-bytes:26214400}")
     private long maxImageBytes;
@@ -69,6 +71,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         MediaAsset asset = media.findByIdForUpdate(mediaId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
         missionAccess.requireUploadPermission(asset.getMissionId());
+        dossierUploads.requireOpen(asset.getMissionId(), asset.getInspectionCorrectionId());
         requireStorageMutable(asset);
         if (!asset.getFileSize().equals(request.getFileSize())
                 || !asset.getContentType().equalsIgnoreCase(request.getContentType())
@@ -164,13 +167,18 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         missionLock.lockMission(mission.getId());
         MissionDeviceAssignment deviceAssignment = requireAssignedDeviceAssignment(mission, request.getDeviceId());
         validateMetadata(request, mission);
-        requireCaptureWithinMission(request, mission);
+        dossierUploads.requireOpen(mission.getId(), request.getInspectionCorrectionId());
+        if (request.getCapturedAt() == null || request.getCapturedAt().isBefore(Instant.parse("2000-01-01T00:00:00Z"))
+                || request.getCapturedAt().isAfter(Instant.now()))
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Capture time is invalid or in the future");
+        if (request.getInspectionCorrectionId() == null) requireCaptureWithinMission(request, mission);
 
         Optional<MediaAsset> existing = media.findByMissionIdAndDeviceIdAndLocalMediaId(
                 mission.getId(), deviceAssignment.getDevice().getId(), request.getLocalMediaId());
         if (existing.isPresent()) {
             MediaAsset captured = existing.get();
-            if (!captured.getType().equals(request.getMediaType())
+            if (!Objects.equals(captured.getInspectionCorrectionId(), request.getInspectionCorrectionId())
+                    || !captured.getType().equals(request.getMediaType())
                     || !captured.getContentType().equals(request.getContentType())
                     || !captured.getFileSize().equals(request.getFileSize())
                     || !captured.getChecksumSha256().equalsIgnoreCase(request.getChecksumSha256())
@@ -215,6 +223,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         captured.setS3Bucket(storage.bucket());
         captured.setS3Key("staging/pending/" + UUID.randomUUID());
         captured.setS3Url("s3://" + storage.bucket() + "/" + captured.getS3Key());
+        captured.setInspectionCorrectionId(request.getInspectionCorrectionId());
         declareStaffCaptureTime(captured, request);
         captured = media.saveAndFlush(captured);
         audit(captured, null, "STAFF_FILE_UPLOAD_PREPARED", "Drone capture selected from local media");
@@ -227,6 +236,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         missionLock.lock(mediaId);
         MediaAsset captured = requireMedia(mediaId);
         missionAccess.requireUploadPermission(captured.getMissionId());
+        dossierUploads.requireOpen(captured.getMissionId(), captured.getInspectionCorrectionId());
 
         if (captured.getMediaStatus() == MediaStatus.AVAILABLE) {
             return status(mediaId);
@@ -260,6 +270,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
 
         MediaAsset captured = requireMedia(mediaId);
         missionAccess.requireUploadPermission(captured.getMissionId());
+        dossierUploads.requireOpen(captured.getMissionId(), captured.getInspectionCorrectionId());
         MediaUploadAttempt attempt = requireAttempt(mediaId, attemptId);
 
         if (attempt.getStatus() == UploadAttemptStatus.FAILED) {
@@ -326,6 +337,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         MediaAsset captured = media.findByIdForUpdate(mediaId).orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
         requireStorageMutable(captured);
         missionAccess.requireUploadPermission(captured.getMissionId());
+        dossierUploads.requireOpen(captured.getMissionId(), captured.getInspectionCorrectionId());
         MediaUploadAttempt attempt = requireAttempt(mediaId, attemptId);
         int count = partCount(captured.getFileSize());
 
@@ -359,6 +371,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
 
         MediaAsset captured = requireMedia(mediaId);
         missionAccess.requireUploadPermission(captured.getMissionId());
+        dossierUploads.requireOpen(captured.getMissionId(), captured.getInspectionCorrectionId());
         MediaUploadAttempt attempt = requireAttempt(mediaId, attemptId);
 
         if (attempt.getStatus() == UploadAttemptStatus.UPLOADED
@@ -408,6 +421,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         missionLock.lock(mediaId);
         MediaAsset captured = requireMedia(mediaId);
         missionAccess.requireUploadPermission(captured.getMissionId());
+        dossierUploads.requireOpen(captured.getMissionId(), captured.getInspectionCorrectionId());
         MediaUploadAttempt attempt = requireAttempt(mediaId, attemptId);
         if (attempt.getStatus() == UploadAttemptStatus.SUCCEEDED
                 || attempt.getStatus() == UploadAttemptStatus.UPLOADED

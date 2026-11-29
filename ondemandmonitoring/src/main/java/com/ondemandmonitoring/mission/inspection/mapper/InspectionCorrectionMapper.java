@@ -10,6 +10,7 @@ public interface InspectionCorrectionMapper {
   @Mapping(target = "executionId", source = "execution.id")
   @Mapping(target = "orderChecklistItemId", source = "execution.orderChecklistItemId")
   @Mapping(target = "content", source = "contentSnapshot")
+  @Mapping(target = "replacement", ignore = true)
   InspectionCorrectionResponse.Item item(InspectionCorrectionItem item);
 
   InspectionCorrectionResponse.Event event(InspectionCorrectionEvent event);

@@ -10,7 +10,13 @@ public record NotificationItemResponse(
         String reference,
         Instant createdAt,
         String actorName,
-        java.math.BigDecimal amount) {
+        java.math.BigDecimal amount,
+        com.ondemandmonitoring.mission.dto.response.ManagerMissionActionResponse action) {
+
+    public NotificationItemResponse(String id, NotificationType type, String entityId, String relatedEntityId,
+            String reference, Instant createdAt, String actorName, java.math.BigDecimal amount) {
+        this(id, type, entityId, relatedEntityId, reference, createdAt, actorName, amount, null);
+    }
 
     public NotificationItemResponse(String id, NotificationType type, String entityId, String relatedEntityId, String reference, Instant createdAt, String actorName) {
         this(id, type, entityId, relatedEntityId, reference, createdAt, actorName, null);

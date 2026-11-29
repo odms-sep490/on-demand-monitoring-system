@@ -35,6 +35,10 @@ public class MediaCaptureMetadata {
 
     MediaCaptureMetadata(MediaAsset media) { this.media = media; }
 
+    /** Trusted upload context, authorized under the Mission lock before the S3 upload starts. */
+    @Column(name = "inspection_correction_id", updatable = false)
+    String inspectionCorrectionId;
+
     @Column(name = "capture_time_source", length = 30)
     String captureTimeSource;
 

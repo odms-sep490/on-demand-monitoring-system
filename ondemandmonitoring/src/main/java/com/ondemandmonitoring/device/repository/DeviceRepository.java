@@ -3,11 +3,13 @@ package com.ondemandmonitoring.device.repository;
 import com.ondemandmonitoring.device.domain.Device;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -40,6 +42,12 @@ public interface DeviceRepository extends JpaRepository<Device, String> {
     Optional<Device> findBySerialNumber(String serialNumber);
 
     Optional<Device> findByDeviceCode(String deviceCode);
+
+    /** Heartbeats are observational metadata, not a revision of device business state. */
+    @Modifying
+    @Query("update Device d set d.lastSeenAt = :seenAt where d.id = :id "
+            + "and (d.lastSeenAt is null or d.lastSeenAt < :seenAt)")
+    int touchLastSeenAt(@Param("id") String id, @Param("seenAt") LocalDateTime seenAt);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Device d where d.id = :id")

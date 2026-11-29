@@ -72,6 +72,6 @@ class DeviceTelemetryServiceImplTest {
         assertThat(telemetry.getValue().getMissionDeviceAssignment()).isSameAs(assignment);
         assertThat(telemetry.getValue().getBatteryPercent()).isEqualTo(94.5);
         assertThat(telemetry.getValue().getConnected()).isTrue();
-        verify(deviceRepository).save(device);
+        verify(deviceRepository).touchLastSeenAt(org.mockito.ArgumentMatchers.eq(device.getId()), any(java.time.LocalDateTime.class));
     }
 }

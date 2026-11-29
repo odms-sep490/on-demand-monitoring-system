@@ -58,6 +58,16 @@ public class ResultRevisionCaseService implements IResultRevisionCaseService {
         return map(revisionCase);
     }
 
+    /** Read the exact request linked to a Mission, including closed historical requests. */
+    @Override
+    @Transactional(readOnly = true)
+    public ResultRevisionCaseResponse getByOrderAndCaseId(String orderId, String caseId) {
+        ResultRevisionCase revisionCase = cases.findById(caseId)
+                .filter(row -> orderId.equals(row.getOrder().getId()))
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        return map(revisionCase);
+    }
+
     @Override
     @Transactional
     public ResultRevisionCaseResponse decide(String caseId, String caseItemId, ResultRevisionDecisionRequest request) {

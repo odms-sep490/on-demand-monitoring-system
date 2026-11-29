@@ -4070,7 +4070,10 @@ async def main() -> None:
         north_m_s = current_north_m_s + (north_m_s - current_north_m_s) * smoothing
         east_m_s = current_east_m_s + (east_m_s - current_east_m_s) * smoothing
         down_m_s = current_down_m_s + (down_m_s - current_down_m_s) * smoothing
-        if abs(down_m_s) < 0.08:
+        # Preserve small ramp-up commands until the target altitude is reached.
+        # Rounding them to zero on every tick prevents any climb or descent.
+        if (abs(altitude_error) <= AUTO_PLAN_ALTITUDE_TOLERANCE_M
+                and abs(down_m_s) < 0.08):
             down_m_s = 0.0
 
         target_yaw_deg = target.get("yawDeg")

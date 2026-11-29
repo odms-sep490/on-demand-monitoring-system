@@ -16,6 +16,17 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface MediaAssetRepository extends JpaRepository<MediaAsset, String> {
+        @Query("""
+                select m.id from MediaAsset m join m.captureMetadata c
+                where m.mission.id = :missionId and c.inspectionCorrectionId = :correctionId
+                  and m.createdAt >= :since and m.validatedAt is not null and m.validationError is null
+                  and m.storageStatus = com.ondemandmonitoring.media.enums.MediaStorageStatus.AVAILABLE
+                  and m.mediaStatus in (com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE,
+                      com.ondemandmonitoring.media.enums.MediaStatus.PENDING_MANAGER_APPROVAL)
+                order by m.createdAt, m.id
+                """)
+        List<String> findValidatedCorrectionUploadIds(String missionId, String correctionId, Instant since);
+
         @Override
         @EntityGraph(attributePaths = {"captureMetadata", "derivative", "deviceAssignment"})
         Optional<MediaAsset> findById(String id);

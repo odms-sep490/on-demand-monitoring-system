@@ -31,6 +31,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class NotificationFeedService {
 
+    private final com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions;
+
     private static final int MAX_LIMIT = 50;
     private static final List<MissionStatus> STAFF_MISSION_STATUSES = List.of(
             MissionStatus.PENDING_CONFIRMATION,
@@ -55,6 +57,7 @@ public class NotificationFeedService {
     private com.ondemandmonitoring.device.maintenance.service.MaintenanceNotificationService maintenanceNotifications;
 
     public NotificationFeedService(
+            com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions,
             ContractNotificationService contractNotifications,
             FeedbackNotificationService feedbackNotifications,
             AuthenticatedUserResolver currentUser,
@@ -64,6 +67,7 @@ public class NotificationFeedService {
             com.ondemandmonitoring.finance.repository.InvoiceRepository invoices,
             MissionStaffAssignmentRepository staffAssignments,
             com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments) {
+        this.missionActions = missionActions;
         this.contractNotifications = contractNotifications;
         this.feedbackNotifications = feedbackNotifications;
         this.currentUser = currentUser;
@@ -116,6 +120,9 @@ public class NotificationFeedService {
     private List<NotificationItemResponse> managerItems(String managerId, int limit) {
         List<NotificationItemResponse> items = new ArrayList<>(contractNotifications.managerItems(limit));
         items.addAll(feedbackNotifications.managerItems(limit));
+        missionActions.list().forEach(action -> items.add(new NotificationItemResponse(
+            action.id() + ":" + action.occurredAt(), NotificationType.MANAGER_MISSION_ACTION_REQUIRED,
+            action.missionId(), action.orderId(), action.reference(), action.occurredAt(), null, null, action)));
         if (maintenanceNotifications != null) {
             items.addAll(maintenanceNotifications.managerItems(managerId, limit));
         }

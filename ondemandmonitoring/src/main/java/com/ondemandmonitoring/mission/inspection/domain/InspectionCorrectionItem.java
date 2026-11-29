@@ -37,6 +37,10 @@ public class InspectionCorrectionItem extends BaseEntity {
   private String reason;
 
   @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "rejection_snapshot", columnDefinition = "jsonb")
+  private InspectionRejectionSnapshot rejectionSnapshot;
+
+  @JdbcTypeCode(SqlTypes.JSON)
   @Column(name = "media_ids", nullable = false, updatable = false, columnDefinition = "jsonb")
   private List<String> mediaIds = List.of();
 }

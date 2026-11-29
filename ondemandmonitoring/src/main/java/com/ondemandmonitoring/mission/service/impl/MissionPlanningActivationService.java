@@ -18,7 +18,12 @@ public class MissionPlanningActivationService {
     private final MissionStaffAssignmentRepository staffAssignments;
     private final MissionDeviceAssignmentRepository deviceAssignments;
 
+    private final java.time.Clock clock;
+
     public void activate(Mission mission) {
+        var finalizedAt = java.time.Instant.now(clock);
+        ReworkFlightSchedulePolicy.requireLeadTime(mission, mission.getScheduledStartAt(), finalizedAt);
+        mission.setPlanningFinalizedAt(finalizedAt);
         materialization.materialize(mission);
         mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         staffAssignments.findByMissionId(mission.getId()).stream()

@@ -220,6 +220,7 @@ public class MissionService implements IMissionService {
         }
 
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());
+        ReworkFlightSchedulePolicy.requireReschedule(mission, newStart, Instant.now());
         resources.revalidateSchedule(mission, newStart, newEnd);
         mission.setScheduledStartAt(newStart);
         mission.setScheduledEndAt(newEnd);
@@ -436,8 +437,10 @@ public class MissionService implements IMissionService {
             }
         }
 
-        if (request.scheduledStartAt() != null || request.scheduledEndAt() != null)
+        if (request.scheduledStartAt() != null || request.scheduledEndAt() != null) {
             validatePlanningSchedule(request.scheduledStartAt(), request.scheduledEndAt(), order, MissionPurpose.REWORK);
+            ReworkFlightSchedulePolicy.requireLeadTime(request.scheduledStartAt(), Instant.now());
+        }
         String scopeLabel = Normalizer.normalize(request.scopeLabel().strip().replaceAll("\\s+", " "), Normalizer.Form.NFC);
         Mission mission = newPlanningMission(order, request.scheduledStartAt(), request.scheduledEndAt(),
                 scopeLabel, MissionPurpose.REWORK);
@@ -1644,6 +1647,7 @@ public class MissionService implements IMissionService {
         Instant newEnd = request.getScheduledEndAt() != null ? request.getScheduledEndAt() : previousEnd;
 
         validatePlanningSchedule(newStart, newEnd, mission.getOrder(), mission.getPurpose());
+        ReworkFlightSchedulePolicy.requireReschedule(mission, newStart, Instant.now());
         resources.revalidateSchedule(mission, newStart, newEnd);
 
         mission.setScheduledStartAt(newStart);

@@ -49,7 +49,7 @@ class MissionPlanningServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionChecklistExecutionRepository", executions);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "orderChecklistItemRepository", items);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionPlanningActivationService",
-                new MissionPlanningActivationService(materializer, staff, devices));
+                new MissionPlanningActivationService(materializer, staff, devices, java.time.Clock.systemUTC()));
         order = new Order(); order.setId("o"); order.setOrderStatus(OrderStatus.APPROVED);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED); order.getExecutionPlan().setRevision(5);
         mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.PLANNING);

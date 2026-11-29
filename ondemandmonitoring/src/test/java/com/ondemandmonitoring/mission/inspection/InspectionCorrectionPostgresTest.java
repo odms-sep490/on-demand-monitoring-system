@@ -73,7 +73,7 @@ class InspectionCorrectionPostgresTest {
   @Autowired IChecklistEvidenceService evidence;
   JdbcTemplate jdbc;
   TransactionTemplate tx;
-  String missionId, executionId;
+  String missionId, executionId, initialMediaId;
 
   @BeforeEach
   void setup() {
@@ -89,6 +89,7 @@ class InspectionCorrectionPostgresTest {
     when(auth.canAttachChecklistEvidence(anyString())).thenReturn(true);
     when(auth.canViewMission(anyString())).thenReturn(true);
     when(evidence.ready(any(), anyList(), eq(false))).thenReturn(true);
+    when(evidence.evidenceRequirementsSatisfied(any(), anyList(), eq(false))).thenReturn(true);
     when(evidence.readyForInspectorApproval(any(), anyList())).thenReturn(true);
     tx.executeWithoutResult(
         status -> {
@@ -161,6 +162,7 @@ class InspectionCorrectionPostgresTest {
           em.flush();
           executionId = execution.getId();
         });
+    attachNewCorrectionFile(null);
   }
 
   @Autowired com.ondemandmonitoring.mission.service.impl.MissionEvidenceSubmissionService submissions;
@@ -179,6 +181,76 @@ class InspectionCorrectionPostgresTest {
     assertThat(jdbc.queryForObject("select jsonb_array_length(snapshot) from mission_evidence_submissions", Integer.class)).isEqualTo(1);
     jdbc.update("update mission_checklist_executions set observation='changed later' where id=?", executionId);
     assertThat(jdbc.queryForObject("select snapshot::text from mission_evidence_submissions", String.class)).doesNotContain("changed later");
+  }
+
+
+  @Test void mixedReinspectionCanReturnToDossierAndPreserveAcceptedWork() {
+    assertMixedReinspection(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT);
+  }
+  @Test void mixedReinspectionCanCreateFlightForFailedWorkOnly() {
+    assertMixedReinspection(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT);
+  }
+  private void assertMixedReinspection(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode mode) {
+    String firstExecution = executionId, firstMedia = initialMediaId;
+    tx.executeWithoutResult(status -> {
+      var em = SharedEntityManagerCreator.createSharedEntityManager(emf);
+      var mission = em.find(Mission.class, missionId);
+      var item = new OrderChecklistItem(); item.setOrder(mission.getOrder());
+      item.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM); item.setContent("Second failed checklist");
+      item.setReviewStatus(ChecklistReviewStatus.INCLUDED); em.persist(item); em.flush();
+      var assignment = new MissionChecklistAssignment(); assignment.setMissionId(missionId);
+      assignment.setOrderId(mission.getOrder().getId()); assignment.setOrderChecklistItemId(item.getId());
+      assignment.setAssignedAt(NOW); em.persist(assignment); em.flush();
+      var execution = new MissionChecklistExecution(); execution.setMissionId(missionId);
+      execution.setOrderId(mission.getOrder().getId()); execution.setOrderChecklistItemId(item.getId());
+      execution.setMissionChecklistAssignmentId(assignment.getId());
+      execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT); em.persist(execution); em.flush();
+      executionId = execution.getId();
+    });
+    attachNewCorrectionFile(null);
+    String secondExecution = executionId, secondMedia = initialMediaId;
+    var opened = service.request(missionId, new InspectionCorrectionRequest(UUID.randomUUID(),
+        com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT,
+        List.of(new InspectionCorrectionRequest.Item(firstExecution, 0L, "First blurred", List.of(firstMedia)),
+            new InspectionCorrectionRequest.Item(secondExecution, 0L, "Second blurred", List.of(secondMedia)))));
+    executionId = firstExecution; attachNewCorrectionFile(opened);
+    executionId = secondExecution; attachNewCorrectionFile(opened);
+    var pending = service.resubmit(missionId, opened.id(), decision(opened));
+    jdbc.update("update mission_checklist_executions set assessment_status='COMPLIANT', assessment_note='Retain accepted result' where id=?", firstExecution);
+    jdbc.update("update mission_checklist_executions set assessment_status='NON_COMPLIANT' where id=?", secondExecution);
+    jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_checklist_execution_id=? and detached_at is null", firstExecution);
+    var before = jdbc.queryForObject("select rejection_snapshot::text from mission_inspection_correction_items where execution_id=?", String.class, firstExecution);
+    var current = service.list(missionId).getFirst();
+    var failedMedia = jdbc.queryForObject("select media_asset_id from mission_checklist_evidence where mission_checklist_execution_id=? and detached_at is null", String.class, secondExecution);
+    var version = jdbc.queryForObject("select version from mission_checklist_executions where id=?", Long.class, secondExecution);
+    var returned = service.returnToStaff(missionId, opened.id(), new InspectionCorrectionDecision(current.version(), "Fix remaining checklist", current.reviewToken(),
+        List.of(new InspectionCorrectionRequest.Item(secondExecution, version, "Still blurred", List.of(failedMedia))), mode));
+    assertThat(returned.mode()).isEqualTo(mode);
+    assertThat(returned.status()).isEqualTo(InspectionCorrectionStatus.OPEN);
+    assertThat(jdbc.queryForObject("select assessment_status from mission_checklist_executions where id=?", String.class, firstExecution)).isEqualTo("COMPLIANT");
+    assertThat(jdbc.queryForObject("select assessment_note from mission_checklist_executions where id=?", String.class, firstExecution)).isEqualTo("Retain accepted result");
+    assertThat(jdbc.queryForObject("select rejection_snapshot::text from mission_inspection_correction_items where execution_id=?", String.class, firstExecution)).isEqualTo(before);
+    assertThat(jdbc.queryForObject("select count(*) from mission_checklist_evidence where mission_checklist_execution_id=? and selected_for_customer=true and detached_at is null", Integer.class, firstExecution)).isEqualTo(1);
+    assertThatThrownBy(() -> service.returnToStaff(missionId, opened.id(), new InspectionCorrectionDecision(current.version(), "stale", current.reviewToken(), List.of(), mode))).isInstanceOf(ApiException.class);
+    if (mode == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT) {
+      assertThat(returned.supplementalMissionId()).isNotBlank();
+      assertThat(jdbc.queryForList("select order_checklist_item_id from mission_checklist_assignments where mission_id=? and removed_at is null", String.class, returned.supplementalMissionId()))
+          .containsExactly(jdbc.queryForObject("select order_checklist_item_id from mission_checklist_executions where id=?", String.class, secondExecution));
+      assertThat(jdbc.queryForObject("select status from missions where id=?", String.class, returned.supplementalMissionId())).isEqualTo("PLANNING");
+    } else {
+      assertThat(returned.supplementalMissionId()).isNull();
+      executionId = secondExecution; attachNewCorrectionFile(returned);
+      jdbc.update("update drone_media set checksum_sha256=? where id in (select media_asset_id from mission_checklist_evidence where mission_checklist_execution_id=? and detached_at is null)", "c".repeat(64), secondExecution);
+      // Refresh the entity-backed eligibility fixture after changing the replacement content.
+      tx.executeWithoutResult(status -> {
+        var em = SharedEntityManagerCreator.createSharedEntityManager(emf);
+        when(evidence.active(missionId)).thenReturn(em.createQuery("select e from MissionChecklistEvidence e join fetch e.mediaAsset where e.missionId=:mission and e.detachedAt is null", MissionChecklistEvidence.class).setParameter("mission", missionId).getResultList());
+      });
+      var latest = service.list(missionId).getFirst();
+      assertThat(service.resubmit(missionId, opened.id(), decision(latest)).status()).isEqualTo(InspectionCorrectionStatus.SUBMITTED);
+      assertThat(jdbc.queryForObject("select assessment_status from mission_checklist_executions where id=?", String.class, firstExecution)).isEqualTo("COMPLIANT");
+      assertThat(jdbc.queryForObject("select assessment_status from mission_checklist_executions where id=?", String.class, secondExecution)).isEqualTo("NOT_ASSESSED");
+    }
   }
 
   @Test
@@ -240,13 +312,41 @@ class InspectionCorrectionPostgresTest {
         com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT,
         List.of(
             new InspectionCorrectionRequest.Item(
-                executionId, 0L, "The image is blurred", List.of())));
+                executionId, 0L, "The image is blurred", List.of(initialMediaId))));
   }
 
   InspectionCorrectionRequest flightRequest() {
     var request = request();
     return new InspectionCorrectionRequest(request.clientRequestId(),
         com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT, request.items());
+  }
+
+  void attachNewCorrectionFile(InspectionCorrectionResponse correction) {
+    tx.executeWithoutResult(status -> {
+      var em = SharedEntityManagerCreator.createSharedEntityManager(emf);
+      var model = new com.ondemandmonitoring.device.domain.DeviceModel();
+      model.setCode(UUID.randomUUID().toString()); model.setModelName("Test drone"); em.persist(model);
+      var device = new com.ondemandmonitoring.device.domain.Device(); device.setName("Test drone");
+      device.setSerialNumber(UUID.randomUUID().toString()); device.setDeviceModel(model);
+      device.setStatus(com.ondemandmonitoring.device.enums.DeviceStatus.AVAILABLE); em.persist(device);
+      var mission = em.find(Mission.class, missionId);
+      var assignment = new MissionDeviceAssignment(); assignment.setMission(mission); assignment.setDevice(device); em.persist(assignment);
+      var asset = new com.ondemandmonitoring.media.domain.MediaAsset(); asset.setMission(mission); asset.setDeviceAssignment(assignment);
+      asset.setType("IMAGE"); asset.setStorageProvider("S3"); asset.setOriginalFileName("replacement.jpg");
+      asset.setContentType("image/jpeg"); asset.setFileSize(100L); asset.setS3Bucket("qa");
+      asset.setS3Key(UUID.randomUUID().toString()); asset.setS3Url("s3://qa/replacement"); asset.setCapturedAt(NOW);
+      asset.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE); asset.setValidatedAt(NOW);
+      asset.setSourceType("DRONE_CAMERA"); asset.setInspectionCorrectionId(correction == null ? null : correction.id());
+      asset.setChecksumSha256((correction == null ? "a" : "b").repeat(64)); em.persist(asset); em.flush();
+      var link = new MissionChecklistEvidence(); link.setMissionId(missionId); link.setMediaAsset(asset);
+      link.setMissionChecklistExecution(em.find(MissionChecklistExecution.class, executionId));
+      link.setAttachedBy("test-actor"); link.setAttachedAt(NOW); em.persist(link); em.flush();
+      if (correction == null) initialMediaId = asset.getId();
+      else jdbc.update("update mission_checklist_evidence set detached_at=? where mission_checklist_execution_id=? and media_asset_id<>?", java.sql.Timestamp.from(NOW), executionId, asset.getId());
+      when(evidence.active(missionId)).thenReturn(em.createQuery(
+          "select e from MissionChecklistEvidence e join fetch e.mediaAsset where e.missionId=:mission and e.detachedAt is null", MissionChecklistEvidence.class)
+          .setParameter("mission", missionId).getResultList());
+    });
   }
 
   InspectionCorrectionDecision decision(InspectionCorrectionResponse row) {
@@ -256,6 +356,9 @@ class InspectionCorrectionPostgresTest {
   @Test
   void postgresRoundTripPreservesHistoryAndVersion() {
     var opened = service.request(missionId, request());
+    assertThat(opened.items().getFirst().replacement().requiredImages()).isEqualTo(1);
+    assertThat(jdbc.queryForObject("select rejection_snapshot->'files'->0->>'mediaType' from mission_inspection_correction_items", String.class)).isEqualTo("IMAGE");
+    attachNewCorrectionFile(opened);
     var pending = service.resubmit(missionId, opened.id(), decision(opened));
     var resolved = service.resolve(missionId, opened.id(), decision(pending));
     assertThat(resolved.status()).isEqualTo(InspectionCorrectionStatus.RESOLVED);
@@ -935,6 +1038,13 @@ class InspectionCorrectionPostgresTest {
     }
 
     @Bean
+    com.ondemandmonitoring.media.repository.MediaAssetRepository correctionMedia(EntityManagerFactory emf) {
+      return new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(
+          SharedEntityManagerCreator.createSharedEntityManager(emf))
+          .getRepository(com.ondemandmonitoring.media.repository.MediaAssetRepository.class);
+    }
+
+    @Bean
     IInspectionCorrectionService service(
         MissionRepository m,
         MissionResultRepository r,
@@ -950,9 +1060,9 @@ class InspectionCorrectionPostgresTest {
         InspectionCorrectionMapper mapper,
         Clock clock,
         IOrderExecutionCompletionPolicy aggregate,
-        InspectionCorrectionPolicy policy) {
+        InspectionCorrectionPolicy policy, com.ondemandmonitoring.media.repository.MediaAssetRepository media) {
       return new InspectionCorrectionService(
-          m, r, e, evidence, c, i, events, a, u, s, p, mapper, clock, aggregate, policy);
+          m, r, e, evidence, c, i, events, a, u, s, p, mapper, clock, aggregate, policy, media);
     }
   }
 }

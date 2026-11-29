@@ -48,6 +48,10 @@ class NotificationFeedServiceTest {
     private ContractNotificationService contractNotifications;
     @Mock
     private FeedbackNotificationService feedbackNotifications;
+    @Mock
+    private com.ondemandmonitoring.finance.repository.InvoiceRepository invoices;
+    @Mock
+    private com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions;
     @InjectMocks
     private NotificationFeedService service;
 
@@ -144,18 +148,32 @@ class NotificationFeedServiceTest {
     }
 
     @Test
-    void adminReceivesTheManagerOperationalFeed() {
+    void adminDoesNotReceiveManagerOnlyOperationalActions() {
         when(currentUser.getCurrentUser()).thenReturn(user("admin-1", RoleCode.ADMIN));
+        assertEquals(0, service.listForCurrentUser(30).items().size());
+        org.mockito.Mockito.verifyNoInteractions(orders, missions, missionActions);
+    }
+
+    @Test
+    void managerActionsCarryTheSameScopeAndIdentityAsTheMissionList() {
+        when(currentUser.getCurrentUser()).thenReturn(user("manager-1", RoleCode.MANAGER));
         when(orders.findByOrderStatusInOrderByCreatedAtDesc(any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        when(orders.findByInformationSubmittedAtIsNotNullOrderByInformationSubmittedAtDesc(any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of()));
         when(missions.findByStatusInOrderByUpdatedAtDesc(any(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of()));
-
-        var response = service.listForCurrentUser(30);
-
-        assertEquals(0, response.items().size());
-        verify(orders).findByOrderStatusInOrderByCreatedAtDesc(any(), any(Pageable.class));
-        verify(missions).findByStatusInOrderByUpdatedAtDesc(any(), any(Pageable.class));
+        var action = new com.ondemandmonitoring.mission.dto.response.ManagerMissionActionResponse(
+                "revision:case:source", com.ondemandmonitoring.mission.dto.response.ManagerMissionActionResponse.Kind.CUSTOMER_REVISION,
+                "source", "order", "MS-1", "source", "case", null, Instant.parse("2026-11-29T00:00:00Z"));
+        when(missionActions.list()).thenReturn(List.of(action));
+        var notification = service.listForCurrentUser(30).items().getFirst();
+        assertEquals(NotificationType.MANAGER_MISSION_ACTION_REQUIRED, notification.type());
+        assertEquals(action, notification.action());
+        assertEquals(action.id() + ":" + action.occurredAt(), notification.id());
+        assertEquals(notification, service.listForCurrentUser(30).items().getFirst());
+        when(missionActions.list()).thenReturn(List.of());
+        assertEquals(0, service.listForCurrentUser(30).items().size());
     }
 
     @Test

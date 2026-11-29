@@ -57,11 +57,11 @@ class MissionReworkPlanFinalizeTest {
         ReflectionTestUtils.setField(service, "invoiceRepository", invoices);
         ReflectionTestUtils.setField(service, "missionPaymentEligibilityService", payments);
         ReflectionTestUtils.setField(service, "missionPlanningActivationService",
-                new MissionPlanningActivationService(materialization, crew, devices));
+                new MissionPlanningActivationService(materialization, crew, devices, java.time.Clock.systemUTC()));
         ReflectionTestUtils.setField(service, "missionMapper", mock(MissionMapper.class));
         order.setId("order"); order.setOrderStatus(OrderStatus.COMPLETED);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED); order.getExecutionPlan().setRevision(7);
-        mission.setScheduledStartAt(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(2)
+        mission.setScheduledStartAt(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(8)
                 .atTime(9, 0).atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
         mission.setScheduledEndAt(mission.getScheduledStartAt().plusSeconds(3600));
         mission.setId("rework"); mission.setOrder(order); mission.setPurpose(MissionPurpose.REWORK);
@@ -210,6 +210,15 @@ class MissionReworkPlanFinalizeTest {
         verify(selector).replace(eq("rework"), argThat(command ->
                 command.items().stream().map(i -> i.orderChecklistItemId()).toList().equals(List.of("first", "second"))));
         verify(snapshots).capture(mission, List.of(added));
+    }
+
+    @Test void reworkPlanInsidePermitLeadTimeCannotBeFinalized() {
+        mission.setScheduledStartAt(java.time.Instant.now().plusSeconds(6 * 86400));
+        mission.setScheduledEndAt(mission.getScheduledStartAt().plusSeconds(3600));
+        assertThatThrownBy(() -> service.finalizeReworkPlan("case", new ExecutionPlanFinalizeRequest(7L, true)))
+            .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
+        verifyNoInteractions(materialization);
+        assertThat(mission.getStatus()).isEqualTo(MissionStatus.PLANNING);
     }
 
     @Test void unscheduledReworkDraftCannotBeFinalized() {

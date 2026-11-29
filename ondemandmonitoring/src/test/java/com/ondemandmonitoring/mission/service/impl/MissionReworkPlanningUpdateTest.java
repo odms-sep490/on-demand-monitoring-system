@@ -106,6 +106,16 @@ class MissionReworkPlanningUpdateTest {
         verifyNoInteractions(resources);
     }
 
+    @Test void editingADraftCannotBypassPermitLeadTime() {
+        var request = schedule();
+        request.setScheduledStartAt(Instant.now().plusSeconds(6 * 86400));
+        request.setScheduledEndAt(request.getScheduledStartAt().plusSeconds(3600));
+        assertThatThrownBy(() -> service.updateMission("mission", request))
+            .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
+        verifyNoInteractions(resources);
+        verify(missions, never()).save(any());
+    }
+
     private MissionUpdateRequest schedule() {
         var request = new MissionUpdateRequest();
         request.setScheduledStartAt(Instant.parse("2099-11-11T03:00:00Z"));

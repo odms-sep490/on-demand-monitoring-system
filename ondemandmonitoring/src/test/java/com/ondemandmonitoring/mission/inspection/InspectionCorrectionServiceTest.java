@@ -44,6 +44,7 @@ class InspectionCorrectionServiceTest {
   IMissionChecklistScopeService scope = mock(IMissionChecklistScopeService.class);
   IChecklistEvidenceService policy = mock(IChecklistEvidenceService.class);
   IOrderExecutionCompletionPolicy aggregate = mock(IOrderExecutionCompletionPolicy.class);
+  com.ondemandmonitoring.media.repository.MediaAssetRepository media = mock(com.ondemandmonitoring.media.repository.MediaAssetRepository.class);
   InspectionCorrectionPolicy correctionPolicy = mock(InspectionCorrectionPolicy.class);
   InspectionCorrectionService service =
       new InspectionCorrectionService(
@@ -61,7 +62,7 @@ class InspectionCorrectionServiceTest {
           Mappers.getMapper(InspectionCorrectionMapper.class),
           Clock.fixed(Instant.parse("2026-11-14T00:00:00Z"), ZoneOffset.UTC),
           aggregate,
-          correctionPolicy);
+          correctionPolicy, media);
   Mission mission;
   MissionChecklistExecution execution;
   InspectionCorrection correction;
@@ -75,6 +76,16 @@ class InspectionCorrectionServiceTest {
     org.springframework.test.util.ReflectionTestUtils.setField(service, "resultWorkflow", mock(IMissionResultService.class));
     org.springframework.test.util.ReflectionTestUtils.setField(service, "submissions", mock(com.ondemandmonitoring.mission.service.impl.MissionEvidenceSubmissionService.class));
     org.springframework.test.util.ReflectionTestUtils.setField(service, "evidenceEligibility", new com.ondemandmonitoring.mission.service.impl.ChecklistEvidencePolicy());
+    var replacement = new com.ondemandmonitoring.media.domain.MediaAsset();
+    replacement.setId("replacement"); replacement.setType("IMAGE"); replacement.setSourceType("DRONE_CAMERA");
+    replacement.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE);
+    replacement.setValidatedAt(Instant.parse("2026-11-14T00:00:00Z"));
+    var replacementLink = new MissionChecklistEvidence(); replacementLink.setMediaAsset(replacement);
+    when(policy.active("mission")).thenAnswer(call -> {
+      replacementLink.setMissionChecklistExecution(execution); return List.of(replacementLink);
+    });
+    when(media.findValidatedCorrectionUploadIds(eq("mission"), eq("correction"), any())).thenReturn(List.of("replacement"));
+    when(policy.evidenceRequirementsSatisfied(any(), anyList(), eq(false))).thenReturn(true);
     var order = new Order();
     order.setId("order");
     order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED);
@@ -105,7 +116,10 @@ class InspectionCorrectionServiceTest {
     when(auth.canAttachChecklistEvidence("mission")).thenReturn(true);
     when(users.getCurrentUserId()).thenReturn("actor");
     when(executions.findOrderedByMissionId("mission")).thenReturn(List.of(execution));
-    when(evidence.findActiveByMissionId("mission")).thenReturn(List.of());
+    var original = new com.ondemandmonitoring.media.domain.MediaAsset(); original.setId("failed-media"); original.setType("IMAGE"); original.setChecksumSha256("a".repeat(64));
+    var originalLink = new MissionChecklistEvidence(); originalLink.setMediaAsset(original); originalLink.setMissionChecklistExecution(execution);
+    when(evidence.findActiveByMissionId("mission")).thenAnswer(call -> correction != null && correction.getStatus() == InspectionCorrectionStatus.SUBMITTED
+        ? policy.active("mission") : List.of(originalLink));
     savedItems = new ArrayList<>();
     savedEvents = new ArrayList<>();
     when(items.save(any()))
@@ -141,7 +155,7 @@ class InspectionCorrectionServiceTest {
     return new InspectionCorrectionRequest(
         UUID.fromString("00000000-0000-0000-0000-000000000001"),
         com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT,
-        List.of(new InspectionCorrectionRequest.Item("exec", 2L, "Image is blurred", List.of())));
+        List.of(new InspectionCorrectionRequest.Item("exec", 2L, "Image is blurred", List.of("failed-media"))));
   }
 
   InspectionCorrectionResponse opened() {
@@ -313,7 +327,9 @@ class InspectionCorrectionServiceTest {
     var row = opened();
     when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
     var pending = service.resubmit("mission", row.id(), decision(row));
-    var returned = service.returnToStaff("mission", row.id(), decision(pending));
+    execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+    var returned = service.returnToStaff("mission", row.id(), new InspectionCorrectionDecision(pending.version(), "Still blurred", pending.reviewToken(),
+        List.of(new InspectionCorrectionRequest.Item("exec", execution.getVersion(), "Still blurred", List.of("replacement")))));
     assertThat(returned.status()).isEqualTo(InspectionCorrectionStatus.OPEN);
     assertThat(savedEvents).hasSize(3);
   }
@@ -430,7 +446,7 @@ class InspectionCorrectionServiceTest {
   }
 
   @Test
-  void checklistReviewReturnsFailedWorkWithItsAssessmentReason() {
+  void failedReinspectionDoesNotReopenWithoutAnExplicitFileSelection() {
     var row = opened();
     when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
     service.resubmit("mission", row.id(), decision(row));
@@ -440,8 +456,8 @@ class InspectionCorrectionServiceTest {
     execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
     execution.setAssessmentNote("Still blurred");
     service.reconcileChecklistReview("mission");
-    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.OPEN);
-    assertThat(savedEvents.get(savedEvents.size() - 1).getAction()).isEqualTo("RETURNED");
+    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.SUBMITTED);
+    assertThat(savedEvents.get(savedEvents.size() - 1).getAction()).isEqualTo("RESUBMITTED");
   }
 
   @Test
@@ -472,5 +488,87 @@ class InspectionCorrectionServiceTest {
     var drafts = (com.ondemandmonitoring.mission.inspection.service.IInternalInspectionMissionService)
         org.springframework.test.util.ReflectionTestUtils.getField(service, "draftMissions");
     verify(drafts).ensureDraft("mission", "correction", false);
+  }
+  @Test void rejectsResubmissionWhenOnlyOldEvidenceExistsEvenWhenCountsAreReady() {
+    var row = opened(); when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
+    when(media.findValidatedCorrectionUploadIds(anyString(), anyString(), any())).thenReturn(List.of());
+    assertThatThrownBy(() -> service.resubmit("mission", row.id(), decision(row)))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.CHECKLIST_NOT_READY));
+    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.OPEN);
+  }
+  @Test void aNewUploadMustBeAttachedToEachReturnedItem() {
+    var row = opened(); when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
+    when(policy.active("mission")).thenReturn(List.of());
+    assertThatThrownBy(() -> service.resubmit("mission", row.id(), decision(row))).isInstanceOf(ApiException.class);
+    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.OPEN);
+  }
+  @Test void newUploadsAreScopedToTheLatestReturnRatherThanTheInitialRequest() {
+    var row = opened();
+    var returned = new InspectionCorrectionEvent(); returned.setAction("RETURNED");
+    var since = Instant.parse("2026-11-15T00:00:00Z"); returned.setOccurredAt(since); savedEvents.add(returned);
+    when(missions.findById("mission")).thenReturn(Optional.of(mission));
+    when(auth.canViewMission("mission")).thenReturn(true);
+    when(corrections.findByMission_IdOrderByRequestedAtDescIdDesc("mission")).thenReturn(List.of(correction));
+    service.list("mission");
+    verify(media).findValidatedCorrectionUploadIds("mission", row.id(), since);
+  }
+
+  @Test void dossierRequiresRejectedFileSelectionForEveryFailedChecklist() {
+    var initial = request();
+    var empty = new InspectionCorrectionRequest(initial.clientRequestId(), initial.mode(),
+        List.of(new InspectionCorrectionRequest.Item("exec", 2L, "Blurred", List.of())));
+    assertThatThrownBy(() -> service.request("mission", empty)).isInstanceOf(ApiException.class);
+    verify(corrections, never()).saveAndFlush(any());
+  }
+  @Test void repeatRejectionCannotOmitTheNewFailedFileSelection() {
+    var row = opened(); when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
+    var pending = service.resubmit("mission", row.id(), decision(row));
+    execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+    assertThatThrownBy(() -> service.returnToStaff("mission", row.id(), decision(pending))).isInstanceOf(ApiException.class);
+    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.SUBMITTED);
+  }
+
+  @Test void replacementCountsNeverBypassTheChecklistEvidenceQuota() {
+    var row = opened(); when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
+    when(policy.evidenceRequirementsSatisfied(eq(execution), anyList(), eq(false))).thenReturn(false);
+    execution.setExecutionStatus(ChecklistExecutionStatus.UNABLE_TO_VERIFY);
+    execution.setUnableToVerifyReason("Could not verify the full scope");
+    assertThatThrownBy(() -> service.resubmit("mission", row.id(), decision(row))).isInstanceOf(ApiException.class);
+    assertThat(correction.getStatus()).isEqualTo(InspectionCorrectionStatus.OPEN);
+  }
+
+
+  @Test void returnedDossierCanSwitchToFlightWithoutChangingAcceptedChecklist() {
+    assertMixedReturn(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT);
+  }
+  @Test void returnedDossierCanStayDossierWithoutChangingAcceptedChecklist() {
+    assertMixedReturn(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT);
+  }
+  private void assertMixedReturn(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode mode) {
+    var opened = opened();
+    when(policy.ready(eq(execution), anyList(), eq(false))).thenReturn(true);
+    var submitted = service.resubmit("mission", opened.id(), decision(opened));
+    execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+    var accepted = new MissionChecklistExecution(); accepted.setId("accepted");
+    accepted.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT); accepted.setAssessmentNote("Keep accepted finding");
+    var retained = new InspectionCorrectionItem(); retained.setExecution(accepted);
+    savedItems.add(retained);
+    when(missions.findById("mission")).thenReturn(Optional.of(mission));
+    when(auth.canViewMission("mission")).thenReturn(true);
+    when(corrections.findByMission_IdOrderByRequestedAtDescIdDesc("mission")).thenReturn(List.of(correction));
+    var current = service.list("mission").getFirst();
+    var returned = service.returnToStaff("mission", opened.id(), new InspectionCorrectionDecision(current.version(), "Still blurred", current.reviewToken(),
+        List.of(new InspectionCorrectionRequest.Item("exec", execution.getVersion(), "Still blurred", List.of("replacement"))), mode));
+    assertThat(returned.mode()).isEqualTo(mode);
+    assertThat(returned.status()).isEqualTo(InspectionCorrectionStatus.OPEN);
+    assertThat(accepted.getAssessmentStatus()).isEqualTo(ChecklistAssessmentStatus.COMPLIANT);
+    assertThat(accepted.getAssessmentNote()).isEqualTo("Keep accepted finding");
+    assertThat(retained.getRejectionSnapshot()).isNull();
+    var drafts = (com.ondemandmonitoring.mission.inspection.service.IInternalInspectionMissionService)
+        org.springframework.test.util.ReflectionTestUtils.getField(service, "draftMissions");
+    if (mode == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT) {
+      verify(drafts).ensureDraft("mission", opened.id(), false);
+      assertThat(savedEvents).extracting(InspectionCorrectionEvent::getAction).contains("RETURNED", "FLIGHT_REQUIRED");
+    } else verifyNoInteractions(drafts);
   }
 }

@@ -39,11 +39,12 @@ class MissionWorkspaceStompTest {
     @Test void allowsOwnLogicalQueueOnlyAndPreventsBrokerSpoofingAndPhysicalQueueAccess() {
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/mission-events", true), null)).isNotNull();
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/order-events", true), null)).isNotNull();
+        assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/image-quality-events", true), null)).isNotNull();
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/notifications/refresh", true), null)).isNotNull();
         assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/mission-events", false), null)).isInstanceOf(IllegalArgumentException.class);
-        for (String destination : java.util.List.of("/queue/mission-events-userOTHER", "/user/victim/queue/mission-events", "/topic/mission/m", "/queue/mission-events", "/user/queue/*"))
+        for (String destination : java.util.List.of("/queue/image-quality-events-userOTHER", "/user/victim/queue/image-quality-events", "/queue/mission-events-userOTHER", "/user/victim/queue/mission-events", "/topic/mission/m", "/queue/mission-events", "/user/queue/*"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
-        for (String destination : java.util.List.of("/queue/mission-events", "/topic/chat/room", "/user/queue/mission-events", "/topic/notifications/refresh"))
+        for (String destination : java.util.List.of("/user/queue/image-quality-events", "/queue/mission-events", "/topic/chat/room", "/user/queue/mission-events", "/topic/notifications/refresh"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SEND, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
         when(participants.existsByChatRoomIdAndUserId("room", "subject")).thenReturn(true);
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/chat/room/typing", true), null)).isNotNull();

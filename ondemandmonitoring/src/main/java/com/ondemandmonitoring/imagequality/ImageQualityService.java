@@ -25,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class ImageQualityService {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents> workspaceEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<ImageQualityRealtime> qualityRealtime;
     static final Set<String> PROFILES = Set.of("PANORAMA","DETAIL","INFRASTRUCTURE","MAPPING","CHANGE_COMPARISON");
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -166,6 +168,9 @@ public class ImageQualityService {
     }
     void event(UUID id,String actor,String action) {
         db.update("insert into image_quality_event(check_id,actor,action) values(?,?,?)",id,actor,action);
+        if (qualityRealtime != null) qualityRealtime.ifAvailable(events ->
+            db.queryForList("select media_id,requested_by from image_quality_check where id=?",id)
+                .forEach(row -> events.changed(id,(String)row.get("media_id"),(String)row.get("requested_by"))));
         if (workspaceEvents != null) workspaceEvents.ifAvailable(events ->
             db.queryForList("select mission_id from image_quality_check where id=?",String.class,id)
                 .forEach(mission -> events.changed(mission,Set.of("checklist"))));

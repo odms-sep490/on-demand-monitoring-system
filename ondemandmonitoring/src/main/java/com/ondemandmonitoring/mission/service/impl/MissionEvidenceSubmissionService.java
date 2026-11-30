@@ -38,7 +38,8 @@ public class MissionEvidenceSubmissionService {
         var mission = missions.findById(missionId).orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         if (!authorization.canViewMission(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
         var rows = submissions.findByMission_IdOrderByRevisionDesc(missionId);
-        return new State(canSubmit(mission), handoff.reviewable(missionId), token(missionId), rows.stream()
+        return new State(canSubmit(mission) && MissionEvidenceQuantityPolicy.evaluate(executions.findOrderedByMissionId(missionId),
+                evidence.active(missionId), Map.of(), evidence::active, false).ready(), handoff.reviewable(missionId), token(missionId), rows.stream()
             .map(s -> new Revision(s.getRevision(), s.getSubmittedBy(), s.getSubmittedAt(), s.getCorrectionId())).toList());
     }
 
@@ -62,6 +63,8 @@ public class MissionEvidenceSubmissionService {
                 || links.stream().anyMatch(e -> eligibility.ineligibilityReason(e.getMediaAsset(), false) != null))
             throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
                 "Complete the checklist and validate every attached evidence file before submitting");
+        if (!MissionEvidenceQuantityPolicy.evaluate(rows, links, Map.of(), evidence::active, false).ready())
+            throw new ApiException(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET);
         capture(mission, command.clientRequestId().toString(), null);
         return get(missionId);
     }

@@ -91,10 +91,12 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         }).toList();
         boolean operational = scope.isMaterialized(mission) && operationalReady(mission, actual, links);
         var quantity = selectedDeliveryQuantity(actual, links, delegated);
+        var evidenceQuantity = MissionEvidenceQuantityPolicy.evaluate(actual, links, delegated, evidenceService::active, false);
         boolean finalReady = quantity.ready() && operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
         var blockers = new java.util.LinkedHashSet<String>();
         rows.forEach(r -> blockers.addAll(r.getBlockingReasons()));
         if (!quantity.ready()) blockers.add("DELIVERY_MEDIA_QUANTITY_NOT_MET");
+        if (!evidenceQuantity.ready()) blockers.add("EVIDENCE_MEDIA_QUANTITY_NOT_MET");
         if (!operational && blockers.isEmpty()) blockers.add(MissionRuntimeGate.isStructurallyFinalized(mission)
                 ? "CHECKLIST_EXECUTION_INTEGRITY_INVALID" : "CHECKLIST_ASSIGNMENT_NOT_FINALIZED");
         // Preserve Phase 5 readyForSubmission as package readiness; actor/status/result locks are independent.
@@ -103,7 +105,7 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
                 operational, operational
                         && mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS
                         && mission.getActualEndAt() != null && mission.getCompletedAt() == null,
-                finalReady, List.copyOf(blockers), quantity);
+                finalReady, List.copyOf(blockers), quantity, evidenceQuantity);
     }
 
     @Override
@@ -252,7 +254,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
     private boolean operationalReady(Mission mission, List<MissionChecklistExecution> actual,
             List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence> links) {
         var delegated=inspectionCorrections.delegatedExecutions(mission.getId());
-        return !actual.isEmpty() && actual.stream().allMatch(execution -> delegated.containsKey(execution.getId()) ||
+        return !actual.isEmpty() && MissionEvidenceQuantityPolicy.evaluate(actual, links, delegated, evidenceService::active, false).ready()
+                && actual.stream().allMatch(execution -> delegated.containsKey(execution.getId()) ||
                 mission.getOrder().getId().equals(execution.getOrderId())
                 && execution.getExecutionStatus().isTerminal()
                 && execution.getOrderChecklistItem() != null
@@ -266,7 +269,12 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
     @Override
     @Transactional(readOnly = true)
     public void requireReadyForSubmission(Mission mission) {
-        if (!isReadyForSubmission(mission)) throw new ApiException(ErrorCode.CHECKLIST_NOT_READY, readinessMessage(mission, false));
+        if (!isReadyForSubmission(mission)) {
+            var quantity = MissionEvidenceQuantityPolicy.evaluate(executions.findOrderedByMissionId(mission.getId()),
+                    evidenceService.active(mission.getId()), inspectionCorrections.delegatedExecutions(mission.getId()), evidenceService::active, false);
+            if (!quantity.ready()) throw new ApiException(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET);
+            throw new ApiException(ErrorCode.CHECKLIST_NOT_READY, readinessMessage(mission, false));
+        }
     }
 
     @Override
@@ -287,8 +295,7 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         if (!scope.isMaterialized(mission)) throw new ApiException(ErrorCode.CHECKLIST_NOT_READY);
         var actual = executions.findOrderedByMissionId(mission.getId());
         var links = evidenceService.active(mission.getId());
-        if (!operationalReady(mission, actual, links))
-            throw new ApiException(ErrorCode.CHECKLIST_NOT_READY, readinessMessage(mission, false));
+        if (!operationalReady(mission, actual, links)) requireReadyForSubmission(mission);
         inspectionCorrections.requireResolved(mission.getId());
         var delegated=inspectionCorrections.delegatedExecutions(mission.getId());
         for (var execution : actual) {
@@ -320,21 +327,7 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
             List<MissionChecklistExecution> actual,
             List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence> links,
             java.util.Map<String, MissionChecklistExecution> delegated) {
-        var requirements = actual.stream().map(e -> DeliveryMediaQuantityPolicy.requirement(e.getOrderChecklistItem())).toList();
-        java.util.Map<String, List<DeliveryMediaQuantityPolicy.File>> bundles = new java.util.LinkedHashMap<>();
-        java.util.Map<String, List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence>> supplemental = new java.util.HashMap<>();
-        var eligibility = new ChecklistEvidencePolicy();
-        for (var original : actual) {
-            var execution = delegated.getOrDefault(original.getId(), original);
-            var source = execution == original ? links : supplemental.computeIfAbsent(execution.getMissionId(), evidenceService::active);
-            bundles.put(original.getOrderChecklistItem().getId(), source.stream()
-                    .filter(link -> link.getDetachedAt() == null && link.isSelectedForCustomer()
-                            && execution.getId().equals(link.getMissionChecklistExecution().getId())
-                            && link.getMediaAsset() != null
-                            && eligibility.ineligibilityReason(link.getMediaAsset(), true) == null)
-                    .map(link -> DeliveryMediaQuantityPolicy.file(link.getMediaAsset())).toList());
-        }
-        return DeliveryMediaQuantityPolicy.evaluate(new DeliveryMediaQuantityPolicy.Context(requirements, java.util.Map.of(), 0, 0), bundles);
+        return MissionEvidenceQuantityPolicy.evaluate(actual, links, delegated, evidenceService::active, true);
     }
 
     // Existing manager recovery and historical approved results retain their original evidence semantics.

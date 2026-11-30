@@ -399,10 +399,14 @@ class MissionChecklistExecutionServiceTest {
         when(evidence.readyForInspectorApproval(execution,List.of(one,two))).thenReturn(true);
         assertFalse(service.isReadyForInspectorApproval(mission));
         var response=service.getByMissionId("m");
-        assertTrue(response.readyForSubmission());
+        assertFalse(response.readyForSubmission());
+        assertFalse(response.readyForMissionCompletion());
+        assertFalse(response.checklistEvidenceReady());
+        assertEquals(1,response.evidenceQuantity().missingImages());
+        error(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, () -> service.requireReadyForSubmission(mission));
         assertFalse(response.readyForFinalApproval());
         assertEquals(1,response.deliveryQuantity().missingImages());
-        error(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET, () -> service.requireReadyForInspectorApproval(mission));
+        error(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, () -> service.requireReadyForInspectorApproval(mission));
         assertNull(one.getDetachedAt());assertNull(two.getDetachedAt());
     }
 

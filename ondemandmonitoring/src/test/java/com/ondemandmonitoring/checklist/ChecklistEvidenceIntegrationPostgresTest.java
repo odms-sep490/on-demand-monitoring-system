@@ -143,17 +143,22 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',assessment_status='COMPLIANT',started_at=now(),completed_at=now() where mission_id=?",mission);
         jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_id=?",mission);
         var before=executionService.getByMissionId(mission);
-        assertTrue(before.readyForSubmission());assertFalse(before.readyForFinalApproval());
+        assertFalse(before.readyForSubmission());assertFalse(before.readyForFinalApproval());
+        assertEquals(1,before.evidenceQuantity().missingFiles());
+        assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET,assertThrows(ApiException.class,
+                ()->transaction.executeWithoutResult(tx -> executionService.requireReadyForSubmission(
+                        missions.findById(mission).orElseThrow()))).getErrorCode());
         assertEquals(1,before.deliveryQuantity().missingFiles());
         assertEquals(2,jdbc.queryForObject("select count(*) from mission_checklist_evidence where mission_id=?",Integer.class,mission));
         assertEquals(1,jdbc.queryForObject("select count(*) from drone_media where mission_id=?",Integer.class,mission));
-        assertEquals(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET,assertThrows(ApiException.class,
+        assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET,assertThrows(ApiException.class,
                 ()->transaction.executeWithoutResult(tx -> executionService.requireReadyForInspectorApproval(
                         missions.findById(mission).orElseThrow()))).getErrorCode());
         String extra=asset(mission,MediaStatus.AVAILABLE);var target=before.executions().getLast();
         evidenceService.attach(mission,new BatchChecklistEvidenceRequest(extra,List.of(new BatchChecklistEvidenceRequest.Target(target.getId(),target.getVersion())),null));
         jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_id=?",mission);
         var after=executionService.getByMissionId(mission);
+        assertTrue(after.readyForSubmission());assertTrue(after.evidenceQuantity().ready());
         assertTrue(after.deliveryQuantity().ready());
         assertFalse(after.readyForFinalApproval(),"New evidence must still be reassessed by Inspector");
         jdbc.update("update mission_checklist_executions set assessment_status='COMPLIANT' where mission_id=?",mission);

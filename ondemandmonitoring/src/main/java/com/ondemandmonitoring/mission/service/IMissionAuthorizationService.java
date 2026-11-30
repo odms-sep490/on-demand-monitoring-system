@@ -22,6 +22,7 @@ public interface IMissionAuthorizationService {
     boolean canViewMissionMedia(String missionId);
     boolean canUploadMissionMedia(String missionId);
     boolean canReviewMissionMedia(String missionId);
+    boolean canReviewImageQuality(String missionId);
     boolean canCompleteMission(String missionId);
     boolean canConfirmMissionFailure(String missionId);
     boolean canFailMission(String missionId);

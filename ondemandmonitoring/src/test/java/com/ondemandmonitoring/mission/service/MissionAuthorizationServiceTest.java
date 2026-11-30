@@ -26,7 +26,8 @@ class MissionAuthorizationServiceTest {
     private final MissionStaffAssignmentRepository assignments = mock(MissionStaffAssignmentRepository.class);
     private final MissionRepository missions = mock(MissionRepository.class);
     private final AuthenticatedUserResolver resolver = mock(AuthenticatedUserResolver.class);
-    private final IMissionAuthorizationService policy = new MissionAuthorizationServiceImpl(assignments, missions, resolver, mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class), com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
+    private final com.ondemandmonitoring.mission.repository.MissionResultRepository results = mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class);
+    private final IMissionAuthorizationService policy = new MissionAuthorizationServiceImpl(assignments, missions, resolver, results, com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
     private User staff;
     private Mission mission;
 
@@ -342,6 +343,32 @@ class MissionAuthorizationServiceTest {
         assertThat(policy.canAssessMonitoringChecklist("mission-1")).isFalse();
         correction.setStatus(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.SUBMITTED);
         assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RoleCode.class, names = {"STAFF", "MANAGER", "ADMIN"})
+    void acceptedInspectionKeepsQualityReadableButLocksEveryReviewer(RoleCode role) {
+        staff.setRole(Role.builder().code(role).active(true).build());
+        mission.setStatus(MissionStatus.COMPLETED);
+        mission.setActualEndAt(Instant.now()); mission.setCompletedAt(Instant.now());
+        var entry = assign(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
+        entry.setReleasedAt(Instant.now()); entry.setReleaseReason("MISSION_COMPLETE"); entry.setIsCurrent(false);
+        when(assignments.existsByMissionIdAndStaffId("mission-1", "staff-1")).thenReturn(true);
+        var result = new com.ondemandmonitoring.mission.domain.MissionResult();
+        result.setApprovalStatus(com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED);
+        result.setInspectorConfirmed(false);
+        when(results.findByMissionId("mission-1")).thenReturn(Optional.of(result));
+        assertThat(policy.canReviewImageQuality("mission-1")).isTrue();
+        result.setInspectorConfirmed(true);
+        assertThat(policy.canViewMissionMedia("mission-1")).isTrue();
+        assertThat(policy.canReviewImageQuality("mission-1")).isFalse();
+    }
+
+    @Test
+    void anUnrelatedStaffMemberCannotReadOrReviewImageQuality() {
+        mission.setStatus(MissionStatus.COMPLETED); mission.setActualEndAt(Instant.now());
+        assertThat(policy.canViewMissionMedia("mission-1")).isFalse();
+        assertThat(policy.canReviewImageQuality("mission-1")).isFalse();
     }
 
     @Test

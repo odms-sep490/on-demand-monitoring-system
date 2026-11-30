@@ -36,6 +36,8 @@ public class MissionAccessController {
                 authorization.canAssessMonitoringChecklist(id),
                 authorization.canConfirmMissionFailure(id),
                 authorization.canAccessMissionInspection(id),
-                authorization.canManageMissions() || authorization.canReviewMissionMedia(id)));
+                authorization.canManageMissions() || authorization.canReviewMissionMedia(id),
+                authorization.canViewMissionMedia(id),
+                authorization.canReviewImageQuality(id)));
     }
 }

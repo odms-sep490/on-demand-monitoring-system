@@ -338,6 +338,16 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     }
 
     @Override
+    public boolean canReviewImageQuality(String missionId) {
+        return findMissionById(missionId)
+                .filter(mission -> results.findByMissionId(mission.getId())
+                        .map(result -> result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED
+                                || !result.isInspectorConfirmed()).orElse(true))
+                .filter(mission -> canManageMissions() || canReviewMissionMedia(mission.getId()))
+                .isPresent();
+    }
+
+    @Override
     public boolean canCompleteMission(String missionId) {
         return findRuntimeMissionById(missionId)
                 .filter(mission -> mission.getStatus() == MissionStatus.IN_PROGRESS

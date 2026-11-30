@@ -290,8 +290,9 @@ public class QuoteService implements IQuoteService {
                 request.managerNote(), duplicateTarget, currentItems);
         String note = trimToNull(request.managerNote());
         if (item.getReviewStatus() == request.status() && Objects.equals(item.getManagerNote(), note)
-                && Objects.equals(item.getDuplicateOfItem(), duplicateTarget))
+                && Objects.equals(item.getDuplicateOfItem(), duplicateTarget)) {
             return guidanceResponse(order, item, isManager(currentUser.getCurrentUser()), null);
+        }
         supersedeQuotes(active);
         item.setDuplicateOfItem(duplicateTarget);
         item.setReviewStatus(request.status());
@@ -303,7 +304,7 @@ public class QuoteService implements IQuoteService {
         } else if (request.status() == ChecklistReviewStatus.REJECTED) {
             item.setPricingStatus(ChecklistPricingStatus.REJECTED);
             // A previous accepted quote may have populated these fields. A rejected row
-            // remains in the order history, but none of its old price may be reused.
+            // remains in the order history, excluded from pricing (0 VND).
             item.setManagerQuotedPrice(null);
             item.setSystemCalculatedPrice(null);
             item.setManagerPriceAdjustmentReason(null);

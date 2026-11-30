@@ -156,7 +156,9 @@ public class OrderService implements IOrderService {
                 && order.getOrderStatus() != OrderStatus.CANCELLED
                 && order.getOrderStatus() != OrderStatus.COMPLETED
                 && order.getOrderStatus() != OrderStatus.REJECTED;
-        if (order.getOrderStatus() != OrderStatus.PENDING && !managerCanCancel) {
+        boolean checklistCorrection = order.getOrderStatus() == OrderStatus.NEEDS_INFO
+                && "CHECKLIST".equals(order.getRequestedUpdateScope());
+        if (order.getOrderStatus() != OrderStatus.PENDING && !checklistCorrection && !managerCanCancel) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Order cannot be cancelled in its current state");
         }
         if (manager && missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(orderId).stream()
@@ -611,9 +613,9 @@ public class OrderService implements IOrderService {
         if (order.getOrderStatus() != OrderStatus.NEEDS_INFO) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Order is not waiting for additional information");
         }
-        if ("LOCATION".equals(order.getRequestedUpdateScope())) {
+        if ("LOCATION".equals(order.getRequestedUpdateScope()) || "CHECKLIST".equals(order.getRequestedUpdateScope())) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "This request requires the monitoring location to be updated");
+                    "Update the requested location or checklist instead of submitting unrelated information");
         }
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone());
@@ -670,6 +672,10 @@ public class OrderService implements IOrderService {
                 List.of(QuoteStatus.ACCEPTED_BY_CUSTOMER));
         if (acceptedQuote.isPresent())
             throw new ApiException(ErrorCode.INVALID_REQUEST, "An Order cannot be edited after its quote is accepted");
+
+        if (order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope())) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Update the requested checklist before submitting the order again");
+        }
 
         boolean pricingInputsChanged = request.coverageArea() != null
                 || request.altitudeM() != null || request.estimatedLengthM() != null

@@ -83,6 +83,7 @@ public class DroneHealthService {
         double measuredDistance = 0.0;
         boolean hasDistance = false;
         boolean hasTelemetry = false;
+        boolean hasCockpit = false;
         boolean hasManual = false;
 
         for (ResourceUsageRecordEntity record : verifiedRecords) {
@@ -95,7 +96,9 @@ public class DroneHealthService {
                 measuredDistance += record.getDistanceM();
                 hasDistance = true;
             }
-            if ("TELEMETRY_ACTUAL".equals(record.getSource())) {
+            if ("COCKPIT_SESSION".equals(record.getSource())) {
+                hasCockpit = true;
+            } else if ("TELEMETRY_ACTUAL".equals(record.getSource())) {
                 hasTelemetry = true;
             } else if ("VERIFIED_MANUAL".equals(record.getSource())) {
                 hasManual = true;
@@ -104,7 +107,8 @@ public class DroneHealthService {
 
         // Estimated usage from past/completed time locks when no verified usage exists for those intervals
         long estimatedFromLocks = computeUnverifiedLockSeconds(device.getId(), verifiedRecords);
-        lifetimeEstimatedSeconds += estimatedFromLocks;
+        lifetimeActualSeconds += estimatedFromLocks;
+        if (estimatedFromLocks > 0L) hasCockpit = true;
 
         List<ResourceMaintenanceCycleEntity> deviceCycles = cycleRepository
                 .findByDeviceIdOrderByDetectedAtDesc(device.getId());
@@ -129,7 +133,7 @@ public class DroneHealthService {
                 .map(ResourceMaintenanceCycleEntity::getCheckpointAt)
                 .orElse(null);
 
-        boolean hasVerifiedUsage = !verifiedRecords.isEmpty();
+        boolean hasVerifiedUsage = !verifiedRecords.isEmpty() || estimatedFromLocks > 0L;
         Long sinceMaintenanceSeconds = hasVerifiedUsage
                 ? Math.max(0L, lifetimeActualSeconds - checkpointSeconds)
                 : null;
@@ -157,7 +161,9 @@ public class DroneHealthService {
             }
         }
 
-        String usageSource = resolveUsageSource(hasTelemetry, hasManual, lifetimeEstimatedSeconds > 0L);
+        String usageSource = hasCockpit
+                ? (hasTelemetry || hasManual || lifetimeEstimatedSeconds > 0L ? "MIXED" : "COCKPIT_SESSION")
+                : resolveUsageSource(hasTelemetry, hasManual, lifetimeEstimatedSeconds > 0L);
 
         return new DroneHealthResponse(
                 device.getId(),
@@ -281,14 +287,14 @@ public class DroneHealthService {
         for (var assignment : deviceAssignmentRepository.findCurrentByDeviceIdAndMissionStatusIn(
                 deviceId, List.of(com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS))) {
             Mission mission = assignment.getMission();
-            if (mission == null || mission.getActualStartAt() == null || mission.getCompletedAt() != null) continue;
+            if (mission == null || mission.getCockpitUsageStartedAt() == null || mission.getCompletedAt() != null) continue;
             if (!seen.add(mission.getId())) continue;
             boolean coveredByVerified = verifiedRecords.stream()
                     .anyMatch(record -> mission.getId().equals(record.getMissionId()));
             if (coveredByVerified) continue;
-            Instant end = mission.getActualEndAt() != null ? mission.getActualEndAt() : now;
-            if (mission.getActualStartAt().isBefore(end)) {
-                estimated += Duration.between(mission.getActualStartAt(), end).getSeconds();
+            Instant end = mission.getCockpitUsageEndedAt() != null ? mission.getCockpitUsageEndedAt() : now;
+            if (mission.getCockpitUsageStartedAt().isBefore(end)) {
+                estimated += Duration.between(mission.getCockpitUsageStartedAt(), end).getSeconds();
             }
         }
         return estimated;

@@ -98,6 +98,16 @@ class OrderServiceTest {
     }
 
     @Test
+    void customerCanCancelOwnOrderWhenChecklistCorrectionIsRequested() {
+        Order order = Order.builder().orderStatus(OrderStatus.NEEDS_INFO)
+                .customer(authenticatedUserResolver.getCurrentUser()).build();
+        order.setId("cancel-correction"); order.setRequestedUpdateScope("CHECKLIST");
+        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.save(order)).thenReturn(order);
+        assertEquals(OrderStatus.CANCELLED, orderService.cancelBeforeReview(order.getId()).getOrderStatus());
+    }
+
+    @Test
     void customerCannotCancelAfterManagerStartsReview() {
         Order order = Order.builder().orderStatus(OrderStatus.UNDER_REVIEW)
                 .customer(authenticatedUserResolver.getCurrentUser()).build();

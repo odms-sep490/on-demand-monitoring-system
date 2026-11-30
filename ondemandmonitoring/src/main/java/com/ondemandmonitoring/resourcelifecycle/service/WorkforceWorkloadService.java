@@ -154,7 +154,7 @@ public class WorkforceWorkloadService {
                 projectedDaily,
                 projectedWeekly,
                 projectedMonthly,
-                restBeforeMission,
+                projectedStart != null ? restBeforeMission : null,
                 Set.of(),
                 limits);
 
@@ -171,7 +171,8 @@ public class WorkforceWorkloadService {
                 yearlyActual,
                 yearlyEstimated,
                 restBeforeMission,
-                evaluation.status(),
+                projectedStart == null && referenceDate.equals(today) && !estimatedSpans.isEmpty()
+                        && "ELIGIBLE".equals(evaluation.status()) ? "WORKING" : evaluation.status(),
                 evaluation.maxUtilizationPercent(),
                 evaluation.blocked(),
                 policy == null ? null : policy.getId(),

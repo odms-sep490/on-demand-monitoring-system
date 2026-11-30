@@ -1,9 +1,15 @@
 """Exercise the real nested controller loop without importing MAVSDK/Gazebo."""
 import ast
 import math
+import sys
+from types import SimpleNamespace
 from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from flight_smoothing import approach_speed, vertical_velocity_down, slew_yaw
 
 
 class AutoPlanVerticalMotionTest(unittest.IsolatedAsyncioTestCase):
@@ -17,6 +23,10 @@ class AutoPlanVerticalMotionTest(unittest.IsolatedAsyncioTestCase):
         module = ast.fix_missing_locations(ast.Module(body=[loop], type_ignores=[]))
         state = dict(
             math=math, time=type("Clock", (), {"monotonic": staticmethod(lambda: 1.0)}),
+            camera=SimpleNamespace(sim_clock=SimpleNamespace(rate=1.0)),
+            approach_speed=approach_speed, vertical_velocity_down=vertical_velocity_down, slew_yaw=slew_yaw,
+            AUTO_PLAN_DECEL_M_S2=1.5, AUTO_PLAN_APPROACH_GAIN=0.5,
+            AUTO_PLAN_YAW_RATE_DEG_S=30.0, current_yaw_deg=0.0,
             auto_plan_active=True, local_position_ready=True,
             auto_plan_last_update_s=None, auto_plan_index=0,
             auto_plan_desired_altitude_m=10.0, current_local_down_m=-10.0,

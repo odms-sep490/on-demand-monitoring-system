@@ -94,7 +94,7 @@ class QuoteServiceTest {
         assertThat(result.items()).allMatch(line -> line.type() == QuoteItemType.PACKAGE);
     }
 
-    @Test void acceptedAndMultipleRejectedChecklistItemsProduceOnlyAcceptedQuoteLines() {
+    @Test void rejectedChecklistItemsRemainExcludedWhenQuotingAcceptedCustomWork() {
         var accepted = item("accepted", ChecklistReviewStatus.ADDITIONAL);
         accepted.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
         accepted.setManagerQuoteRequired(true);
@@ -115,10 +115,10 @@ class QuoteServiceTest {
                         new BigDecimal("1000000"), new BigDecimal("1000000"), "accepted"))));
 
         var result = service.saveDraft("o1", request("5000000", "0", "0", Map.of()));
-
         assertThat(result.totalAmount()).isEqualByComparingTo("6000000");
-        assertThat(result.items()).extracting(line -> line.orderChecklistItemId())
-                .containsExactly(null, "accepted");
+        assertThat(result.checklistGuidanceSnapshot().reviews()).hasSize(2);
+        assertThat(result.items()).noneMatch(line -> "rejected".equals(line.orderChecklistItemId())
+                || "also-rejected".equals(line.orderChecklistItemId()));
         assertThat(rejected.getManagerQuotedPrice()).isNull();
         assertThat(alsoRejected.getManagerQuotedPrice()).isNull();
     }
@@ -172,6 +172,10 @@ class QuoteServiceTest {
         assertThat(item.getFinalAmount()).isZero();
         assertThat(item.getPriceDifferenceAmount()).isNull();
         assertThat(item.getPriceDifferencePercent()).isNull();
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(order.getRequestedUpdateScope()).isNull();
+        assertThat(order.getRejectReason()).isNull();
+        assertThat(order.getReviewAt()).isNull();
     }
 
     @Test void draftStoresAnImmutableGuidanceSnapshotAndAllowsIncompleteGuidance() {

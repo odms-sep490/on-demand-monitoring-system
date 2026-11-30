@@ -273,7 +273,9 @@ public class NotificationFeedService {
         Instant timestamp = order.getOrderStatus() == OrderStatus.PENDING
                 ? order.getCreatedAt() : eventAt(order);
         return new NotificationItemResponse(
-                "order:" + order.getId() + ":" + type.name().toLowerCase(),
+                "order:" + order.getId() + ":" + type.name().toLowerCase()
+                        + (order.getOrderStatus() == OrderStatus.NEEDS_INFO && order.getReviewAt() != null
+                                ? ":" + order.getReviewAt() : ""),
                 type,
                 order.getId(),
                 null,
@@ -304,7 +306,8 @@ public class NotificationFeedService {
 
     private Instant eventAt(Order order) {
         if ((order.getOrderStatus() == OrderStatus.APPROVED
-                || order.getOrderStatus() == OrderStatus.REJECTED)
+                || order.getOrderStatus() == OrderStatus.REJECTED
+                || order.getOrderStatus() == OrderStatus.NEEDS_INFO)
                 && order.getReviewAt() != null) {
             return order.getReviewAt();
         }

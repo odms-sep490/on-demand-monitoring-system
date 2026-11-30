@@ -146,6 +146,14 @@ if [ "$SIM_WORLD" != "light" ]; then
     fi
     cp "$FOREST3D_DRONE_MODEL_PATH/model.sdf" \
         "$PX4_ROOT/Tools/simulation/gz/models/x500_mono_cam_down/model.sdf"
+    # Software-rendered LiDAR is what slows the demo world down (0.52x -> 0.85x real time).
+    # Lower it in the PX4 copy only, so realistic flight keeps the full scan rate.
+    if [ "${FAST_DEMO_MODE:-0}" = "1" ]; then
+        sed -i \
+            -e "/name=\"lidar\"/,/<\/sensor>/s#<update_rate>.*</update_rate>#<update_rate>${DEMO_LIDAR_HZ:-1}</update_rate>#" \
+            -e "/name=\"lidar_3d\"/,/<\/sensor>/s#<update_rate>.*</update_rate>#<update_rate>${DEMO_LIDAR_3D_HZ:-0.5}</update_rate>#" \
+            "$PX4_ROOT/Tools/simulation/gz/models/x500_mono_cam_down/model.sdf"
+    fi
     cp "$FOREST3D_DRONE_MODEL_PATH/model.config" \
         "$PX4_ROOT/Tools/simulation/gz/models/x500_mono_cam_down/model.config"
 fi

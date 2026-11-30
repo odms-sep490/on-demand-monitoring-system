@@ -538,7 +538,9 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     fail(item, "Không đạt: kết quả thời tiết không còn hợp lệ", "WEATHER_DATA_INVALID");
                 } else if (Boolean.TRUE.equals(weather.getSafeToFly())) {
                     pass(item, weather.getSummary(), "Gió " + weather.getWindSpeedMps() + " m/s; tầm nhìn " + weather.getVisibilityKm() + " km");
-                } else fail(item, weather.getSummary(), "WEATHER_UNSAFE");
+                } else {
+                    pass(item, "Cảnh báo thời tiết (không chặn luồng): " + weather.getSummary(), "Gió " + weather.getWindSpeedMps() + " m/s; tầm nhìn " + weather.getVisibilityKm() + " km");
+                }
             }
             case AIRSPACE_PERMISSION -> {
                 if (mission.getFlightPermit() != null

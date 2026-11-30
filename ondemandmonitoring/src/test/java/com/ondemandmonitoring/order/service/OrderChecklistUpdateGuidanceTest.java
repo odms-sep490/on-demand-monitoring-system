@@ -104,6 +104,17 @@ class OrderChecklistUpdateGuidanceTest {
         assertFalse(added.isGuidanceReady());
     }
 
+    @Test void correctedChecklistReturnsToPendingReview() {
+        order.setOrderStatus(OrderStatus.NEEDS_INFO);
+        order.setRequestedUpdateScope("CHECKLIST"); order.setRejectReason("Revise roof inspection");
+        var changed = inherit(); changed.setContentOverride("Inspect accessible roof only");
+        update(List.of(changed));
+        assertEquals(OrderStatus.PENDING, order.getOrderStatus());
+        assertNull(order.getRequestedUpdateScope()); assertNull(order.getRejectReason());
+        assertNotNull(order.getInformationSubmittedAt());
+        assertEquals(com.ondemandmonitoring.order.enums.ChecklistReviewStatus.PENDING, saved.getFirst().getReviewStatus());
+    }
+
     @Test void rejectsRenamingDefaultChecklistBeforePersistingAnyRevision() {
         original.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
         var item = inherit();

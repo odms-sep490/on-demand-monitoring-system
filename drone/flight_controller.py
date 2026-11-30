@@ -32,6 +32,7 @@ from video.video_recorder import RecordingResult, VideoRecorder
 from battery_simulator import BatterySimulator, battery_state, preflight_battery_check
 from media_uploader import BackendUrlResolver
 from media_review import LocalMediaLibrary
+from flight_smoothing import SimClockRate, approach_speed, slew_yaw, vertical_velocity_down, yaw_error_deg
 from fresh_frame_capture import FreshFrameCapture
 from devicecheck_media_probe import verify_media_storage_probe
 from thermal_camera_gateway import ThermalCameraGateway
@@ -236,6 +237,13 @@ AUTO_PLAN_SETPOINT_SMOOTHING = float(os.getenv(
 ))
 AUTO_PLAN_HORIZONTAL_ACCEL_M_S2 = float(os.getenv("AUTO_PLAN_HORIZONTAL_ACCEL_M_S2", "2.5"))
 AUTO_PLAN_VERTICAL_ACCEL_M_S2 = float(os.getenv("AUTO_PLAN_VERTICAL_ACCEL_M_S2", "1.5"))
+AUTO_PLAN_DECEL_M_S2 = float(os.getenv("AUTO_PLAN_DECEL_M_S2", "3.0"))
+AUTO_PLAN_YAW_RATE_DEG_S = float(os.getenv("AUTO_PLAN_YAW_RATE_DEG_S", "45.0"))
+AUTO_PLAN_APPROACH_GAIN = float(os.getenv("AUTO_PLAN_APPROACH_GAIN", "0.8"))
+# PX4 ignores MPC_ACC_* for offboard velocity setpoints, so the tilt limit is what stops
+# the rigidly mounted camera from pitching hard on every speed change.
+DEMO_TILT_MAX_DEG = float(os.getenv("DEMO_TILT_MAX_DEG", "30.0"))
+DEMO_YAW_RATE_MAX_DEG_S = float(os.getenv("DEMO_YAW_RATE_MAX_DEG_S", "60.0"))
 AUTO_PLAN_ALTITUDE_RAMP_M = float(os.getenv(
     "AUTO_PLAN_ALTITUDE_RAMP_M",
     "1.0" if REALISTIC_FLIGHT else "80.0" if FAST_DEMO_MODE else "1.0",
@@ -781,6 +789,7 @@ class CameraGateway:
         self.photo_capture = FreshFrameCapture()
         self.latest_frames: dict[str, GzImage] = {}
         self.latest_frame_time_s: dict[str, float] = {}
+        self.sim_clock = SimClockRate()
         self.latest_frame_versions: dict[str, int] = {}
         self.latest_jpegs: dict[tuple[str, str], tuple[int, bytes]] = {}
         self.current_mode = CAMERA_DEFAULT_VIEW if CAMERA_DEFAULT_VIEW in {"DOWN", "FRONT"} else "FRONT"
@@ -820,6 +829,8 @@ class CameraGateway:
             with self.lock:
                 self.latest_frames[mode] = msg
                 self.latest_frame_time_s[mode] = time.monotonic()
+                self.sim_clock.update(
+                    msg.header.stamp.sec + msg.header.stamp.nsec / 1e9, time.monotonic())
                 self.latest_frame_versions[mode] = self.latest_frame_versions.get(mode, 0) + 1
                 is_active_mode = mode == self.current_mode
             if is_active_mode and self.video_recorder is not None and self.video_recorder.is_recording():
@@ -1097,6 +1108,8 @@ async def configure_px4_speed_limits(
             "MPC_ACC_UP_MAX": limit,
             "MPC_ACC_DOWN_MAX": limit,
             "MPC_LAND_SPEED": DEMO_LAND_SPEED_M_S,
+            "MPC_TILTMAX_AIR": DEMO_TILT_MAX_DEG,
+            "MC_YAWRATE_MAX": DEMO_YAW_RATE_MAX_DEG_S,
         }
 
     applied = []
@@ -1686,8 +1699,14 @@ class FlightControlApi:
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                 self.end_headers()
 
+                last_frame = None
+                last_sent_s = 0.0
+                started = False
                 while True:
                     try:
+                        wait_s = last_sent_s + 1 / max(1.0, CAMERA_STREAM_FPS) - time.monotonic()
+                        if wait_s > 0:
+                            time.sleep(wait_s)
                         if stream_source == "thermal":
                             frame = owner.thermal.latest_jpeg() if owner.thermal is not None else None
                         else:
@@ -1695,12 +1714,22 @@ class FlightControlApi:
                         if frame is None:
                             time.sleep(0.15)
                             continue
-                        self.wfile.write(b"--frame\r\n")
+                        # Forward each camera frame once, as soon as it exists. Resending on a
+                        # fixed timer beat against the camera rate and made motion uneven.
+                        now_s = time.monotonic()
+                        if frame is last_frame and now_s - last_sent_s < 1.0:
+                            time.sleep(0.01)
+                            continue
+                        last_frame = frame
+                        last_sent_s = now_s
+                        if not started:
+                            self.wfile.write(b"--frame\r\n")
+                            started = True
                         self.wfile.write(b"Content-Type: image/jpeg\r\n")
                         self.wfile.write(f"Content-Length: {len(frame)}\r\n\r\n".encode("ascii"))
                         self.wfile.write(frame)
-                        self.wfile.write(b"\r\n")
-                        time.sleep(1 / max(1.0, CAMERA_STREAM_FPS))
+                        # The trailing boundary lets the browser show this frame right away.
+                        self.wfile.write(b"\r\n--frame\r\n")
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         return
 
@@ -3881,6 +3910,9 @@ async def main() -> None:
         delta_s = 0.1 if auto_plan_last_update_s is None else now_s - auto_plan_last_update_s
         auto_plan_last_update_s = now_s
         delta_s = min(0.2, max(0.05, delta_s))
+        # Ramps are physical rates, so advance them in simulation time: Gazebo runs slower
+        # than the wall clock under load and wall-time ramps would accelerate too hard.
+        delta_s *= camera.sim_clock.rate
         if auto_plan_index >= len(auto_plan_points):
             should_land = auto_plan_land_on_complete
             auto_plan_status = "LANDING" if should_land else "COMPLETE"
@@ -3934,7 +3966,8 @@ async def main() -> None:
                 current_north_m_s = 0.0
                 current_east_m_s = 0.0
                 current_down_m_s = 0.0
-                current_yaw_deg = float(target_yaw_deg) % 360.0
+                current_yaw_deg = slew_yaw(
+                    current_yaw_deg, float(target_yaw_deg), AUTO_PLAN_YAW_RATE_DEG_S, delta_s)
                 active_drone = await set_motion(
                     connection_manager,
                     0.0,
@@ -3949,7 +3982,10 @@ async def main() -> None:
                     current_velocity_north_m_s,
                     current_velocity_east_m_s,
                 )
-                if horizontal_speed > AUTO_PLAN_MEDIA_STOP_SPEED_M_S:
+                if (
+                        horizontal_speed > AUTO_PLAN_MEDIA_STOP_SPEED_M_S
+                        or abs(yaw_error_deg(current_yaw_deg, float(target_yaw_deg))) > 2.0
+                ):
                     auto_plan_media_hold_index = auto_plan_index
                     auto_plan_media_hold_started_s = None
                     return
@@ -3991,6 +4027,15 @@ async def main() -> None:
             )
             speed = minimum_speed + (plan_speed - minimum_speed) * slowdown_ratio
             speed = min(plan_speed, max(minimum_speed, speed))
+            stops_here = (
+                auto_plan_index == len(auto_plan_points) - 1
+                or bool(target.get("mediaActions"))
+                or str(target.get("reason", "")).upper() == "RETURN"
+            )
+            if stops_here:
+                # Brake to a standstill; the minimum cruise speed would overshoot and circle back.
+                speed = approach_speed(
+                    horizontal_distance, plan_speed, AUTO_PLAN_DECEL_M_S2, AUTO_PLAN_APPROACH_GAIN)
 
         if horizontal_distance <= reached_radius_m:
             north_m_s = 0.0
@@ -3999,15 +4044,13 @@ async def main() -> None:
             east_m_s = (dx / horizontal_distance) * speed
             north_m_s = (dy / horizontal_distance) * speed
 
-        if abs(altitude_error) <= AUTO_PLAN_ALTITUDE_TOLERANCE_M:
-            down_m_s = 0.0
-        else:
-            vertical_speed = min(
-                AUTO_PLAN_VERTICAL_MAX_SPEED_M_S,
-                control_vertical_speed_m_s,
-                max(0.15, abs(altitude_error) * AUTO_PLAN_VERTICAL_GAIN),
-            )
-            down_m_s = -vertical_speed if altitude_error > 0.0 else vertical_speed
+        # No dead band: switching the climb on and off at its edge made the drone bounce.
+        down_m_s = vertical_velocity_down(
+            altitude_error,
+            min(AUTO_PLAN_VERTICAL_MAX_SPEED_M_S, control_vertical_speed_m_s),
+            AUTO_PLAN_VERTICAL_ACCEL_M_S2,
+            min(0.8, AUTO_PLAN_VERTICAL_GAIN),
+        )
 
         # Slew velocity setpoints at a physical acceleration rate. The previous
         # demo profile stepped from one full velocity vector to another every
@@ -4015,13 +4058,13 @@ async def main() -> None:
         horizontal_delta_n = north_m_s - current_north_m_s
         horizontal_delta_e = east_m_s - current_east_m_s
         horizontal_delta = math.hypot(horizontal_delta_n, horizontal_delta_e)
-        max_horizontal_delta = max(0.1, AUTO_PLAN_HORIZONTAL_ACCEL_M_S2 * delta_s)
+        max_horizontal_delta = max(0.01, AUTO_PLAN_HORIZONTAL_ACCEL_M_S2 * delta_s)
         if horizontal_delta > max_horizontal_delta:
             scale = max_horizontal_delta / horizontal_delta
             north_m_s = current_north_m_s + horizontal_delta_n * scale
             east_m_s = current_east_m_s + horizontal_delta_e * scale
 
-        max_vertical_delta = max(0.1, AUTO_PLAN_VERTICAL_ACCEL_M_S2 * delta_s)
+        max_vertical_delta = max(0.01, AUTO_PLAN_VERTICAL_ACCEL_M_S2 * delta_s)
         vertical_delta = down_m_s - current_down_m_s
         down_m_s = current_down_m_s + max(
             -max_vertical_delta,
@@ -4031,9 +4074,8 @@ async def main() -> None:
         north_m_s = current_north_m_s + (north_m_s - current_north_m_s) * smoothing
         east_m_s = current_east_m_s + (east_m_s - current_east_m_s) * smoothing
         down_m_s = current_down_m_s + (down_m_s - current_down_m_s) * smoothing
-        if abs(down_m_s) < 0.08:
-            down_m_s = 0.0
 
+        desired_yaw_deg = current_yaw_deg
         target_yaw_deg = target.get("yawDeg")
         photo_points = [
             point for point in auto_plan_points
@@ -4042,13 +4084,14 @@ async def main() -> None:
         if len(photo_points) == 4 and str(target.get("reason", "")).startswith("CHECKLIST_"):
             center_x = sum(point["simX"] for point in photo_points) / 4
             center_y = sum(point["simY"] for point in photo_points) / 4
-            current_yaw_deg = math.degrees(
+            desired_yaw_deg = math.degrees(
                 math.atan2(center_x - sim_x_m, center_y - sim_y_m)
             ) % 360.0
         elif target_yaw_deg is not None and not target.get("mediaActions"):
-            current_yaw_deg = float(target_yaw_deg) % 360.0
-        elif horizontal_distance > 0.001:
-            current_yaw_deg = (math.degrees(math.atan2(east_m_s, north_m_s)) + 360.0) % 360.0
+            desired_yaw_deg = float(target_yaw_deg) % 360.0
+        elif math.hypot(north_m_s, east_m_s) > 0.5:
+            desired_yaw_deg = (math.degrees(math.atan2(east_m_s, north_m_s)) + 360.0) % 360.0
+        current_yaw_deg = slew_yaw(current_yaw_deg, desired_yaw_deg, AUTO_PLAN_YAW_RATE_DEG_S, delta_s)
         current_forward_m_s = math.hypot(north_m_s, east_m_s)
         current_right_m_s = 0.0
         current_north_m_s = north_m_s

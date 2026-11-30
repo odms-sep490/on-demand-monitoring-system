@@ -19,6 +19,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from flight_smoothing import SimClockRate
 from fresh_frame_capture import FreshFrameCapture
 
 
@@ -94,7 +95,8 @@ class FreshFrameCaptureTest(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "flight_controller.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         camera = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "CameraGateway")
-        namespace = {"FreshFrameCapture": FreshFrameCapture, "CAMERA_DEFAULT_VIEW": "FRONT",
+        namespace = {"FreshFrameCapture": FreshFrameCapture, "SimClockRate": SimClockRate,
+                     "CAMERA_DEFAULT_VIEW": "FRONT",
                      "threading": threading, "asyncio": asyncio, "time": time}
         exec(compile(ast.Module(body=[camera], type_ignores=[]), str(path), "exec",
                      flags=__future__.annotations.compiler_flag), namespace)

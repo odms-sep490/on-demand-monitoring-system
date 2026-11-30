@@ -50,7 +50,7 @@ public final class WorkforceRuleEngine {
             anyLimit = true;
             double ratio = 100.0 * projectedDailySeconds / limits.maxDailySeconds();
             maxUtilization = Math.max(maxUtilization, ratio);
-            if (projectedDailySeconds > limits.maxDailySeconds()) {
+            if (projectedDailySeconds >= limits.maxDailySeconds()) {
                 blockingReasons.add("DAILY_WORKLOAD_LIMIT_EXCEEDED");
             } else if (ratio >= limits.warningPercent()) {
                 warningReasons.add("DAILY_WORKLOAD_NEAR_LIMIT");
@@ -61,10 +61,9 @@ public final class WorkforceRuleEngine {
             anyLimit = true;
             double ratio = 100.0 * projectedWeeklySeconds / limits.maxWeeklySeconds();
             maxUtilization = Math.max(maxUtilization, ratio);
-            // Weekly/monthly overruns only warn: assignment is blocked per day (the mission's own day),
-            // so a staff member who is over the week can still be scheduled on a day they have not worked.
-            if (projectedWeeklySeconds > limits.maxWeeklySeconds()) {
-                warningReasons.add("WEEKLY_WORKLOAD_LIMIT_EXCEEDED");
+            // All configured workload limits apply independently.
+            if (projectedWeeklySeconds >= limits.maxWeeklySeconds()) {
+                blockingReasons.add("WEEKLY_WORKLOAD_LIMIT_EXCEEDED");
             } else if (ratio >= limits.warningPercent()) {
                 warningReasons.add("WEEKLY_WORKLOAD_NEAR_LIMIT");
             }
@@ -74,8 +73,8 @@ public final class WorkforceRuleEngine {
             anyLimit = true;
             double ratio = 100.0 * projectedMonthlySeconds / limits.maxMonthlySeconds();
             maxUtilization = Math.max(maxUtilization, ratio);
-            if (projectedMonthlySeconds > limits.maxMonthlySeconds()) {
-                warningReasons.add("MONTHLY_WORKLOAD_LIMIT_EXCEEDED");
+            if (projectedMonthlySeconds >= limits.maxMonthlySeconds()) {
+                blockingReasons.add("MONTHLY_WORKLOAD_LIMIT_EXCEEDED");
             } else if (ratio >= limits.warningPercent()) {
                 warningReasons.add("MONTHLY_WORKLOAD_NEAR_LIMIT");
             }

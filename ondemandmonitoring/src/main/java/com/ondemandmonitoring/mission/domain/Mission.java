@@ -110,6 +110,12 @@ public class Mission extends BaseEntity {
     @Column(name = "actual_end_at")
     Instant actualEndAt;
 
+    @Column(name = "cockpit_usage_started_at")
+    Instant cockpitUsageStartedAt;
+
+    @Column(name = "cockpit_usage_ended_at")
+    Instant cockpitUsageEndedAt;
+
     @Column(name = "failure_requested_at")
     Instant failureRequestedAt;
 

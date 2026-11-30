@@ -103,15 +103,37 @@ public class MissionUsageRecorder {
         }
     }
 
+    public void recordCockpitUsage(Mission mission) {
+        Instant start = mission.getCockpitUsageStartedAt();
+        Instant end = mission.getCockpitUsageEndedAt();
+        if (start == null || end == null || !start.isBefore(end)) return;
+        Set<String> recorded = new HashSet<>();
+        for (MissionDeviceAssignment assignment : deviceAssignments
+                .findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId())) {
+            if (assignment.getDevice() == null) continue;
+            String deviceId = assignment.getDevice().getId();
+            if (recorded.add(deviceId) && recordDevice(mission, assignment, deviceId, start, end)) {
+                evaluateMaintenanceAfterCommit(deviceId);
+            }
+        }
+    }
+
     private boolean recordDevice(Mission mission, MissionDeviceAssignment assignment, String deviceId, Instant start, Instant end) {
+        boolean cockpitSession = mission.getCockpitUsageStartedAt() != null
+                && mission.getCockpitUsageEndedAt() != null;
+        if (cockpitSession) {
+            start = mission.getCockpitUsageStartedAt();
+            end = mission.getCockpitUsageEndedAt();
+        }
+        if (!start.isBefore(end)) return false;
         long windowSeconds = Duration.between(start, end).getSeconds();
         long seconds = windowSeconds;
-        Integer cycles = 1;
+        Integer cycles = cockpitSession ? null : 1;
         Double distance = null;
-        String source = SOURCE_MISSION;
+        String source = cockpitSession ? "COCKPIT_SESSION" : SOURCE_MISSION;
         List<DeviceTelemetry> telemetry = telemetryRepository.findLatestForMissionDevice(
                 mission.getId(), deviceId, PageRequest.of(0, TELEMETRY_SAMPLE_LIMIT));
-        if (telemetry.size() >= 2) {
+        if (!cockpitSession && telemetry.size() >= 2) {
             var result = flightTimeCalculator.calculate(telemetry.stream().map(MissionUsageRecorder::sample).toList(), start, end);
             if (result.actualSeconds() > 0) {
                 seconds = Math.min(result.actualSeconds(), windowSeconds);

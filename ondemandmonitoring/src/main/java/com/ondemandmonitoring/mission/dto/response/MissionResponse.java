@@ -136,6 +136,9 @@ public class MissionResponse {
     @Schema(description = "Actual start timestamp")
     Instant actualStartAt;
 
+    Instant cockpitUsageStartedAt;
+    Instant cockpitUsageEndedAt;
+
     @lombok.Setter
     @Schema(description = "Most recent confirmed control handover timestamp")
     Instant controlHandoverAt;

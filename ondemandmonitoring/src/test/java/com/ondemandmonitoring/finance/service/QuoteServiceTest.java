@@ -77,17 +77,16 @@ class QuoteServiceTest {
                         new BigDecimal("5000000"), new BigDecimal("5000000")))));
     }
 
-    @Test void includedDuplicateAndRejectedItemsContributeZero() {
+    @Test void includedAndDuplicateItemsContributeZero() {
         when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(
-                item("included", ChecklistReviewStatus.INCLUDED), item("duplicate", ChecklistReviewStatus.DUPLICATE),
-                item("rejected", ChecklistReviewStatus.REJECTED)));
+                item("included", ChecklistReviewStatus.INCLUDED), item("duplicate", ChecklistReviewStatus.DUPLICATE)));
         var result = service.saveDraft("o1", request("5000000", "200000", "0", Map.of()));
         assertThat(result.additionalAmount()).isEqualByComparingTo("0");
         assertThat(result.totalAmount()).isEqualByComparingTo("5000000");
         assertThat(result.items()).allMatch(line -> line.type() == QuoteItemType.PACKAGE);
     }
 
-    @Test void acceptedAndMultipleRejectedChecklistItemsProduceOnlyAcceptedQuoteLines() {
+    @Test void rejectedChecklistItemsBlockQuotationUntilCustomerCorrection() {
         var accepted = item("accepted", ChecklistReviewStatus.ADDITIONAL);
         accepted.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
         accepted.setManagerQuoteRequired(true);
@@ -106,11 +105,8 @@ class QuoteServiceTest {
                 new PricingBreakdownItem(PricingCategory.RESOURCE, "Accepted custom work", BigDecimal.ONE,
                         new BigDecimal("1000000"), new BigDecimal("1000000"), "accepted"))));
 
-        var result = service.saveDraft("o1", request("5000000", "0", "0", Map.of()));
-
-        assertThat(result.totalAmount()).isEqualByComparingTo("6000000");
-        assertThat(result.items()).extracting(line -> line.orderChecklistItemId())
-                .containsExactly(null, "accepted");
+        assertThatThrownBy(() -> service.saveDraft("o1", request("5000000", "0", "0", Map.of())))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID));
         assertThat(rejected.getManagerQuotedPrice()).isNull();
         assertThat(alsoRejected.getManagerQuotedPrice()).isNull();
     }
@@ -164,6 +160,10 @@ class QuoteServiceTest {
         assertThat(item.getFinalAmount()).isZero();
         assertThat(item.getPriceDifferenceAmount()).isNull();
         assertThat(item.getPriceDifferencePercent()).isNull();
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.NEEDS_INFO);
+        assertThat(order.getRequestedUpdateScope()).isEqualTo("CHECKLIST");
+        assertThat(order.getRejectReason()).contains("Outside the supported service scope");
+        assertThat(order.getReviewAt()).isNotNull();
     }
 
     @Test void draftStoresAnImmutableGuidanceSnapshotAndAllowsIncompleteGuidance() {

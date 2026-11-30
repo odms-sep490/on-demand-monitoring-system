@@ -198,6 +198,8 @@ public interface IMissionService {
      * @param missionId Mission ID
      * @return {@link MissionResponse} Mission set to RETURNING
      */
+    MissionResponse openCockpit(String missionId);
+
     MissionResponse markReturning(String missionId);
 
     /**

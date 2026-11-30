@@ -268,8 +268,9 @@ public class QuoteService implements IQuoteService {
                     "A rejection reason is required");
         }
         String note = trimToNull(request.managerNote());
-        if (item.getReviewStatus() == request.status() && Objects.equals(item.getManagerNote(), note))
+        if (item.getReviewStatus() == request.status() && Objects.equals(item.getManagerNote(), note)) {
             return guidanceResponse(order, item, isManager(currentUser.getCurrentUser()), null);
+        }
         supersedeQuotes(active);
         item.setReviewStatus(request.status());
         item.setManagerNote(note);
@@ -280,7 +281,7 @@ public class QuoteService implements IQuoteService {
         } else if (request.status() == ChecklistReviewStatus.REJECTED) {
             item.setPricingStatus(ChecklistPricingStatus.REJECTED);
             // A previous accepted quote may have populated these fields. A rejected row
-            // remains in the order history, but none of its old price may be reused.
+            // remains in the order history, excluded from pricing (0 VND).
             item.setManagerQuotedPrice(null);
             item.setSystemCalculatedPrice(null);
             item.setManagerPriceAdjustmentReason(null);

@@ -113,6 +113,24 @@ class NotificationFeedServiceTest {
     }
 
     @Test
+    void eachChecklistCorrectionRequestProducesANewCustomerNotification() {
+        when(currentUser.getCurrentUser()).thenReturn(user("customer-1", RoleCode.CUSTOMER));
+        Order order = new Order(); order.setId("order-1"); order.setOrderCode("ORD-1");
+        order.setCreatedAt(Instant.parse("2026-11-29T01:00:00Z"));
+        order.setOrderStatus(OrderStatus.NEEDS_INFO); order.setRequestedUpdateScope("CHECKLIST");
+        order.setReviewAt(Instant.parse("2026-11-30T01:00:00Z"));
+        when(orders.findByCustomer_IdOrderByCreatedAtDesc(eq("customer-1"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(order)));
+        when(missions.findByOrder_Customer_IdAndStatusIn(eq("customer-1"), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        var first = service.listForCurrentUser(30).items().getFirst();
+        assertEquals(NotificationType.ORDER_NEEDS_INFO, first.type());
+        order.setReviewAt(Instant.parse("2026-11-30T02:00:00Z"));
+        var second = service.listForCurrentUser(30).items().getFirst();
+        org.junit.jupiter.api.Assertions.assertNotEquals(first.id(), second.id());
+    }
+
+    @Test
     void managerFeedIncludesOnlyNewOrdersThatNeedReview() {
         when(currentUser.getCurrentUser()).thenReturn(user("manager-1", RoleCode.MANAGER));
         when(orders.findByInformationSubmittedAtIsNotNullOrderByInformationSubmittedAtDesc(any(Pageable.class)))

@@ -2011,6 +2011,22 @@ public class MissionService implements IMissionService {
     @Override
     @Transactional
     @PreAuthorize("@missionAuthorizationService.canControlFlight(#missionId)")
+    public MissionResponse openCockpit(String missionId) {
+        Mission mission = getRuntimeMissionOrThrow(missionId);
+        if (!Set.of(MissionStatus.READY, MissionStatus.IN_PROGRESS).contains(mission.getStatus())
+                || mission.getCockpitUsageEndedAt() != null) {
+            throw new ApiException(ErrorCode.MISSION_STATUS_INVALID);
+        }
+        getCurrentMainDeviceAssignment(missionId);
+        if (mission.getCockpitUsageStartedAt() == null) {
+            mission.setCockpitUsageStartedAt(Instant.now());
+        }
+        return missionMapper.toResponse(missionRepository.save(mission));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("@missionAuthorizationService.canControlFlight(#missionId)")
     public MissionResponse markReturning(String missionId) {
         Mission mission = getRuntimeMissionOrThrow(missionId);
         if (Set.of(MissionStatus.IN_PROGRESS, MissionStatus.AWAITING_REVIEW,
@@ -2035,6 +2051,10 @@ public class MissionService implements IMissionService {
         // remain available even when ordinary mission completion readiness is not satisfied.
         if (mission.getFailureRequestedAt() == null) {
             checklistExecutionService.requireReadyForSubmission(mission);
+        }
+        if (mission.getCockpitUsageStartedAt() != null && mission.getCockpitUsageEndedAt() == null) {
+            mission.setCockpitUsageEndedAt(Instant.now());
+            if (missionUsageRecorder != null) missionUsageRecorder.recordCockpitUsage(mission);
         }
         deviceAssignment.setStatus(MissionDeviceAssignmentStatus.RETURNING);
         updateDeviceStatus(mission, DeviceStatus.RETURNING);

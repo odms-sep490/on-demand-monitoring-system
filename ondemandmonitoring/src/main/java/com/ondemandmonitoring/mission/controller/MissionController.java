@@ -440,6 +440,12 @@ public class MissionController {
     }
 
     /** POST /api/missions/{id}/return – device heads back, RETURNING */
+    @PostMapping("/{id}/open-cockpit")
+    @PreAuthorize("@missionAuthorizationService.canControlFlight(#id)")
+    public ResponseEntity<ApiResponse<MissionResponse>> openCockpit(@PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok("Cockpit usage started", missionService.openCockpit(id)));
+    }
+
     @PostMapping("/{id}/return")
     @PreAuthorize("@missionAuthorizationService.canControlFlight(#id)")
     public ResponseEntity<ApiResponse<MissionResponse>> markReturning(@PathVariable String id) {

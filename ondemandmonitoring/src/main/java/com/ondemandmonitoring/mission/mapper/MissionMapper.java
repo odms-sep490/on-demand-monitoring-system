@@ -61,6 +61,8 @@ public interface MissionMapper {
     @Mapping(source = ".", target = "deviceAssignments", qualifiedByName = "missionDeviceAssignments")
     @Mapping(source = ".", target = "plan", qualifiedByName = "missionPlan")
     @Mapping(target = "controlHandoverAt", ignore = true)
+    @Mapping(source = "cockpitUsageStartedAt", target = "cockpitUsageStartedAt")
+    @Mapping(source = "cockpitUsageEndedAt", target = "cockpitUsageEndedAt")
     MissionResponse toResponse(Mission mission);
 
     @Mapping(target = "estimatedRemainingBatteryPercent", source = ".", qualifiedByName = "planRemainingBattery")

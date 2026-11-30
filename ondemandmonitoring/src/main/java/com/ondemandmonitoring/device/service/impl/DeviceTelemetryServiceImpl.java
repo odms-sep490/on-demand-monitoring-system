@@ -69,8 +69,7 @@ public class DeviceTelemetryServiceImpl implements IDeviceTelemetryService {
         telemetry.setRecordedAt(Instant.now());
         DeviceTelemetry saved = telemetryRepository.save(telemetry);
 
-        device.setLastSeenAt(LocalDateTime.now());
-        deviceRepository.save(device);
+        deviceRepository.touchLastSeenAt(device.getId(), LocalDateTime.now());
 
     }
 }

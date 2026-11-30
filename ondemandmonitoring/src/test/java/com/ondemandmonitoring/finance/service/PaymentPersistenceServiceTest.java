@@ -61,6 +61,15 @@ class PaymentPersistenceServiceTest {
         verify(payments, never()).saveAndFlush(any());
     }
 
+    @Test void cancelledOrderCannotStartANewDepositEvenWithAStaleConfirmedInvoice() {
+        invoice.getOrder().setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.CANCELLED);
+        invoice.setContractRequired(true);
+        invoice.setContractConfirmedAt(java.time.Instant.now());
+        assertThatThrownBy(() -> service.prepareDeposit("i1")).isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.INVOICE_NOT_PAYABLE);
+        verify(payments, never()).saveAndFlush(any());
+    }
+
     @Test void depositAmountComesFromInvoice() {
         when(eligibility.isDepositSatisfied(invoice)).thenReturn(false);
         PreparedPayment prepared = service.prepareDeposit("i1");

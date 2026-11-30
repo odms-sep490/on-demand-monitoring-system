@@ -9,6 +9,8 @@ import org.mapstruct.*;
 
 @Mapper(componentModel = "spring", builder = @Builder(disableBuilder = true), imports = OrderChecklistSourceType.class)
 public interface OrderChecklistItemMapper {
+    @Mapping(source = "duplicateOfItem.id", target = "duplicateOfItemId")
+    @Mapping(source = "duplicateOfItem.content", target = "duplicateOfItemContent")
     @Mapping(source = "sourceChecklist.id", target = "sourceChecklistId")
     @Mapping(source = "sourceChecklist.version", target = "sourceChecklistVersion")
     @Mapping(target = "description", source = "effectiveDescription")
@@ -20,6 +22,8 @@ public interface OrderChecklistItemMapper {
     @Mapping(target = "guidanceBlockedReason", ignore = true)
     OrderChecklistItemResponse toResponse(OrderChecklistItem item);
 
+    @Mapping(source = "duplicateOfItem.id", target = "duplicateOfItemId")
+    @Mapping(source = "duplicateOfItem.content", target = "duplicateOfItemContent")
     @Mapping(source = "sourceChecklist.id", target = "sourceChecklistId")
     @Mapping(source = "sourceChecklist.version", target = "sourceChecklistVersion")
     // Custom text is enriched from the published/accepted quote snapshot by the service.
@@ -30,6 +34,7 @@ public interface OrderChecklistItemMapper {
     @Mapping(target = "guidanceUpdatedById", source = "guidanceUpdatedBy.id")
     @Mapping(target = "canEditGuidance", ignore = true)
     @Mapping(target = "guidanceBlockedReason", ignore = true)
+    @Mapping(target = "managerNote", expression = "java(item.getReviewStatus() == com.ondemandmonitoring.order.enums.ChecklistReviewStatus.DUPLICATE || item.getReviewStatus() == com.ondemandmonitoring.order.enums.ChecklistReviewStatus.REJECTED ? item.getManagerNote() : null)")
     @Mapping(target = "pricingStatus", expression = "java(customerPricingStatus(item))")
     @Mapping(target = "priceAvailable", expression = "java(customerPriceAvailable(item))")
     @Mapping(target = "approvedPrice", expression = "java(customerApprovedPrice(item))")

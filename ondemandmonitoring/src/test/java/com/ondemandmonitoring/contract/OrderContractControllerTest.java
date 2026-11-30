@@ -161,6 +161,18 @@ class OrderContractControllerTest {
     verifyNoInteractions(cancellations);
   }
 
+  @Test
+  void onlyManagerCanReadVerifiedCancellationPaymentContext() throws Exception {
+    for (String role : new String[]{"CUSTOMER", "STAFF", "ADMIN"}) {
+      mvc.perform(get("/api/orders/order/contract/cancellation/context")
+          .with(user("actor").roles(role))).andExpect(status().isForbidden());
+    }
+    verifyNoInteractions(cancellations);
+    mvc.perform(get("/api/orders/order/contract/cancellation/context")
+        .with(user("manager").roles("MANAGER"))).andExpect(status().isOk());
+    verify(cancellations).context("order");
+  }
+
   @Configuration
   @EnableWebMvc
   @EnableWebSecurity

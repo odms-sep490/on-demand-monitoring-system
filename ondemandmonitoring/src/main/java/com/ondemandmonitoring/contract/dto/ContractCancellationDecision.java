@@ -6,5 +6,5 @@ import jakarta.validation.constraints.*;
 public record ContractCancellationDecision(
     @PositiveOrZero long expectedVersion,
     @NotNull CancellationResponsibility responsibility,
-    @NotBlank @Size(min = 10, max = 2000) String basis,
+    @Size(max = 2000) String basis,
     boolean customerLiabilityAcknowledged) {}

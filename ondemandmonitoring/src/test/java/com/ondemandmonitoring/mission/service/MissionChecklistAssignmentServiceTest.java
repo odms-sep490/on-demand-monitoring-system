@@ -46,6 +46,14 @@ class MissionChecklistAssignmentServiceTest {
         assertEquals(3,result.revision()); verify(executions,never()).saveAllAndFlush(any());
         verify(assignments).saveAllAndFlush(argThat(rows->rows.iterator().hasNext() && rows.iterator().next().getDisplayOrder()==0));
     }
+    @Test void excludedCommercialRequestsCannotBeAssignedViaApi() {
+        for (var status : List.of(com.ondemandmonitoring.order.enums.ChecklistReviewStatus.DUPLICATE,
+                com.ondemandmonitoring.order.enums.ChecklistReviewStatus.REJECTED)) {
+            item.setReviewStatus(status);
+            error(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID, () -> service.replace("m", request("i")));
+        }
+        verify(assignments, never()).saveAllAndFlush(any());
+    }
     @Test void duplicateSelectionRejectedBeforeDiff() { error(ErrorCode.CHECKLIST_ASSIGNMENT_DUPLICATE,()->service.replace("m",request("i","i"))); }
     @Test void acceptedSnapshotMissingCustomItemRejectsSelectionBeforeDiff() {
         item.setSourceType(com.ondemandmonitoring.order.enums.OrderChecklistSourceType.CUSTOMER_CUSTOM);

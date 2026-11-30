@@ -72,7 +72,7 @@ class MissionPaymentEligibilityServiceTest {
         mission.setStatus(MissionStatus.PLANNING);
         mission.setScheduledStartAt(Instant.parse("2026-11-10T02:00:00Z"));
         mission.setScheduledEndAt(Instant.parse("2026-11-10T04:00:00Z"));
-        crew = java.util.Arrays.stream(MissionStaffRole.values()).map(role -> {
+        crew = List.of(MissionStaffRole.PILOT, MissionStaffRole.OPERATOR, MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR).stream().map(role -> {
             User user = new User(); user.setId("staff-" + role.name()); user.setIsActive(true);
             return MissionStaffAssignment.builder().mission(mission).staff(user).assignedRole(role)
                     .responseStatus(MissionStaffAssignmentStatus.PENDING).isCurrent(true).build();
@@ -112,6 +112,19 @@ class MissionPaymentEligibilityServiceTest {
         assertThat(service.isMissionExecutionEligible(invoice)).isFalse();
         invoice.setContractConfirmedAt(Instant.parse("2026-11-14T01:00:00Z"));
         assertThat(service.isDepositSatisfied(invoice)).isTrue();
+        assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
+    }
+
+    @Test void optionalTechnicalStaffStillRequiresItsOwnResourceLock() {
+        var extra = new User(); extra.setId("staff-TECHNICAL"); extra.setIsActive(true);
+        var expanded = new java.util.ArrayList<>(crew);
+        expanded.add(MissionStaffAssignment.builder().mission(mission).staff(extra)
+                .assignedRole(MissionStaffRole.TECHNICAL).responseStatus(MissionStaffAssignmentStatus.PENDING).isCurrent(true).build());
+        when(staff.findByMissionId("m1")).thenReturn(expanded);
+        assertThat(service.isMissionExecutionEligible(invoice)).isFalse();
+        when(locks.findByMissionId("m1")).thenReturn(List.of(
+                lock("staff-PILOT"), lock("staff-OPERATOR"), lock("staff-MAINTAINER"),
+                lock("staff-INSPECTOR"), lock("staff-TECHNICAL"), lock("device-1")));
         assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
     }
 

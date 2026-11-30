@@ -45,6 +45,12 @@ public class ManagerResultRevisionCaseController {
         return ApiResponse.ok(service.getByOrderId(orderId));
     }
 
+    @GetMapping("/orders/{orderId}/result-revision-cases/{caseId}")
+    public ApiResponse<ResultRevisionCaseResponse> getByOrderAndCase(
+            @PathVariable String orderId, @PathVariable String caseId) {
+        return ApiResponse.ok(service.getByOrderAndCaseId(orderId, caseId));
+    }
+
     @PutMapping("/result-revision-cases/{caseId}/items/{caseItemId}/decision")
     public ApiResponse<ResultRevisionCaseResponse> decide(
             @PathVariable String caseId,

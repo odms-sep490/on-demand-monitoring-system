@@ -72,6 +72,25 @@ class QuoteGuidanceServiceTest {
         when(mapper.toResponse(any())).thenAnswer(call -> new OrderChecklistItemResponse());
     }
 
+    @Test void reviewRequiresValidOriginalAndPersistsDecisionAtomically() {
+        item.setRequestedImageCount(5); item.setMinimumImageCount(5); item.setMinimumEvidenceCount(5);
+        item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE);
+        var original = new OrderChecklistItem(); original.setId("original"); original.setOrder(order);
+        original.setChecklistRevision(2); original.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        original.setRequiredEvidenceType(RequiredEvidenceType.VIDEO); original.setRequestedVideoCount(1);
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(item, original));
+        expect(ErrorCode.CHECKLIST_DUPLICATE_TARGET_INVALID, () -> service.reviewChecklist("o1", "i1",
+                new ChecklistReviewRequest(ChecklistReviewStatus.DUPLICATE, null, 2L)));
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.ADDITIONAL);
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.DUPLICATE, "Covered", 2L, "original"));
+        assertThat(item.getDuplicateOfItem()).isSameAs(original);
+        assertThat(original.getRequestedVideoCount()).isEqualTo(1);
+        assertThat(original.getRequestedImageCount()).isZero();
+        assertThat(item.getFinalAmount()).isEqualByComparingTo("0");
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.REJECTED, "Not supported", 2L));
+        assertThat(item.getDuplicateOfItem()).isNull();
+        assertThat(item.getManagerNote()).isEqualTo("Not supported");
+    }
     @Test void incompleteDraftIsNormalizedAndAudited() {
         service.saveChecklistGuidance("o1", "i1", request(0, "  notes  ", Arrays.asList(" Inspect ", "", "Inspect", null), false));
         assertThat(item.getGuidanceVersion()).isEqualTo(1);
@@ -201,8 +220,17 @@ class QuoteGuidanceServiceTest {
 
     @Test void rejectedAndDuplicateCustomItemsAreExcluded() {
         for (ChecklistReviewStatus status : List.of(ChecklistReviewStatus.REJECTED, ChecklistReviewStatus.DUPLICATE)) {
-            item.setReviewStatus(status); Quote quote = quote(QuoteStatus.DRAFT);
-            quote.setChecklistGuidanceSnapshot(new ChecklistGuidanceSnapshot(1, List.of())); active(quote);
+            var original = new OrderChecklistItem(); original.setId("original"); original.setOrder(order);
+            original.setChecklistRevision(2); original.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+            original.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE); original.setContent("Original");
+            when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(item, original));
+            item.setReviewStatus(status); item.setManagerNote("Reason");
+            item.setDuplicateOfItem(status == ChecklistReviewStatus.DUPLICATE ? original : null);
+            Quote quote = quote(QuoteStatus.DRAFT);
+            quote.setChecklistGuidanceSnapshot(new ChecklistGuidanceSnapshot(1, List.of(), List.of(
+                    new ChecklistGuidanceSnapshot.Review(item.getId(), item.getContent(), status, "Reason",
+                        status == ChecklistReviewStatus.DUPLICATE ? "original" : null,
+                        status == ChecklistReviewStatus.DUPLICATE ? "Original" : null)))); active(quote);
             service.approve("o1", "q1");
             assertThat(quote.getStatus()).isEqualTo(QuoteStatus.APPROVED);
         }

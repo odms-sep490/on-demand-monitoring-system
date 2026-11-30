@@ -50,7 +50,7 @@ class ImageQualityPostgresTest {
             when(asset.getFileSize()).thenReturn((long)image.length);
             var storage=mock(IMediaObjectStorage.class);
             when(storage.open("test-bucket","fixture.png")).thenAnswer(i->new IMediaObjectStorage.StoredObjectStream(new ByteArrayInputStream(image),(long)image.length,"image/png"));
-            var authorization=mock(IMissionAuthorizationService.class);when(authorization.canManageMissions()).thenReturn(true);
+            var authorization=mock(IMissionAuthorizationService.class);when(authorization.canManageMissions()).thenReturn(true);when(authorization.canReviewImageQuality("mission")).thenReturn(true);
             var user=mock(AuthenticatedUserResolver.class,RETURNS_DEEP_STUBS);
             when(user.getCurrentUser().getId()).thenReturn("manager");when(user.getCurrentUser().getRole().getCode()).thenReturn(RoleCode.MANAGER);
             var service=new ImageQualityService(db,new TransactionTemplate(new DataSourceTransactionManager(source)),media,

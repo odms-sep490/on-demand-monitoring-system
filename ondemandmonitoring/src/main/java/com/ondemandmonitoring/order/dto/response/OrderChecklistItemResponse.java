@@ -30,6 +30,8 @@ public class OrderChecklistItemResponse {
     private int displayOrder;
     private OrderChecklistSourceType sourceType;
     private ChecklistReviewStatus reviewStatus;
+    private String duplicateOfItemId;
+    private String duplicateOfItemContent;
     private String managerNote;
     private ChecklistDifficulty difficultySnapshot;
     private int evidencePolicyVersion;

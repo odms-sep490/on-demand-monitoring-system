@@ -130,6 +130,8 @@ public enum ErrorCode {
     ORDER_CHECKLIST_REVISION_CONFLICT("Order checklist was modified by another request. Reload and retry.", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_REQUIRED_MISSING("A required service checklist cannot be removed from the order", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_TEMPLATE_CHANGED("Service checklist changed; refresh requirements and retry", HttpStatus.CONFLICT),
+    CHECKLIST_DUPLICATE_TARGET_INVALID("Choose an accepted original checklist in the same order revision", HttpStatus.CONFLICT),
+    CHECKLIST_DUPLICATE_ORIGINAL_REFERENCED("Reclassify duplicate requests before excluding their original", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_REVIEW_INVALID("Order checklist review is incomplete or invalid", HttpStatus.CONFLICT),
     ORDER_REVIEW_INCOMPLETE("Order does not meet the approval criteria", HttpStatus.CONFLICT),
     QUOTE_NOT_FOUND("Quote not found", HttpStatus.NOT_FOUND),

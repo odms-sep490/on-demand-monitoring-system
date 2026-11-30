@@ -18,5 +18,7 @@ public record MissionPermissionsResponse(
         boolean canAssessMonitoringChecklist,
         boolean canConfirmMissionFailure,
         boolean canAccessMissionInspection,
-        boolean canReviewMissionMedia) {
+        boolean canReviewMissionMedia,
+        boolean canViewMissionMedia,
+        boolean canReviewImageQuality) {
 }

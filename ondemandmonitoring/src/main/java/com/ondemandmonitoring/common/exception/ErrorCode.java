@@ -111,7 +111,7 @@ public enum ErrorCode {
     MEDIA_DERIVATIVE_PROCESSING("Bản xem trước đang được xử lý. Vui lòng thử lại sau.", HttpStatus.CONFLICT),
     MEDIA_DUPLICATE_CONTENT("File này đã được tải lên cho Mission. Hãy gắn media đã có thay vì tải lại.", HttpStatus.CONFLICT),
     MEDIA_CAPTURE_TOO_OLD("Thời điểm chụp quá cũ so với thời gian thực hiện Mission.", HttpStatus.BAD_REQUEST),
-    ORDER_MEDIA_QUANTITY_NOT_MET("Số ảnh/video đã giao ít hơn đơn đặt; cần nhập lý do để duyệt.", HttpStatus.CONFLICT),
+    ORDER_MEDIA_QUANTITY_NOT_MET("Chưa đủ ảnh/video riêng biệt theo định mức checklist và đơn hàng. Hãy bổ sung tệp trước khi gửi.", HttpStatus.CONFLICT),
     DELIVERY_SURPLUS_CONFIRMATION_REQUIRED("Confirm the selected bundle that exceeds the checklist minimum", HttpStatus.CONFLICT),
     RESULT_RETENTION_EXPIRED("Kết quả đã hết thời hạn lưu trữ.", HttpStatus.GONE),
     MEDIA_UPLOAD_NOT_ALLOWED("Media upload is not allowed", HttpStatus.CONFLICT),

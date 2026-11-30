@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.mission.service.impl;
 
+import com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.mission.domain.Mission;
@@ -89,9 +90,11 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
             return response;
         }).toList();
         boolean operational = scope.isMaterialized(mission) && operationalReady(mission, actual, links);
-        boolean finalReady = operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
+        var quantity = selectedDeliveryQuantity(actual, links, delegated);
+        boolean finalReady = quantity.ready() && operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
         var blockers = new java.util.LinkedHashSet<String>();
         rows.forEach(r -> blockers.addAll(r.getBlockingReasons()));
+        if (!quantity.ready()) blockers.add("DELIVERY_MEDIA_QUANTITY_NOT_MET");
         if (!operational && blockers.isEmpty()) blockers.add(MissionRuntimeGate.isStructurallyFinalized(mission)
                 ? "CHECKLIST_EXECUTION_INTEGRITY_INVALID" : "CHECKLIST_ASSIGNMENT_NOT_FINALIZED");
         // Preserve Phase 5 readyForSubmission as package readiness; actor/status/result locks are independent.
@@ -100,7 +103,7 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
                 operational, operational
                         && mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS
                         && mission.getActualEndAt() != null && mission.getCompletedAt() == null,
-                finalReady, List.copyOf(blockers));
+                finalReady, List.copyOf(blockers), quantity);
     }
 
     @Override
@@ -273,7 +276,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var actual = executions.findOrderedByMissionId(mission.getId());
         var links = evidenceService.active(mission.getId());
         var delegated=inspectionCorrections.delegatedExecutions(mission.getId());
-        return !inspectionCorrections.hasOpen(mission.getId()) && operationalReady(mission, actual, links)
+        return selectedDeliveryQuantity(actual, links, delegated).ready()
+                && !inspectionCorrections.hasOpen(mission.getId()) && operationalReady(mission, actual, links)
                 && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
     }
 
@@ -299,6 +303,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
             throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
                     reason == null ? "Selected customer evidence does not satisfy the saved checklist policy." : reason);
         }
+        if (!selectedDeliveryQuantity(actual, links, delegated).ready())
+            throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
     }
 
     @Override
@@ -308,6 +314,27 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var actual = executions.findOrderedByMissionId(mission.getId());
         var links = evidenceService.active(mission.getId());
         return legacyFinalReady(mission, actual, links);
+    }
+
+    private DeliveryMediaQuantityPolicy.Summary selectedDeliveryQuantity(
+            List<MissionChecklistExecution> actual,
+            List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence> links,
+            java.util.Map<String, MissionChecklistExecution> delegated) {
+        var requirements = actual.stream().map(e -> DeliveryMediaQuantityPolicy.requirement(e.getOrderChecklistItem())).toList();
+        java.util.Map<String, List<DeliveryMediaQuantityPolicy.File>> bundles = new java.util.LinkedHashMap<>();
+        java.util.Map<String, List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence>> supplemental = new java.util.HashMap<>();
+        var eligibility = new ChecklistEvidencePolicy();
+        for (var original : actual) {
+            var execution = delegated.getOrDefault(original.getId(), original);
+            var source = execution == original ? links : supplemental.computeIfAbsent(execution.getMissionId(), evidenceService::active);
+            bundles.put(original.getOrderChecklistItem().getId(), source.stream()
+                    .filter(link -> link.getDetachedAt() == null && link.isSelectedForCustomer()
+                            && execution.getId().equals(link.getMissionChecklistExecution().getId())
+                            && link.getMediaAsset() != null
+                            && eligibility.ineligibilityReason(link.getMediaAsset(), true) == null)
+                    .map(link -> DeliveryMediaQuantityPolicy.file(link.getMediaAsset())).toList());
+        }
+        return DeliveryMediaQuantityPolicy.evaluate(new DeliveryMediaQuantityPolicy.Context(requirements, java.util.Map.of(), 0, 0), bundles);
     }
 
     // Existing manager recovery and historical approved results retain their original evidence semantics.

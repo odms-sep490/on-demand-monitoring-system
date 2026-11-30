@@ -5,4 +5,12 @@ import java.util.List;
 public record MissionChecklistResponse(String missionId, boolean legacySnapshot,
         boolean readyForSubmission, List<ChecklistExecutionResponse> executions,
         boolean checklistEvidenceReady, boolean readyForMissionCompletion, boolean readyForFinalApproval,
-        List<String> blockingReasons) {}
+        List<String> blockingReasons,
+        com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy.Summary deliveryQuantity) {
+    public MissionChecklistResponse(String missionId, boolean legacySnapshot, boolean readyForSubmission,
+            List<ChecklistExecutionResponse> executions, boolean checklistEvidenceReady,
+            boolean readyForMissionCompletion, boolean readyForFinalApproval, List<String> blockingReasons) {
+        this(missionId, legacySnapshot, readyForSubmission, executions, checklistEvidenceReady,
+                readyForMissionCompletion, readyForFinalApproval, blockingReasons, null);
+    }
+}

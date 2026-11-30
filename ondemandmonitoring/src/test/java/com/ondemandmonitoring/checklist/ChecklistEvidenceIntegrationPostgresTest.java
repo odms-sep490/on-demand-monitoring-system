@@ -129,6 +129,40 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         assertThrows(ApiException.class,()->evidenceService.attach(mission,bad));assertEquals(0,new JdbcTemplate(dataSource).queryForObject("select count(*) from mission_checklist_evidence",Integer.class));
         assertEquals(2,evidenceService.attach(mission,new BatchChecklistEvidenceRequest(media,rows.stream().map(r->new BatchChecklistEvidenceRequest.Target(r.getId(),r.getVersion())).toList(),null)).size());
     }
+    @Test void sharedEvidenceRemainsReusableButCustomerDeliveryRequiresDistinctFiles() {
+        String mission=mission(2),shared=asset(mission,MediaStatus.AVAILABLE);
+        transaction.executeWithoutResult(tx -> {
+            var plan=missions.findById(mission).orElseThrow().getOrder().getExecutionPlan();
+            plan.setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+            plan.setRevision(1);plan.setFinalizedAt(java.time.Instant.now());
+        });
+        var rows=executionService.getByMissionId(mission).executions();
+        evidenceService.attach(mission,new BatchChecklistEvidenceRequest(shared,rows.stream()
+                .map(row->new BatchChecklistEvidenceRequest.Target(row.getId(),row.getVersion())).toList(),null));
+        var jdbc=new JdbcTemplate(dataSource);
+        jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',assessment_status='COMPLIANT',started_at=now(),completed_at=now() where mission_id=?",mission);
+        jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_id=?",mission);
+        var before=executionService.getByMissionId(mission);
+        assertTrue(before.readyForSubmission());assertFalse(before.readyForFinalApproval());
+        assertEquals(1,before.deliveryQuantity().missingFiles());
+        assertEquals(2,jdbc.queryForObject("select count(*) from mission_checklist_evidence where mission_id=?",Integer.class,mission));
+        assertEquals(1,jdbc.queryForObject("select count(*) from drone_media where mission_id=?",Integer.class,mission));
+        assertEquals(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET,assertThrows(ApiException.class,
+                ()->transaction.executeWithoutResult(tx -> executionService.requireReadyForInspectorApproval(
+                        missions.findById(mission).orElseThrow()))).getErrorCode());
+        String extra=asset(mission,MediaStatus.AVAILABLE);var target=before.executions().getLast();
+        evidenceService.attach(mission,new BatchChecklistEvidenceRequest(extra,List.of(new BatchChecklistEvidenceRequest.Target(target.getId(),target.getVersion())),null));
+        jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_id=?",mission);
+        var after=executionService.getByMissionId(mission);
+        assertTrue(after.deliveryQuantity().ready());
+        assertFalse(after.readyForFinalApproval(),"New evidence must still be reassessed by Inspector");
+        jdbc.update("update mission_checklist_executions set assessment_status='COMPLIANT' where mission_id=?",mission);
+        assertTrue(executionService.getByMissionId(mission).readyForFinalApproval());
+        var published=new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
+                .getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class);
+        assertTrue(published.findCurrentForOrder(missions.findById(mission).orElseThrow().getOrder().getId()).isEmpty());
+    }
+
     @Test void concurrentDuplicateAttachIsIdempotentAndConsumesOneVersion() throws Exception {
         String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROVAL);var request=attachRequest(mission,media);
         var outcomes=race(()->evidenceService.attach(mission,request));assertTrue(outcomes.stream().allMatch(List.class::isInstance));
@@ -157,6 +191,22 @@ String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROV
     }
     @Configuration @Import(MissionChecklistPostgresTest.ExecutionConfig.class)
     static class EvidenceConfig {
+        @Bean com.ondemandmonitoring.inspectionreport.ReportSourceGuard reportSources() { return mock(com.ondemandmonitoring.inspectionreport.ReportSourceGuard.class); }
+        @Bean com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy evidenceHandoff() {
+            return new com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy(
+                    mock(com.ondemandmonitoring.mission.repository.MissionEvidenceSubmissionRepository.class),
+                    mock(com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository.class));
+        }
+        @Bean com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService correctionWorkflow() { return mock(com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService.class); }
+        // Unrelated payment/rework boundaries introduced since the original fixture.
+        @Bean com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard inspectionMutation() { return mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard.class); }
+        @Bean com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy inspectionCorrections() { return mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class); }
+        @Bean com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository weatherChecks() { return mock(com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository.class); }
+        @Bean com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService reworkSnapshots() { return mock(com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService.class); }
+        @Bean com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository revisionCases() { return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository.class); }
+        @Bean com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository revisionCaseItems() { return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository.class); }
+        @Bean com.ondemandmonitoring.finance.repository.PaymentRepository payments() { return mock(com.ondemandmonitoring.finance.repository.PaymentRepository.class); }
+        @Bean com.ondemandmonitoring.refund.service.RefundService refunds() { return mock(com.ondemandmonitoring.refund.service.RefundService.class); }
 
         @Bean com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard mediaLock(MediaAssetRepository media,MissionRepository missions,MissionResultRepository results,MissionChecklistEvidenceRepository evidence) {return new com.ondemandmonitoring.mission.service.impl.MissionMediaEvidenceGuardImpl(media,missions,results,evidence);}
         @Bean IManagerMediaApprovalService approvalService(MediaAssetRepository media,IMediaObjectStorage storage,com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard lock) {

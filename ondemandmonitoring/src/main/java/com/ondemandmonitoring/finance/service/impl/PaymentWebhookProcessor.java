@@ -12,7 +12,7 @@ import com.ondemandmonitoring.finance.repository.MissionPaymentMilestoneReposito
 import com.ondemandmonitoring.finance.service.IPaymentWebhookService;
 import com.ondemandmonitoring.finance.service.IMissionExecutionActivationService;
 import com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService;
-import com.ondemandmonitoring.mission.service.IMissionService;
+import com.ondemandmonitoring.common.transaction.AfterCommitTransactions;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.repository.OrderRepository;
 import com.ondemandmonitoring.refund.service.IRefundHoldService;
@@ -23,8 +23,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -32,7 +30,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class PaymentWebhookProcessor implements IPaymentWebhookService {
     private final PaymentRepository payments;
     private final InvoiceRepository invoices;
-    private final IMissionService missions;
+    private final AfterCommitTransactions afterCommit;
     private final OrderRepository orders;
     private final MissionPaymentMilestoneRepository milestones;
     private final IMissionExecutionActivationService missionActivation;
@@ -170,30 +168,9 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
                 && invoice.getRemainingAmount().signum() == 0;
     }
 
-    /** Financial settlement commits first; mission state is a separately retryable side effect. */
+    /** Payment is durable first; delivery reconciliation is isolated and safe to retry on replay. */
     private void transitionAfterSettlement(String orderId) {
-        Runnable activation = () -> {
-            try {
-                deliveryWorkflow.completeAcceptedRevisionCase(orderId);
-            } catch (RuntimeException exception) {
-                log.warn("Payment recorded but accepted Mission deliveries require reconciliation for Order {}", orderId, exception);
-            }
-            try {
-                missions.transitionToPendingConfirmation(orderId);
-            } catch (RuntimeException exception) {
-                log.warn("Invoice settlement is recorded but Mission activation remains pending for Order {}; recovery will retry",
-                        orderId, exception);
-            }
-        };
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            activation.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                activation.run();
-            }
-        });
+        afterCommit.execute(() -> deliveryWorkflow.completeAcceptedRevisionCase(orderId),
+                exception -> log.warn("Payment recorded but accepted Mission deliveries require reconciliation for Order {}", orderId, exception));
     }
 }

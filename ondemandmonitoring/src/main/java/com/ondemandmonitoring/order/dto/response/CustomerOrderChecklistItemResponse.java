@@ -35,6 +35,8 @@ public class CustomerOrderChecklistItemResponse {
     private String duplicateOfItemId;
     private String duplicateOfItemContent;
     private String managerNote;
+    /** Present only when the Manager rejected this customer-added checklist. */
+    private String rejectionReason;
     private int evidencePolicyVersion;
     private int pricingSnapshotVersion;
     private int minimumEvidenceCount;

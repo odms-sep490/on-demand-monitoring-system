@@ -82,6 +82,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
         if (canManageMissions()) return true;
         User user = currentUser.getCurrentUser();
         if (!hasRole(user, RoleCode.STAFF)) return false;
+        if (!MissionRuntimeGate.isVisibleToStaff(mission.get())) return false;
         if (!ownAssignments(mission.get().getId(), user).isEmpty()) return true;
         return assignments.existsByMissionIdAndStaffId(mission.get().getId(), user.getId());
     }
@@ -135,10 +136,9 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
                                     mission.getId(), "CONFIRMED")
                             .isPresent();
                     return inspector && mainDeviceReady && controlHandedOver
-                            && acceptedRoles.containsAll(Set.of(MissionStaffRole.PILOT,
-                                    MissionStaffRole.OPERATOR, MissionStaffRole.MAINTAINER,
-                                    MissionStaffRole.INSPECTOR))
-                            && crew.stream().allMatch(entry ->
+                            && acceptedRoles.containsAll(MissionService.REQUIRED_CREW_ROLES)
+                            // TECHNICAL is maintenance staff, not flight crew: it never gates a mission.
+                            && crew.stream().filter(entry -> MissionService.REQUIRED_CREW_ROLES.contains(entry.getAssignedRole())).allMatch(entry ->
                                     entry.getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED);
                 }).orElse(false);
     }

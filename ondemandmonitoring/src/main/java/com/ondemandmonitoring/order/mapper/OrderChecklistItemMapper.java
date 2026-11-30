@@ -38,7 +38,13 @@ public interface OrderChecklistItemMapper {
     @Mapping(target = "pricingStatus", expression = "java(customerPricingStatus(item))")
     @Mapping(target = "priceAvailable", expression = "java(customerPriceAvailable(item))")
     @Mapping(target = "approvedPrice", expression = "java(customerApprovedPrice(item))")
+    @Mapping(target = "rejectionReason", expression = "java(customerRejectionReason(item))")
     CustomerOrderChecklistItemResponse toCustomerResponse(OrderChecklistItem item);
+
+    default String customerRejectionReason(OrderChecklistItem item) {
+        return item.getReviewStatus() == com.ondemandmonitoring.order.enums.ChecklistReviewStatus.REJECTED
+                ? item.getManagerNote() : null;
+    }
 
     default ChecklistPricingStatus customerPricingStatus(OrderChecklistItem item) {
         if (item.getPricingStatus() != null) return item.getPricingStatus();
@@ -51,16 +57,14 @@ public interface OrderChecklistItemMapper {
         return status == ChecklistPricingStatus.AUTO_PRICED
                 || status == ChecklistPricingStatus.APPROVED
                 || status == ChecklistPricingStatus.ADJUSTED_AND_APPROVED
-                || status == ChecklistPricingStatus.DUPLICATE
-                || status == ChecklistPricingStatus.REJECTED;
+                || status == ChecklistPricingStatus.DUPLICATE;
     }
 
     default java.math.BigDecimal customerApprovedPrice(OrderChecklistItem item) {
         if (!customerPriceAvailable(item)) return null;
         if (item.getSourceType() == OrderChecklistSourceType.SERVICE_TEMPLATE)
             return item.getSystemCalculatedPrice();
-        if (customerPricingStatus(item) == ChecklistPricingStatus.DUPLICATE
-                || customerPricingStatus(item) == ChecklistPricingStatus.REJECTED)
+        if (customerPricingStatus(item) == ChecklistPricingStatus.DUPLICATE)
             return java.math.BigDecimal.ZERO;
         return item.getFinalAmount();
     }

@@ -302,8 +302,15 @@ public class QuoteService implements IQuoteService {
             item.setFinalAmount(ZERO);
         } else if (request.status() == ChecklistReviewStatus.REJECTED) {
             item.setPricingStatus(ChecklistPricingStatus.REJECTED);
+            // A previous accepted quote may have populated these fields. A rejected row
+            // remains in the order history, but none of its old price may be reused.
+            item.setManagerQuotedPrice(null);
+            item.setSystemCalculatedPrice(null);
+            item.setManagerPriceAdjustmentReason(null);
             item.setManagerApprovedAmount(ZERO);
             item.setFinalAmount(ZERO);
+            item.setPriceDifferenceAmount(null);
+            item.setPriceDifferencePercent(null);
         } else {
             item.setPricingStatus(requiresManagerPrice(item) ? ChecklistPricingStatus.NEEDS_MANAGER_REVIEW
                     : ChecklistPricingStatus.AUTO_PRICED);

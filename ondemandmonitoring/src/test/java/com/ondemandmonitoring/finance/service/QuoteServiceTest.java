@@ -94,6 +94,86 @@ class QuoteServiceTest {
         assertThat(result.items()).allMatch(line -> line.type() == QuoteItemType.PACKAGE);
     }
 
+    @Test void acceptedAndMultipleRejectedChecklistItemsProduceOnlyAcceptedQuoteLines() {
+        var accepted = item("accepted", ChecklistReviewStatus.ADDITIONAL);
+        accepted.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        accepted.setManagerQuoteRequired(true);
+        accepted.setManagerQuotedPrice(new BigDecimal("1000000"));
+        var rejected = item("rejected", ChecklistReviewStatus.REJECTED);
+        rejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        rejected.setManagerQuoteRequired(true);
+        rejected.setManagerNote("Outside the supported service scope");
+        var alsoRejected = item("also-rejected", ChecklistReviewStatus.REJECTED);
+        alsoRejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        alsoRejected.setManagerQuoteRequired(true);
+        alsoRejected.setManagerNote("Outside the approved order scope");
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(accepted, rejected, alsoRejected));
+        when(pricingEngine.calculate(eq(order), anyList())).thenReturn(breakdown("6000000", List.of(
+                new PricingBreakdownItem(PricingCategory.PACKAGE, "Building inspection", BigDecimal.ONE,
+                        new BigDecimal("5000000"), new BigDecimal("5000000")),
+                new PricingBreakdownItem(PricingCategory.RESOURCE, "Accepted custom work", BigDecimal.ONE,
+                        new BigDecimal("1000000"), new BigDecimal("1000000"), "accepted"))));
+
+        var result = service.saveDraft("o1", request("5000000", "0", "0", Map.of()));
+
+        assertThat(result.totalAmount()).isEqualByComparingTo("6000000");
+        assertThat(result.items()).extracting(line -> line.orderChecklistItemId())
+                .containsExactly(null, "accepted");
+        assertThat(rejected.getManagerQuotedPrice()).isNull();
+        assertThat(alsoRejected.getManagerQuotedPrice()).isNull();
+    }
+
+    @Test void unreviewedCustomerChecklistStillBlocksDraftCreation() {
+        var pending = item("pending", ChecklistReviewStatus.PENDING);
+        pending.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(pending));
+
+        assertThatThrownBy(() -> service.saveDraft("o1", request("5000000", "0", "0", Map.of())))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID));
+        verify(quotes, never()).saveAndFlush(any());
+    }
+
+    @Test void rejectingPreviouslyPricedChecklistClearsItsOldPriceButKeepsReason() {
+        order.setChecklistRevision(1);
+        var item = item("custom", ChecklistReviewStatus.ADDITIONAL);
+        item.setChecklistRevision(1);
+        item.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        item.setManagerQuoteRequired(true);
+        item.setManagerQuotedPrice(new BigDecimal("450000"));
+        item.setSystemCalculatedPrice(new BigDecimal("400000"));
+        item.setManagerPriceAdjustmentReason("Prior quote adjustment");
+        item.setManagerApprovedAmount(new BigDecimal("450000"));
+        item.setFinalAmount(new BigDecimal("450000"));
+        item.setPriceDifferenceAmount(new BigDecimal("50000"));
+        item.setPriceDifferencePercent(new BigDecimal("12.5"));
+        when(items.findByIdAndOrderId("custom", "o1")).thenReturn(Optional.of(item));
+        when(quotes.findHistory("o1")).thenReturn(List.of());
+        when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("o1")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.reviewChecklist("o1", "custom",
+                new com.ondemandmonitoring.finance.dto.ChecklistReviewRequest(
+                        ChecklistReviewStatus.REJECTED, "  ", 1L)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID));
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.ADDITIONAL);
+        assertThat(item.getManagerQuotedPrice()).isEqualByComparingTo("450000");
+
+        service.reviewChecklist("o1", "custom", new com.ondemandmonitoring.finance.dto.ChecklistReviewRequest(
+                ChecklistReviewStatus.REJECTED, "Outside the supported service scope", 1L));
+
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.REJECTED);
+        assertThat(item.getManagerNote()).isEqualTo("Outside the supported service scope");
+        assertThat(item.getPricingStatus()).isEqualTo(ChecklistPricingStatus.REJECTED);
+        assertThat(item.getManagerQuotedPrice()).isNull();
+        assertThat(item.getSystemCalculatedPrice()).isNull();
+        assertThat(item.getManagerPriceAdjustmentReason()).isNull();
+        assertThat(item.getManagerApprovedAmount()).isZero();
+        assertThat(item.getFinalAmount()).isZero();
+        assertThat(item.getPriceDifferenceAmount()).isNull();
+        assertThat(item.getPriceDifferencePercent()).isNull();
+    }
+
     @Test void draftStoresAnImmutableGuidanceSnapshotAndAllowsIncompleteGuidance() {
         var custom = item("custom", ChecklistReviewStatus.INCLUDED);
         custom.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);

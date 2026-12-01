@@ -70,4 +70,44 @@ class ImageQualityServiceTest {
         when(db.queryForList(contains("requested_by from"),eq(id))).thenReturn(List.of(new HashMap<>(Map.of("requested_by","customer-b","media_id","media"))));
         assertThrows(ResponseStatusException.class,()->service.read(id)); verifyNoInteractions(customer,media);
     }
+
+    void configured() {
+        service.enabled=true; service.token="test";
+        when(db.queryForObject(anyString(),eq(Boolean.class))).thenReturn(true);
+        when(user.getCurrentUser().getRole().getCode()).thenReturn(com.ondemandmonitoring.role.enumeration.RoleCode.STAFF);
+    }
+    @Test void readOnlyCrewCanListHistoryAndReadAnExistingQualityResult() {
+        configured(); asset(); when(authorization.canViewMissionMedia("mission")).thenReturn(true);
+        UUID id=UUID.randomUUID();
+        when(db.queryForList(contains("requested_by from"),eq(id))).thenAnswer(call ->
+            List.of(new HashMap<>(Map.of("media_id","media","mission_id","mission","requested_by","another-reviewer"))));
+        service.mission("mission"); service.history("media",false);
+        assertEquals("media",service.read(id).get("media_id"));
+        verify(retention,atLeastOnce()).requireAccessible(any());
+        verify(db,never()).update(anyString(),any(Object[].class));
+    }
+    @Test void readOnlyCrewCannotRequestBatchReviewOrCancelStoredChecks() {
+        configured(); asset(); when(authorization.canViewMissionMedia("mission")).thenReturn(true);
+        UUID id=UUID.randomUUID();
+        when(db.queryForList(contains("requested_by from"),eq(id))).thenAnswer(call ->
+            List.of(new HashMap<>(Map.of("media_id","media","mission_id","mission","status","COMPLETED"))));
+        for (Runnable action : List.<Runnable>of(
+                () -> service.request("media",UUID.randomUUID(),"PANORAMA",false),
+                () -> service.batch("mission",UUID.randomUUID(),"PANORAMA"),
+                () -> service.review(id,"PASS","Saved decision"),
+                () -> service.cancel(id))) {
+            assertEquals("QUALITY_REVIEW_FORBIDDEN",assertThrows(ResponseStatusException.class, action::run).getReason());
+        }
+        verify(db,never()).update(anyString(),any(Object[].class));
+    }
+    @Test void unrelatedStaffCannotListOrReadExistingResults() {
+        configured(); asset();
+        assertEquals("QUALITY_VIEW_FORBIDDEN",assertThrows(ResponseStatusException.class,()->service.mission("mission")).getReason());
+        assertEquals("QUALITY_VIEW_FORBIDDEN",assertThrows(ResponseStatusException.class,()->service.history("media",false)).getReason());
+    }
+    @Test void reviewerPermissionAloneDoesNotGrantUnrelatedMediaReadAccess() {
+        configured(); asset(); when(authorization.canReviewImageQuality("mission")).thenReturn(true);
+        assertThrows(ResponseStatusException.class,()->service.request("media",UUID.randomUUID(),"PANORAMA",false));
+        verify(db,never()).update(anyString(),any(Object[].class));
+    }
 }

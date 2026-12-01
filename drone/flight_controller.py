@@ -1555,8 +1555,10 @@ class FlightControlApi:
         self.preflight_started_at_s: float | None = None
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
+        self.stream_stopped = threading.Event()
 
     def start(self) -> None:
+        self.stream_stopped.clear()
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -1586,6 +1588,42 @@ class FlightControlApi:
 
             def do_GET(self) -> None:
                 parsed_path = urlparse(self.path)
+                if parsed_path.path == "/api/events":
+                    self.send_response(200)
+                    self._cors()
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    preflight = None
+                    previous_check_id = None
+                    preflight_sampled_at = 0.0
+                    try:
+                        while not owner.stream_stopped.is_set():
+                            status = {"online": True}
+                            if owner.status_provider is not None:
+                                try:
+                                    status.update(owner.status_provider())
+                                except Exception:
+                                    status = {"online": False}
+                            check_id = owner.preflight_check_id
+                            now = time.monotonic()
+                            if check_id != previous_check_id or now - preflight_sampled_at >= 0.8:
+                                previous_check_id = check_id
+                                preflight_sampled_at = now
+                                preflight = None
+                                if check_id and owner.preflight_provider is not None:
+                                    try:
+                                        preflight = owner.preflight_provider(check_id, owner.preflight_started_at_s)
+                                    except Exception:
+                                        preflight = None
+                            frame = {"status": status, "preflight": preflight}
+                            self.wfile.write(("data: " + json.dumps(frame) + "\n\n").encode("utf-8"))
+                            self.wfile.flush()
+                            owner.stream_stopped.wait(0.2)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
                 if parsed_path.path == "/api/media/local":
                     query = parse_qs(parsed_path.query)
                     mission_keys = set(
@@ -1957,6 +1995,7 @@ class FlightControlApi:
         )
 
     def stop(self) -> None:
+        self.stream_stopped.set()
         if self.server is not None:
             self.server.shutdown()
             self.server.server_close()
@@ -4074,7 +4113,6 @@ async def main() -> None:
         north_m_s = current_north_m_s + (north_m_s - current_north_m_s) * smoothing
         east_m_s = current_east_m_s + (east_m_s - current_east_m_s) * smoothing
         down_m_s = current_down_m_s + (down_m_s - current_down_m_s) * smoothing
-
         desired_yaw_deg = current_yaw_deg
         target_yaw_deg = target.get("yawDeg")
         photo_points = [

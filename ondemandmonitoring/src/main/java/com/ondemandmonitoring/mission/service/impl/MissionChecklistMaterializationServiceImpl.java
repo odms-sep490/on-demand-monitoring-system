@@ -29,6 +29,7 @@ public class MissionChecklistMaterializationServiceImpl implements IMissionCheck
             if (!ChecklistAssignmentIntegrity.matches(mission, assignment)
                     || byAssignment.put(assignment.getId(), assignment) != null
                     || !items.add(assignment.getOrderChecklistItemId())) invalid();
+            com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.requireExecutable(assignment.getOrderChecklistItem());
             guidance.resolve(assignment.getOrderChecklistItem());
         }
         for (var execution : executions.findOrderedByMissionId(mission.getId())) {

@@ -25,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class ImageQualityService {
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents> workspaceEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<ImageQualityRealtime> qualityRealtime;
     static final Set<String> PROFILES = Set.of("PANORAMA","DETAIL","INFRASTRUCTURE","MAPPING","CHANGE_COMPARISON");
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -61,7 +63,7 @@ public class ImageQualityService {
             customer.createOriginalDownload(id); // existing owner, delivery and original entitlement
         }
         MediaAsset asset = media.findById(id).orElseThrow(() -> fail(HttpStatus.NOT_FOUND,"MEDIA_NOT_FOUND"));
-        if (!customerRequest) requireReviewer(asset.getMissionId());
+        if (!customerRequest) requireViewer(asset.getMissionId());
         retention.requireAccessible(asset);
         if (!"IMAGE".equals(asset.getType()) || asset.getStorageStatus() != MediaStorageStatus.AVAILABLE
                 || asset.getMediaStatus() == null || !Set.of(MediaStatus.AVAILABLE,MediaStatus.PENDING_MANAGER_APPROVAL,MediaStatus.REJECTED).contains(asset.getMediaStatus())
@@ -70,14 +72,19 @@ public class ImageQualityService {
         if (asset.getFileSize() == null || asset.getFileSize() > maxBytes) throw fail(HttpStatus.PAYLOAD_TOO_LARGE,"IMAGE_SIZE_LIMIT");
         return asset;
     }
+    void requireViewer(String missionId) {
+        if (!authorization.canManageMissions() && !authorization.canViewMissionMedia(missionId))
+            throw fail(HttpStatus.FORBIDDEN,"QUALITY_VIEW_FORBIDDEN");
+    }
     void requireReviewer(String missionId) {
-        if (!authorization.canManageMissions() && !authorization.canReviewMissionMedia(missionId))
+        if (!authorization.canReviewImageQuality(missionId))
             throw fail(HttpStatus.FORBIDDEN,"QUALITY_REVIEW_FORBIDDEN");
     }
     public Map<String,Object> request(String mediaId, UUID key, String profile, boolean customerRequest) {
         available();
         if (key == null || profile == null || !PROFILES.contains(profile)) throw fail(HttpStatus.BAD_REQUEST,"INVALID_QUALITY_REQUEST");
         MediaAsset asset = authorize(mediaId,customerRequest);
+        if (!customerRequest) requireReviewer(asset.getMissionId());
         String actor = actor();
         return tx.execute(status -> {
             db.query("select pg_advisory_xact_lock(hashtext(?))", rs -> null, actor);
@@ -133,6 +140,7 @@ public class ImageQualityService {
     }
     public Map<String,Object> cancel(UUID id) {
         var row=read(id);
+        if (!isCustomer()) requireReviewer((String)row.get("mission_id"));
         tx.executeWithoutResult(s -> {
             int changed=db.update("update image_quality_check set status='CANCELLED',lease=null,completed_at=now() where id=? and status in ('PENDING','PROCESSING')",id);
             if(changed==1) event(id,actor(),"CANCELLED");
@@ -140,7 +148,7 @@ public class ImageQualityService {
         return read(id);
     }
     public List<Map<String,Object>> mission(String missionId) {
-        available(); requireReviewer(missionId);
+        available(); requireViewer(missionId);
         return db.queryForList("""
             select m.id as media_id,m.original_file_name as file_name,q.id,q.status,q.decision,
               r.decision as human_decision
@@ -153,12 +161,16 @@ public class ImageQualityService {
             """,missionId);
     }
     public List<Map<String,Object>> batch(String missionId,UUID key,String profile) {
+        available(); requireReviewer(missionId);
         var rows=mission(missionId);
         if (rows.size()>Math.min(100,Math.max(1,batchLimit))) throw fail(HttpStatus.BAD_REQUEST,"QUALITY_BATCH_LIMIT");
         return tx.execute(s -> rows.stream().map(row -> request((String)row.get("media_id"),key,profile,false)).toList());
     }
     void event(UUID id,String actor,String action) {
         db.update("insert into image_quality_event(check_id,actor,action) values(?,?,?)",id,actor,action);
+        if (qualityRealtime != null) qualityRealtime.ifAvailable(events ->
+            db.queryForList("select media_id,requested_by from image_quality_check where id=?",id)
+                .forEach(row -> events.changed(id,(String)row.get("media_id"),(String)row.get("requested_by"))));
         if (workspaceEvents != null) workspaceEvents.ifAvailable(events ->
             db.queryForList("select mission_id from image_quality_check where id=?",String.class,id)
                 .forEach(mission -> events.changed(mission,Set.of("checklist"))));

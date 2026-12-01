@@ -100,6 +100,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             boolean userQueue = StompCommand.SUBSCRIBE.equals(command) && (
                     "/user/queue/mission-events".equals(destination)
                     || "/user/queue/order-events".equals(destination)
+                    || "/user/queue/image-quality-events".equals(destination)
                     || "/topic/notifications/refresh".equals(destination));
             boolean chatDestination = destination != null && (StompCommand.SUBSCRIBE.equals(command)
                     ? destination.matches("/topic/chat/[^/*#]+(?:/(?:typing|read))?")

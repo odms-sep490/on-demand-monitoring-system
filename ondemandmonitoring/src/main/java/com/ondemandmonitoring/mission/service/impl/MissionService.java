@@ -325,6 +325,7 @@ public class MissionService implements IMissionService {
 
         Map<String, com.ondemandmonitoring.order.domain.OrderChecklistItem> orderChecklistByDefinition = new java.util.LinkedHashMap<>();
         orderChecklistItemRepository.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId).stream()
+                .filter(com.ondemandmonitoring.order.domain.ChecklistReviewPolicy::executable)
                 .filter(item -> item.getSourceChecklist() != null)
                 .forEach(item -> orderChecklistByDefinition.putIfAbsent(item.getSourceChecklist().getId(), item));
 

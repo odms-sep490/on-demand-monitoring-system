@@ -372,6 +372,42 @@ class OrderContractPostgresTest {
   }
 
   @Test
+  void unpaidCancellationAfterSignedSubmissionClosesInvoiceAndBlocksStaleActions() throws Exception {
+    // Upgrade an existing schema, and verify that repeating the migration is safe.
+    jdbc.execute("alter table contract_cancellations drop constraint ck_contract_cancellation_state");
+    jdbc.execute("alter table contract_cancellations add constraint ck_contract_cancellation_state check (status = 'REVIEW_REQUIRED' or responsibility <> 'UNRESOLVED')");
+    var migration = new org.springframework.core.io.ClassPathResource(
+        "seeddata/migrations/contract_cancellation_without_deposit.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    jdbc.execute(migration);
+    jdbc.execute(migration);
+    var issued = issue();
+    actor(customer);
+    var pending = contracts.submit(orderId, issued.version(), ContractTestFiles.pdf());
+    // Persist the actor because the cancellation audit has a real user foreign key.
+    tx.executeWithoutResult(status -> {
+      var em = SharedEntityManagerCreator.createSharedEntityManager(emf);
+      Role role = new Role(); role.setCode(RoleCode.MANAGER); role.setName("Manager"); role.setActive(true); em.persist(role);
+      manager = new User(); manager.setFullName("Cancellation manager"); manager.setEmail("unpaid-manager@example.test"); manager.setRole(role); em.persist(manager);
+    });
+    actor(manager);
+    assertThat(cancellations.context(orderId).depositPaid()).isZero();
+    var command = new ContractCancellationRequest(UUID.randomUUID(), pending.version(),
+        CancellationResponsibility.UNRESOLVED, "The parties cannot continue signing", null, false);
+    var result = cancellations.request(orderId, command);
+    assertThat(result.status()).isEqualTo(ContractCancellationStatus.NO_PAYMENT_DUE);
+    assertThatThrownBy(() -> jdbc.update("update contract_cancellations set deposit_paid=1 where id=?", result.id()))
+        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    assertThat(cancellations.request(orderId, command).id()).isEqualTo(result.id());
+    assertThat(jdbc.queryForObject("select status from invoices where id=?", String.class, invoiceId)).isEqualTo("CANCELLED");
+    assertThat(jdbc.queryForObject("select count(*) from deposit_refunds", Integer.class)).isZero();
+    assertThatThrownBy(() -> contracts.confirm(orderId, new ContractReviewRequest(
+        pending.version(), pending.submissions().getFirst().id(), null))).isInstanceOf(ApiException.class);
+    actor(customer);
+    assertThatThrownBy(() -> contracts.submit(orderId, pending.version(), ContractTestFiles.pdf())).isInstanceOf(ApiException.class);
+    assertThat(contracts.get(orderId).status()).isEqualTo(ContractStatus.CANCELLED);
+  }
+
+  @Test
   void contractCancellationPersistsARealRefundAndReplaysWithoutDuplicatingMoney() {
     var issued=issue(); paidDeposit();
     var command=new ContractCancellationRequest(UUID.randomUUID(),issued.version(),CancellationResponsibility.SYSTEM,"The service cannot proceed","Recorded agreement and responsibility",false);

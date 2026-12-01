@@ -56,6 +56,15 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
   @Override
   @Transactional
   @PreAuthorize("hasRole('MANAGER')")
+  public ContractCancellationContext context(String orderId) {
+    requireManager();
+    var context = lock(orderId);
+    return new ContractCancellationContext(verifiedDeposit(context.invoice()));
+  }
+
+  @Override
+  @Transactional
+  @PreAuthorize("hasRole('MANAGER')")
   public ContractCancellationResponse request(String orderId, ContractCancellationRequest request) {
     requireManager();
     var context = lock(orderId);
@@ -126,7 +135,6 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
     if (context.invoice().getStatus() == InvoiceStatus.CANCELLED
         || context.invoice().getStatus() == InvoiceStatus.REFUNDED
         || !Objects.equals(row.getVersion(), request.expectedVersion())
-        || request.responsibility() == CancellationResponsibility.UNRESOLVED
         || context.order().getOrderStatus() != OrderStatus.CANCELLED
         || row.getContract().getStatus() != ContractStatus.CANCELLED) throw conflict();
     BigDecimal total = verifiedDeposit(context.invoice());
@@ -136,6 +144,7 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
         request.customerLiabilityAcknowledged(),
         total,
         context.invoice());
+    if (total.signum() > 0 && request.responsibility() == CancellationResponsibility.UNRESOLVED) throw conflict();
     row.setDepositPaid(total);
     settle(row, context.invoice(), request.responsibility(), request.basis());
     return response(cancellations.saveAndFlush(row));
@@ -195,6 +204,8 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
       BigDecimal paid,
       Invoice invoice) {
     if (party == null) throw conflict();
+    // No deposit liability decision exists before any money has been received.
+    if (paid.signum() == 0) return;
     if (party != CancellationResponsibility.UNRESOLVED
         && (trim(basis) == null || basis.trim().length() < 10))
       throw new ApiException(ErrorCode.INVALID_REQUEST);
@@ -207,6 +218,16 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
 
   private void settle(
       ContractCancellation row, Invoice invoice, CancellationResponsibility party, String basis) {
+    if (row.getDepositPaid().signum() == 0) {
+      row.setResponsibility(CancellationResponsibility.UNRESOLVED);
+      row.setBasis(null);
+      row.setStatus(ContractCancellationStatus.NO_PAYMENT_DUE);
+      row.setDecidedAt(Instant.now(clock));
+      row.setDecidedBy(users.getCurrentUserId());
+      row.getOrder().setCancellationReason(OrderCancellationReason.MANAGER_REQUEST);
+      invoice.setStatus(InvoiceStatus.CANCELLED);
+      return;
+    }
     row.setResponsibility(party);
     row.setBasis(trim(basis));
     if (party == CancellationResponsibility.UNRESOLVED) return;
@@ -217,10 +238,7 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
             party == CancellationResponsibility.SYSTEM
                 ? OrderCancellationReason.CONTRACT_SYSTEM_RESPONSIBILITY
                 : OrderCancellationReason.CONTRACT_CUSTOMER_RESPONSIBILITY);
-    if (row.getDepositPaid().signum() == 0) {
-      row.setStatus(ContractCancellationStatus.NO_PAYMENT_DUE);
-      invoice.setStatus(InvoiceStatus.CANCELLED);
-    } else if (party == CancellationResponsibility.SYSTEM) {
+    if (party == CancellationResponsibility.SYSTEM) {
       row.setStatus(ContractCancellationStatus.REFUND_REQUESTED);
       cancellations.saveAndFlush(row);
       String reason = "Contract cancellation " + row.getId() + ": " + row.getReason();

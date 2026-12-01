@@ -89,6 +89,36 @@ class ResultRevisionCaseEvidenceTest {
                 .allSatisfy(feedback -> assertThat(feedback.evidence()).isEmpty());
     }
 
+    @Test void readsClosedRequestByItsExactOrderAndCaseWithoutUsingActiveLookup() {
+        var revisionCase = cases.findByOrderIdAndActiveTrue("order").orElseThrow();
+        revisionCase.close(java.time.Instant.now());
+        when(cases.findById("case")).thenReturn(Optional.of(revisionCase));
+        clearInvocations(cases);
+
+        var result = service.getByOrderAndCaseId("order", "case");
+        assertThat(result.caseId()).isEqualTo("case");
+        assertThat(result.active()).isFalse();
+        assertThat(result.status()).isEqualTo(com.ondemandmonitoring.delivery.enums.ResultRevisionCaseStatus.CLOSED);
+        assertThat(result.items()).hasSize(1);
+        verify(cases, never()).findByOrderIdAndActiveTrue(anyString());
+        verify(cases, never()).save(any());
+    }
+
+    @Test void exactRequestReadRejectsAnotherOrderBeforeMappingEvidence() {
+        var revisionCase = cases.findByOrderIdAndActiveTrue("order").orElseThrow();
+        when(cases.findById("case")).thenReturn(Optional.of(revisionCase));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getByOrderAndCaseId("other", "case"))
+                .isInstanceOf(ApiException.class)
+                .extracting(error -> ((ApiException) error).getErrorCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+        verifyNoInteractions(tickets, requests, media);
+    }
+
+    @Test void exactRequestReadDoesNotFallBackToAnActiveRequestForMissingId() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getByOrderAndCaseId("order", "missing"))
+                .isInstanceOf(ApiException.class);
+        verify(cases, never()).findByOrderIdAndActiveTrue(anyString());
+    }
+
     private ResultRevisionRequestItem feedback(String id, ResultRevisionCaseItem item, int roundNumber) {
         var round = new ResultReviewRound(); round.setRoundNumber(roundNumber);
         var request = new ResultRevisionRequest(); request.setId("request-" + id); request.setRound(round);

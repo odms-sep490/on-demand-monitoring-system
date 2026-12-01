@@ -25,6 +25,8 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class ContractCancellationServiceTest {
   OrderRepository orders = mock(OrderRepository.class);
@@ -273,6 +275,80 @@ class ContractCancellationServiceTest {
     when(payments.findAllByInvoiceIdForUpdate("i")).thenReturn(List.of());
     assertThat(service.request("o", request(CancellationResponsibility.SYSTEM)).status())
         .isEqualTo(ContractCancellationStatus.NO_PAYMENT_DUE);
+    verifyNoInteractions(refunds);
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = ContractStatus.class, names = {"AWAITING_SIGNATURE", "PENDING_VERIFICATION", "CHANGES_REQUESTED"})
+  void unpaidCancellationClosesTheWholeProcessWithoutALiabilityDecision(ContractStatus status) {
+    contract.setStatus(status);
+    invoice.setStatus(InvoiceStatus.ISSUED);
+    invoice.setPaidAmount(BigDecimal.ZERO);
+    when(payments.findAllByInvoiceIdForUpdate("i")).thenReturn(List.of());
+    var command = request(CancellationResponsibility.UNRESOLVED);
+    var result = service.request("o", command);
+    assertThat(result.status()).isEqualTo(ContractCancellationStatus.NO_PAYMENT_DUE);
+    assertThat(result.responsibility()).isEqualTo(CancellationResponsibility.UNRESOLVED);
+    assertThat(result.basis()).isNull();
+    assertThat(result.decidedAt()).isEqualTo(now);
+    assertThat(contract.getStatus()).isEqualTo(ContractStatus.CANCELLED);
+    assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
+    assertThat(order.getCancellationReason()).isEqualTo(OrderCancellationReason.MANAGER_REQUEST);
+    assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.CANCELLED);
+    assertThat(service.request("o", command).status()).isEqualTo(result.status());
+    verifyNoInteractions(refunds);
+  }
+
+  @Test
+  void unpaidRequestDoesNotRequireOrRecordDepositLiability() {
+    invoice.setPaidAmount(BigDecimal.ZERO);
+    when(payments.findAllByInvoiceIdForUpdate("i")).thenReturn(List.of());
+    var result = service.request("o", new ContractCancellationRequest(
+        command, 2, CancellationResponsibility.CUSTOMER, "The parties cannot proceed", null, false));
+    assertThat(result.status()).isEqualTo(ContractCancellationStatus.NO_PAYMENT_DUE);
+    assertThat(result.responsibility()).isEqualTo(CancellationResponsibility.UNRESOLVED);
+    verifyNoInteractions(refunds);
+  }
+
+  @Test
+  void contextUsesVerifiedPaymentsWithoutMutatingTheOrder() {
+    assertThat(service.context("o").depositPaid()).isEqualByComparingTo("300");
+    assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.APPROVED);
+    verifyNoInteractions(cases, refunds);
+  }
+
+  @Test
+  void contextBlocksPendingPaymentAndCustomerAccess() {
+    payment.setStatus(PaymentStatus.PENDING);
+    assertThatThrownBy(() -> service.context("o")).isInstanceOf(ApiException.class)
+        .extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_CANCELLATION_PENDING_PAYMENT);
+    when(users.getCurrentUser()).thenReturn(order.getCustomer());
+    assertThatThrownBy(() -> service.context("o")).isInstanceOf(ApiException.class)
+        .extracting("errorCode").isEqualTo(ErrorCode.ACCESS_DENIED);
+  }
+
+  @Test
+  void anOldUnpaidPendingCaseCanBeClosedWithoutInventingLiability() {
+    service.request("o", request(CancellationResponsibility.UNRESOLVED));
+    stored.setDepositPaid(BigDecimal.ZERO);
+    invoice.setPaidAmount(BigDecimal.ZERO);
+    when(payments.findAllByInvoiceIdForUpdate("i")).thenReturn(List.of());
+    var result = service.decide("o", new ContractCancellationDecision(
+        stored.getVersion(), CancellationResponsibility.UNRESOLVED, null, false));
+    assertThat(result.status()).isEqualTo(ContractCancellationStatus.NO_PAYMENT_DUE);
+    assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.CANCELLED);
+    verifyNoInteractions(refunds);
+  }
+
+  @Test
+  void paidDecisionStillRequiresBasisAndResolvedResponsibility() {
+    service.request("o", request(CancellationResponsibility.UNRESOLVED));
+    assertThatThrownBy(() -> service.decide("o", new ContractCancellationDecision(
+        stored.getVersion(), CancellationResponsibility.SYSTEM, "", false)))
+        .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_REQUEST);
+    assertThatThrownBy(() -> service.decide("o", new ContractCancellationDecision(
+        stored.getVersion(), CancellationResponsibility.UNRESOLVED, null, false)))
+        .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_STATE_CONFLICT);
     verifyNoInteractions(refunds);
   }
 

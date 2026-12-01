@@ -29,6 +29,7 @@ import lombok.NoArgsConstructor;
         @UniqueConstraint(name = "uk_order_checklist_source", columnNames = {"order_id", "checklist_revision", "source_checklist_id"}),
         @UniqueConstraint(name = "uk_checklist_item_id_order", columnNames = {"id", "order_id"})},
         indexes = {
+                @Index(name = "ix_checklist_duplicate_original", columnList = "duplicate_of_item_id"),
                 @Index(name = "ix_order_checklist_order", columnList = "order_id,display_order,id"),
                 @Index(name = "ix_order_checklist_order_rev", columnList = "order_id,checklist_revision,display_order,id"),
                 @Index(name = "ix_order_checklist_pricing_source", columnList = "pricing_status,source_type,created_at"),
@@ -121,6 +122,10 @@ public class OrderChecklistItem extends BaseEntity {
 
         @Column(name = "manager_note", length = 1000)
         private String managerNote;
+
+        @ManyToOne(fetch = FetchType.LAZY)
+        @JoinColumn(name = "duplicate_of_item_id", foreignKey = @ForeignKey(name = "fk_checklist_duplicate_original"))
+        private OrderChecklistItem duplicateOfItem;
 
         @Enumerated(EnumType.STRING)
         @Column(name = "difficulty_snapshot", nullable = false, length = 20, updatable = false, columnDefinition = "varchar(20) default 'BASIC'")

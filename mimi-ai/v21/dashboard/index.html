@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MiMi AI V21 — Automated Evaluation & Optimization Dashboard</title>
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#e5e7eb; --muted:#9ca3af; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --accent:#38bdf8; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); padding:24px; }
+    h1 { margin:0 0 4px; font-size:22px; }
+    .sub { color:var(--muted); margin:0 0 20px; font-size:13px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:20px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+    .kpi-label { font-size:12px; color:var(--muted); margin-bottom:6px; }
+    .kpi-val { font-size:24px; font-weight:700; }
+    .ok { color:var(--ok); } .err { color:var(--err); } .accent { color:var(--accent); } .warn { color:var(--warn); }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); font-weight:600; }
+    .section { margin-bottom:20px; }
+    pre { background:#030712; padding:10px; border-radius:8px; overflow:auto; font-size:12px; max-height:240px; }
+  </style>
+</head>
+<body>
+  <h1>MiMi AI V21 — Automated Evaluation & Optimization Dashboard</h1>
+  <p class="sub" id="meta">Loading real JSON artifacts from ../artifacts/ ...</p>
+
+  <div class="grid" id="kpis"></div>
+
+  <div class="card section">
+    <h3>Coverage & Voice Evaluation</h3>
+    <div class="grid" id="coverage"></div>
+  </div>
+
+  <div class="card section">
+    <h3>GEPA Prompt Optimization & Version History</h3>
+    <table id="optTable"><thead><tr><th>Iteration</th><th>Version</th><th>Clause Coverage</th><th>Held-Out Score</th><th>Promotion Gate</th><th>Status</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card section">
+    <h3>Discovered Failure Groups (Deduplicated by Root Cause)</h3>
+    <table id="bugTable"><thead><tr><th>Severity</th><th>Root Cause</th><th>Count</th><th>Sample Utterance</th><th>Source Files</th></tr></thead><tbody></tbody></table>
+  </div>
+
+  <script>
+    async function loadJson(p) {
+      const r = await fetch(p);
+      if (!r.ok) throw new Error('Failed to load ' + p);
+      return r.json();
+    }
+    (async () => {
+      try {
+        const [ev, opt, kg] = await Promise.all([
+          loadJson('../artifacts/eval_report.json'),
+          loadJson('../artifacts/optimization_history.json'),
+          loadJson('../artifacts/discovery/system_knowledge_graph.json'),
+        ]);
+        document.getElementById('meta').textContent =
+          `Eval: ${ev.generatedAt} | Seed: ${ev.seed} | Discovered: ${kg.summary.discoveredFields} fields, ${kg.summary.discoveredTools} tools, ${kg.summary.backendEndpoints} APIs`;
+
+        const kpis = [
+          ['Executed Scenarios', ev.executedScenarios, 'accent'],
+          ['Pass Rate', ev.passRatePct + '%', ev.passRatePct >= 98 ? 'ok' : 'warn'],
+          ['Passed / Failed', `${ev.passed} / ${ev.failed}`, ev.failed === 0 ? 'ok' : 'err'],
+          ['Critical Bugs', ev.criticalBugs, ev.criticalBugs === 0 ? 'ok' : 'err'],
+          ['Wrong-Field Mutations', ev.wrongFieldMutationCount, ev.wrongFieldMutationCount === 0 ? 'ok' : 'err'],
+          ['Unauthorized Submits', ev.unauthorizedSubmissionCount, ev.unauthorizedSubmissionCount === 0 ? 'ok' : 'err'],
+          ['Avg Latency', ev.averageLatencyMs + ' ms', 'accent'],
+          ['Best Prompt Version', opt.bestVersion, 'ok'],
+        ];
+        document.getElementById('kpis').innerHTML = kpis.map(([l, v, c]) =>
+          `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val ${c}">${v}</div></div>`
+        ).join('');
+
+        const cov = [
+          ['Workflow Steps', `${ev.coverage.workflowStepsCovered}/${ev.coverage.totalWorkflowSteps}`],
+          ['Personas Covered', `${ev.coverage.personasCovered}/${ev.coverage.totalPersonas}`],
+          ['Multi-Turn Completion', `${ev.multiTurnSimulation.taskCompletionRatePct}% (${ev.multiTurnSimulation.totalTurnsExecuted} turns)`],
+          ['Voice Avg WER / CER', `${ev.voiceEvaluation.avgWerPct}% / ${ev.voiceEvaluation.avgCerPct}%`],
+          ['Voice Entity / E2E Acc', `${ev.voiceEvaluation.entityAccuracyPct}% / ${ev.voiceEvaluation.endToEndFormAccuracyPct}%`],
+          ['Estimated LLM Cost', `$${opt.estimatedLlmCostUsd}`],
+        ];
+        document.getElementById('coverage').innerHTML = cov.map(([l, v]) =>
+          `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val" style="font-size:18px">${v}</div></div>`
+        ).join('');
+
+        document.querySelector('#optTable tbody').innerHTML = (opt.iterations || []).map(it =>
+          `<tr><td>#${it.iteration}</td><td>${it.version}</td><td>${it.metrics.clauseCoverage}</td><td>${it.metrics.heldOutScorePct}%</td><td class="${it.promotionGatePassed ? 'ok' : 'err'}">${it.promotionGatePassed ? 'PASS' : 'BLOCKED'}</td><td>${it.promoted ? 'PROMOTED' : 'CANDIDATE'}</td></tr>`
+        ).join('');
+
+        const bugs = ev.deduplicatedBugGroups || [];
+        document.querySelector('#bugTable tbody').innerHTML = bugs.length
+          ? bugs.map(b => `<tr><td class="err">${b.severity}</td><td>${b.rootCauseCategory}</td><td>${b.count}</td><td>${b.sampleUtterance}</td><td>${b.sourceFileCandidates.join(', ')}</td></tr>`).join('')
+          : '<tr><td colspan="5" class="ok">0 active failure groups on current suite!</td></tr>';
+      } catch (e) {
+        document.getElementById('meta').textContent = 'Error loading artifacts (serve via local HTTP server, e.g. python -m http.server): ' + e.message;
+      }
+    })();
+  </script>
+</body>
+</html>

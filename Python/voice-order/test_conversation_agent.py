@@ -12,6 +12,11 @@ def request():return a.TurnInput(messages=[{'role':'user','content':'Tôi cần 
 GOOD={'assistantMessage':'Bạn muốn quan sát toàn bộ hay tập trung phần mái?', 'proposedChanges':{'serviceId':'s'},'requestedUiAction':''}
 
 class ConversationTests(unittest.TestCase):
+    def test_short_catalog_ids_do_not_corrupt_vietnamese_words(self):
+        message = 'Dịch vụ phù hợp cho việc theo dõi mái.'
+        turn = a.validate_turn(json.dumps(GOOD | {'assistantMessage': message}), request())
+        self.assertEqual(turn.assistantMessage, message)
+
     def test_current_service_reference_is_not_an_unknown_service(self):
         self.assertFalse(a.unmatched_service_query(request(),'giá của dịch vụ này là bao nhiêu, đã chốt chưa?'))
 
@@ -99,18 +104,18 @@ class ConversationTests(unittest.TestCase):
         service={'checklists':[{'id':'roof','content':'Kiểm tra mái nhà xưởng'}, {'id':'floor','content':'Kiểm tra mặt nền nhà xưởng'}]}
         self.assertEqual([row['id'] for row in a.focused_checklists(service,'tôi chỉ muốn kiểm tra mái.')],['roof'])
         self.assertIsNone(a.focused_checklists(service,'dịch vụ này có những checklist nào?'))
-    def test_model_receives_history_and_can_call_tools(self):
+    def test_model_receives_history_with_one_inference_and_real_catalog_reads(self):
+        runs=[]
         class Agent:
-            def __init__(self,**kwargs):self.tools=kwargs.get('function_list')
+            def __init__(self,**kwargs):pass
             def run(self,**kwargs):
-                if self.tools:
-                    self.tools[0].call({})
-                    if len(self.tools)>2:self.tools[2].call({'serviceId':'s'})
+                runs.append(1)
                 assert 'the roof' in kwargs['messages'][0]['content']
                 yield [{'role':'assistant','content':json.dumps(GOOD)}]
-        r=request();r.messages.append({'role':'user','content':'the roof'})
+        r=request();r.confirmedFields={'serviceId':'s'};r.messages.append({'role':'user','content':'the roof'})
         with patch.object(a,'BoundedAssistant',Agent):result=a.converse(r)
         self.assertEqual(set(result['toolCalls']),{'getCurrentOrderDraft','getAvailableServices','getServiceChecklists'})
+        self.assertEqual(len(runs),1)
     def test_inference_budget_is_enforced_inside_qwen_agent(self):
         bounded=object.__new__(a.BoundedAssistant);bounded.remaining_calls=1
         with patch.object(a.Assistant,'_call_llm',return_value=iter([])) as call:

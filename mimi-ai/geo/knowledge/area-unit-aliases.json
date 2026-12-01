@@ -1,0 +1,28 @@
+{
+  "areaUnits": {
+    "ha": { "toM2": 10000, "aliases": ["ha", "hecta", "hec ta", "hec-ta", "hec", "mau"] },
+    "m2": { "toM2": 1, "aliases": ["m2", "m²", "met vuong", "m vuong"] },
+    "km2": { "toM2": 1000000, "aliases": ["km2", "km²", "kilomet vuong", "ki lo met vuong", "cay so vuong"] }
+  },
+  "distanceUnits": {
+    "m": { "toM": 1, "aliases": ["m", "met", "mẹt"] },
+    "km": { "toM": 1000, "aliases": ["km", "kilomet", "ki lo met", "cay so", "cay"] }
+  },
+  "spokenNumbers": {
+    "nua": 0.5,
+    "mot": 1,
+    "hai": 2,
+    "ba": 3,
+    "bon": 4,
+    "tu": 4,
+    "nam": 5,
+    "sau": 6,
+    "bay": 7,
+    "tam": 8,
+    "chin": 9,
+    "muoi": 10,
+    "tram": 100,
+    "nghin": 1000,
+    "ngan": 1000
+  }
+}

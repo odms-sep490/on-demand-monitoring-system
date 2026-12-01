@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.geocoding.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.ondemandmonitoring.common.api.ApiResponse;
 import com.ondemandmonitoring.geocoding.dto.GeocodingSearchResponse;
 import com.ondemandmonitoring.geocoding.service.GeocodingService;
@@ -22,6 +23,14 @@ public class GeocodingController {
     @GetMapping("/search")
     public ApiResponse<GeocodingSearchResponse> search(@RequestParam String q) {
         return ApiResponse.ok(geocodingService.search(q));
+    }
+
+    @GetMapping("/candidates")
+    public ApiResponse<JsonNode> candidates(
+            @RequestParam String q,
+            @RequestParam(required = false) String district,
+            @RequestParam(defaultValue = "5") int limit) {
+        return ApiResponse.ok(geocodingService.searchCandidates(q, district, limit));
     }
 
     @GetMapping("/reverse")

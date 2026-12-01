@@ -17,10 +17,18 @@ if (-not $uv) {
     if (-not $uv) { throw 'Cannot find uv after installation.' }
 }
 $env:PATH = (Split-Path -Parent $uv) + ';' + $env:PATH
-foreach ($entry in @(
-    @{ Folder = 'Python/.venv'; Requirements = 'requirements-description.txt'; Probe = 'import fastapi, uvicorn, qwen_agent, dotenv' },
-    @{ Folder = '.ai-runtime/vieneu-py311'; Requirements = 'requirements-zerotts.txt'; Probe = 'import zerotts, uvicorn' }
-)) {
+$config = Join-Path $repo '.env'
+if (-not (Test-Path -LiteralPath $config)) { New-Item -ItemType File -Path $config | Out-Null }
+$ttsLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^TTS_PROVIDER=' } | Select-Object -Last 1
+$ttsProvider = if ($ttsLine) { ($ttsLine -split '=', 2)[1].Trim().Trim('"').Trim("'").ToLowerInvariant() } else { 'zerotts' }
+
+$envEntries = @(
+    @{ Folder = 'Python/.venv'; Requirements = 'requirements-description.txt'; Probe = 'import fastapi, uvicorn, qwen_agent, dotenv' }
+)
+if ($ttsProvider -ne 'elevenlabs') {
+    $envEntries += @{ Folder = '.ai-runtime/vieneu-py311'; Requirements = 'requirements-zerotts.txt'; Probe = 'import zerotts, uvicorn' }
+}
+foreach ($entry in $envEntries) {
     $folder = Join-Path $repo $entry.Folder
     $python = Join-Path $folder 'Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $python)) {
@@ -50,9 +58,13 @@ try {
 } catch {
     Write-Warning "[Checklist Vision] $($_.Exception.Message) Run scripts/prepare-checklist-vision.ps1 to retry."
 }
-Write-Host '[Setup] Checking local ZeroTTS files; downloading only missing files...'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install-zerotts-tts.ps1')
-if ($LASTEXITCODE) { throw 'TTS setup failed.' }
+if ($ttsProvider -eq 'elevenlabs') {
+    Write-Host '[Setup] TTS_PROVIDER=elevenlabs - skipping local ZeroTTS setup.'
+} else {
+    Write-Host '[Setup] Checking local ZeroTTS files; downloading only missing files...'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install-zerotts-tts.ps1')
+    if ($LASTEXITCODE) { throw 'TTS setup failed.' }
+}
 Write-Host '[Setup] Checking local speech recognition; downloading only missing files...'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'setup-order-asr.ps1')
 if ($LASTEXITCODE) { throw 'Speech recognition setup failed.' }

@@ -71,3 +71,9 @@ ondemandmonitoring/src/main/resources/application-local.yaml
 # Local AI codebase intelligence & indexing caches
 .serena/
 .jcodemunch/
+
+# Large local OSM PBF & built SQLite GeoDB (reproducible via extract_hcmc_osm.py)
+mimi-ai/geo/data/raw/*.osm.pbf
+mimi-ai/geo/data/processed/*.sqlite*
+mimi-ai/v19/datasets/*.jsonl
+mimi-ai/v19/audio_fixtures/*.wav

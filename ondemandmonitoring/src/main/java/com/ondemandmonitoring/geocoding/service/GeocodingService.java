@@ -27,9 +27,18 @@ import java.util.regex.Pattern;
 public class GeocodingService {
 
     private static final Pattern LEADING_ADDRESS_NUMBER = Pattern.compile("^\\s*(\\d+)");
+    private static final double LOCAL_GEO_MIN_SCORE = 72.0;
 
     RestTemplate restTemplate;
     ObjectMapper objectMapper = new ObjectMapper();
+
+    private String localGeoBaseUrl() {
+        String env = System.getenv("DESCRIPTION_AI_WORKER_URL");
+        if (env != null && !env.isBlank()) {
+            return env.replaceAll("/+$", "");
+        }
+        return "http://127.0.0.1:8000";
+    }
 
     public GeocodingSearchResponse search(String query) {
         if (query == null || query.isBlank()) {
@@ -38,6 +47,13 @@ public class GeocodingService {
 
         String normalizedQuery = query.strip();
 
+        // 1. Try local HCMC SQLite FTS5 + R-Tree GeoDB first (~5-35ms, no public API rate limits)
+        GeocodingSearchResponse localHit = trySearchLocalHcmc(normalizedQuery);
+        if (localHit != null) {
+            return localHit;
+        }
+
+        // 2. Fallback to Nominatim -> ArcGIS for non-HCMC or out-of-index addresses
         try {
             return searchWithNominatim(normalizedQuery);
         } catch (ApiException exception) {
@@ -51,10 +67,106 @@ public class GeocodingService {
         }
     }
 
+    public JsonNode searchCandidates(String query, String district, int limit) {
+        if (query == null || query.isBlank()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Address query is required");
+        }
+        int safeLimit = Math.max(1, Math.min(limit, 10));
+        try {
+            UriComponentsBuilder builder = UriComponentsBuilder
+                    .fromUriString(localGeoBaseUrl() + "/geo/search")
+                    .queryParam("q", query.strip())
+                    .queryParam("limit", safeLimit);
+            if (district != null && !district.isBlank()) {
+                builder.queryParam("district", district.strip());
+            }
+            String body = restTemplate
+                    .exchange(builder.build().toUriString(), HttpMethod.GET, HttpEntity.EMPTY, String.class)
+                    .getBody();
+            if (body != null && !body.isBlank()) {
+                return objectMapper.readTree(body);
+            }
+        } catch (Exception exception) {
+            log.debug("Local HCMC candidates lookup unavailable, falling back to single search: {}", exception.getMessage());
+        }
+        GeocodingSearchResponse single = search(query);
+        return objectMapper.createObjectNode()
+                .put("query", query.strip())
+                .put("ambiguous", false)
+                .set("candidates", objectMapper.createArrayNode().add(
+                        objectMapper.createObjectNode()
+                                .put("officialName", single.displayName())
+                                .put("displayName", single.displayName())
+                                .put("latitude", single.latitude())
+                                .put("longitude", single.longitude())
+                                .put("category", "fallback")
+                                .put("confidence", 0.75)
+                ));
+    }
+
+    private GeocodingSearchResponse trySearchLocalHcmc(String query) {
+        try {
+            String url = UriComponentsBuilder
+                    .fromUriString(localGeoBaseUrl() + "/geo/search")
+                    .queryParam("q", query)
+                    .queryParam("limit", "3")
+                    .build()
+                    .toUriString();
+            String body = restTemplate
+                    .exchange(url, HttpMethod.GET, HttpEntity.EMPTY, String.class)
+                    .getBody();
+            if (body == null || body.isBlank()) {
+                return null;
+            }
+            JsonNode root = objectMapper.readTree(body);
+            JsonNode candidates = root.path("candidates");
+            if (!candidates.isArray() || candidates.isEmpty()) {
+                return null;
+            }
+            JsonNode top = candidates.get(0);
+            double score = top.path("score").asDouble(0.0);
+            if (score < LOCAL_GEO_MIN_SCORE) {
+                return null;
+            }
+            double lat = top.path("latitude").asDouble(Double.NaN);
+            double lon = top.path("longitude").asDouble(Double.NaN);
+            if (!Double.isFinite(lat) || !Double.isFinite(lon)) {
+                return null;
+            }
+            String displayName = top.path("displayName").asText(top.path("officialName").asText(query));
+            return new GeocodingSearchResponse(lat, lon, displayName);
+        } catch (Exception exception) {
+            log.debug("Local HCMC GeoDB unavailable ({}), falling back to external geocoders", exception.getMessage());
+            return null;
+        }
+    }
+
     public GeocodingSearchResponse reverse(double latitude, double longitude) {
         if (!Double.isFinite(latitude) || !Double.isFinite(longitude)
                 || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "GPS coordinates are invalid");
+        }
+
+        // 1. Try local HCMC GeoDB reverse geocoding first
+        try {
+            String localUrl = UriComponentsBuilder
+                    .fromUriString(localGeoBaseUrl() + "/geo/reverse")
+                    .queryParam("latitude", latitude)
+                    .queryParam("longitude", longitude)
+                    .build()
+                    .toUriString();
+            String localBody = restTemplate
+                    .exchange(localUrl, HttpMethod.GET, HttpEntity.EMPTY, String.class)
+                    .getBody();
+            if (localBody != null && !localBody.isBlank()) {
+                JsonNode node = objectMapper.readTree(localBody);
+                String localDisplay = node.path("displayName").asText("");
+                if (!localDisplay.isBlank()) {
+                    return new GeocodingSearchResponse(latitude, longitude, localDisplay);
+                }
+            }
+        } catch (Exception exception) {
+            log.debug("Local HCMC reverse geocode unavailable, falling back to ArcGIS: {}", exception.getMessage());
         }
 
         String url = UriComponentsBuilder

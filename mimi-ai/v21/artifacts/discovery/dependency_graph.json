@@ -1,0 +1,86 @@
+{
+  "serviceId": {
+    "stepId": 1,
+    "dependencies": [
+      "flightPurpose",
+      "agentChecklistItems"
+    ]
+  },
+  "flightPurpose": {
+    "stepId": 1,
+    "dependencies": [
+      "otherFlightPurpose"
+    ]
+  },
+  "address": {
+    "stepId": 2,
+    "dependencies": [
+      "latitude",
+      "longitude",
+      "coverageArea",
+      "coverageAreaCenter"
+    ]
+  },
+  "latitude": {
+    "stepId": 2,
+    "dependencies": [
+      "coverageArea",
+      "coverageAreaCenter"
+    ]
+  },
+  "longitude": {
+    "stepId": 2,
+    "dependencies": [
+      "coverageArea",
+      "coverageAreaCenter"
+    ]
+  },
+  "coverageArea": {
+    "stepId": 2,
+    "dependencies": [
+      "radiusM",
+      "coverageAreaShape",
+      "coverageAreaCenter"
+    ]
+  },
+  "coverageAreaShape": {
+    "stepId": 2,
+    "dependencies": [
+      "coverageArea"
+    ]
+  },
+  "radiusM": {
+    "stepId": 2,
+    "dependencies": [
+      "coverageArea"
+    ]
+  },
+  "monitoringRelationship": {
+    "stepId": 4,
+    "dependencies": [
+      "otherMonitoringRelationship",
+      "monitoringAuthorizationDocuments"
+    ]
+  },
+  "permitStatus": {
+    "stepId": 4,
+    "dependencies": [
+      "permitNumber",
+      "permitExpiresOn",
+      "permitDocuments"
+    ]
+  },
+  "preferredDateFrom": {
+    "stepId": 5,
+    "dependencies": [
+      "preferredDateTo",
+      "preferredTimeId"
+    ]
+  },
+  "recurrenceType": {
+    "stepId": 5,
+    "dependencies": [
+      "recurrenceOccurrences"
+    ]
+  }
+}

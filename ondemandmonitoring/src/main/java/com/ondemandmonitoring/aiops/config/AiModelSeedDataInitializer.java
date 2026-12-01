@@ -122,7 +122,7 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
                 new Object[]{
                         "mdl-zerotts",
                         "zerotts",
-                        "ZeroTTS (VieNeu)",
+                        "ZeroTTS (Mai Chi)",
                         "v1.0",
                         "TTS",
                         "Chuyển văn bản phản hồi thành giọng nói",

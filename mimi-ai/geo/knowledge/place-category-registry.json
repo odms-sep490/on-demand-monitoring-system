@@ -1,0 +1,12 @@
+{
+  "categories": [
+    "street", "alley", "highway", "house_address",
+    "admin_boundary", "ward", "district_legacy", "neighborhood",
+    "residential", "apartment", "urban_area",
+    "university", "school", "cultural_house", "hospital",
+    "mall", "park", "market",
+    "factory", "industrial_park", "hitech_park",
+    "construction", "building", "bridge", "intersection",
+    "waterway", "lake", "forest", "landmark", "poi"
+  ]
+}

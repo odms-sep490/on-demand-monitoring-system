@@ -1,0 +1,20 @@
+{"id": "hn-01", "query": "Đường số 12", "mustNotCategory": "district_legacy", "mustContain": "duong so 12"}
+{"id": "hn-02", "query": "Quận 12", "mustCategory": "district_legacy", "mustContain": "quan 12"}
+{"id": "hn-03", "query": "Q12", "mustCategory": "district_legacy", "mustContain": "quan 12"}
+{"id": "hn-04", "query": "Quận mười hai", "mustCategory": "district_legacy", "mustContain": "quan 12"}
+{"id": "hn-05", "query": "Đường số 7", "mustNotCategory": "district_legacy", "mustContain": "duong so 7"}
+{"id": "hn-06", "query": "Quận 7", "mustCategory": "district_legacy", "mustContain": "quan 7"}
+{"id": "hn-07", "query": "Đường Nguyễn Văn Quá Quận 12", "mustDistrict": "Quận 12", "mustContain": "nguyen van qua"}
+{"id": "hn-08", "query": "Lê Văn Việt Thủ Đức", "mustDistrict": "Thành phố Thủ Đức", "mustContain": "le van viet"}
+{"id": "hn-09", "query": "Nhà Văn hóa Sinh viên Làng Đại học", "mustContain": "nha van hoa sinh vien"}
+{"id": "hn-10", "query": "Chợ Bến Thành", "mustDistrict": "Quận 1", "mustContain": "ben thanh"}
+{"id": "hn-11", "query": "Khu Công nghệ cao TP.HCM", "mustDistrict": "Thành phố Thủ Đức", "mustContain": "cong nghe cao"}
+{"id": "hn-12", "query": "Công viên phần mềm Quang Trung", "mustContain": "quang trung"}
+{"id": "hn-13", "query": "Khu công nghiệp Tân Bình", "mustContain": "tan binh"}
+{"id": "hn-14", "query": "Aeon Mall Tân Phú", "mustDistrict": "Quận Tân Phú", "mustContain": "aeon"}
+{"id": "hn-15", "query": "Đại học Bách khoa TP.HCM", "mustContain": "bach khoa"}
+{"id": "hn-16", "query": "Khu du lịch Suối Tiên", "mustContain": "suoi tien"}
+{"id": "hn-17", "query": "Bến xe Miền Đông", "mustContain": "mien dong"}
+{"id": "hn-18", "query": "Landmark 81", "mustDistrict": "Quận Bình Thạnh", "mustContain": "landmark 81"}
+{"id": "hn-19", "query": "Đại học FPT TP.HCM", "mustContain": "fpt"}
+{"id": "hn-20", "query": "Đường số 1", "mustNotCategory": "district_legacy", "mustContain": "duong so 1"}

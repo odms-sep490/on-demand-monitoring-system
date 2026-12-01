@@ -31,6 +31,8 @@ public class OrderConversationService {
     private final PreferredTimeRepository times;
     private final IOrderService orders;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ElevenLabsTtsService elevenLabsTts;
     private final java.util.concurrent.Semaphore inferenceSlots = new java.util.concurrent.Semaphore(2);
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
     @Value("${DESCRIPTION_AI_TOKEN:}") private String workerToken;
@@ -117,11 +119,45 @@ public class OrderConversationService {
         catch(Exception error) {throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được trợ lý mô tả. Hãy thử lại.");}
         finally {inferenceSlots.release();}
     }
-    @Transactional(readOnly=true) public byte[] speech(String id,String text) {
+    @Transactional(readOnly=true) public ElevenLabsTtsService.SpeechAudio speech(String id,String text) {
         owned(id);
-        return synthesizeSpeech(text);
+        return synthesizeSpeechAudio(text);
+    }
+    @Transactional(readOnly=true) public ElevenLabsTtsService.StreamingSpeech speechStream(String id,String text) {
+        owned(id);
+        return synthesizeSpeechStream(text);
+    }
+    public ElevenLabsTtsService.StreamingSpeech synthesizeSpeechStream(String text) {
+        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+            try {
+                return elevenLabsTts.synthesizeStream(text);
+            } catch (ApiException e) {
+                if (!elevenLabsTts.isFallbackToLocalEnabled()) {
+                    throw e;
+                }
+            }
+        }
+        byte[] wav = synthesizeLocalWorkerSpeech(text);
+        return new ElevenLabsTtsService.StreamingSpeech(
+                out -> { out.write(wav); out.flush(); },
+                "audio/wav", "local_worker", "zerotts", false, 0L);
+    }
+    public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String text) {
+        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+            try {
+                return elevenLabsTts.synthesize(text);
+            } catch (ApiException e) {
+                if (!elevenLabsTts.isFallbackToLocalEnabled()) {
+                    throw e;
+                }
+            }
+        }
+        return new ElevenLabsTtsService.SpeechAudio(synthesizeLocalWorkerSpeech(text), "audio/wav", "local_worker", "zerotts", false, 0L);
     }
     public byte[] synthesizeSpeech(String text) {
+        return synthesizeSpeechAudio(text).bytes();
+    }
+    private byte[] synthesizeLocalWorkerSpeech(String text) {
         try {
             var request=HttpRequest.newBuilder(URI.create(workerUrl+"/conversation/speech"))
                 .timeout(Duration.ofSeconds(245)).header("Content-Type","application/json")

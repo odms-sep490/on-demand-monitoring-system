@@ -1,0 +1,127 @@
+{
+  "workflowId": "create_monitoring_order",
+  "totalSteps": 6,
+  "steps": [
+    {
+      "step": 1,
+      "titleVi": "Dịch vụ & Thông tin yêu cầu",
+      "requiredFields": [
+        "serviceId",
+        "flightPurpose"
+      ],
+      "optionalFields": [
+        "otherFlightPurpose",
+        "title",
+        "description",
+        "attachments"
+      ],
+      "validNextSteps": [
+        2
+      ],
+      "validBacktrackSteps": []
+    },
+    {
+      "step": 2,
+      "titleVi": "Vị trí & Khu vực giám sát",
+      "requiredFields": [
+        "address",
+        "latitude",
+        "longitude",
+        "coverageArea"
+      ],
+      "optionalFields": [
+        "coverageAreaShape",
+        "radiusM",
+        "altitudeM",
+        "estimatedLengthM",
+        "areaFiles"
+      ],
+      "validNextSteps": [
+        3
+      ],
+      "validBacktrackSteps": [
+        1
+      ]
+    },
+    {
+      "step": 3,
+      "titleVi": "Nội dung giám sát & Đầu ra",
+      "requiredFields": [
+        "agentChecklistItems",
+        "resultFormats",
+        "deliveryMethods"
+      ],
+      "optionalFields": [
+        "resolution",
+        "dataRetentionDays"
+      ],
+      "validNextSteps": [
+        4
+      ],
+      "validBacktrackSteps": [
+        1,
+        2
+      ]
+    },
+    {
+      "step": 4,
+      "titleVi": "Liên hệ hiện trường & Quyền giám sát",
+      "requiredFields": [
+        "siteContactName",
+        "siteContactPhone",
+        "monitoringRelationship",
+        "monitoringAuthorizationConfirmed"
+      ],
+      "optionalFields": [
+        "accessNotes",
+        "permitStatus"
+      ],
+      "validNextSteps": [
+        5
+      ],
+      "validBacktrackSteps": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "step": 5,
+      "titleVi": "Lịch bay & Dự phòng thời tiết",
+      "requiredFields": [
+        "preferredDateFrom",
+        "preferredTimeId"
+      ],
+      "optionalFields": [
+        "preferredDateTo",
+        "recurrenceType",
+        "weatherFallback"
+      ],
+      "validNextSteps": [
+        6
+      ],
+      "validBacktrackSteps": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    {
+      "step": 6,
+      "titleVi": "Kiểm tra & Xác nhận gửi đơn",
+      "requiredFields": [
+        "termsAccepted"
+      ],
+      "optionalFields": [],
+      "validNextSteps": [],
+      "validBacktrackSteps": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  ]
+}

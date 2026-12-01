@@ -42,10 +42,30 @@ public class PublicAssistantSpeechController {
                 landingChatService.chat(client, input.message(), input.lang(), input.history()));
     }
 
-    @PostMapping(value = "/speech", produces = "audio/wav")
+    @PostMapping(value = "/speech")
     public ResponseEntity<byte[]> speech(@Valid @RequestBody PublicSpeechRequest input) {
+        var audio = conversationService.synthesizeSpeechAudio(input.text());
         return ResponseEntity.ok()
                 .header("Cache-Control", "no-store")
-                .body(conversationService.synthesizeSpeech(input.text()));
+                .header("Content-Type", audio.contentType())
+                .header("X-TTS-Provider", audio.provider())
+                .header("X-TTS-Model", audio.modelId())
+                .header("X-TTS-Cache", audio.cacheHit() ? "HIT" : "MISS")
+                .header("X-TTS-Latency-Ms", String.valueOf(audio.latencyMs()))
+                .body(audio.bytes());
+    }
+
+    @PostMapping(value = "/speech/stream")
+    public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> speechStream(
+            @Valid @RequestBody PublicSpeechRequest input) {
+        var stream = conversationService.synthesizeSpeechStream(input.text());
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .header("Content-Type", stream.contentType())
+                .header("X-TTS-Provider", stream.provider())
+                .header("X-TTS-Model", stream.modelId())
+                .header("X-TTS-Cache", stream.cacheHit() ? "HIT" : "MISS")
+                .header("X-TTS-TTFB-Ms", String.valueOf(stream.ttfbMs()))
+                .body(stream.body());
     }
 }

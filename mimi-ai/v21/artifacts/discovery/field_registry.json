@@ -1,0 +1,486 @@
+[
+  {
+    "fieldId": "serviceId",
+    "fieldName": "Dịch vụ giám sát",
+    "stepId": 1,
+    "fieldType": "service_card",
+    "required": true,
+    "dependencies": [
+      "flightPurpose",
+      "agentChecklistItems"
+    ],
+    "validationRules": [
+      "non_empty_valid_service_id"
+    ],
+    "updateTool": "select_service",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "flightPurpose",
+    "fieldName": "Mục đích chuyến bay",
+    "stepId": 1,
+    "fieldType": "select",
+    "required": true,
+    "dependencies": [
+      "otherFlightPurpose"
+    ],
+    "validationRules": [
+      "valid_decree_288_flight_purpose"
+    ],
+    "updateTool": "select_flight_purpose",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "otherFlightPurpose",
+    "fieldName": "Chi tiết mục đích khác",
+    "stepId": 1,
+    "fieldType": "text",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "required_when_flightPurpose_is_OTHER"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "title",
+    "fieldName": "Tiêu đề yêu cầu",
+    "stepId": 1,
+    "fieldType": "text",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "max_length_200"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "description",
+    "fieldName": "Mô tả yêu cầu giám sát",
+    "stepId": 1,
+    "fieldType": "textarea",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "max_length_2000"
+    ],
+    "updateTool": "update_description",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "attachments",
+    "fieldName": "Tệp đính kèm",
+    "stepId": 1,
+    "fieldType": "file",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "optional_user_provided_files_only"
+    ],
+    "updateTool": "open_attachment_picker",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "address",
+    "fieldName": "Địa chỉ / Địa điểm giám sát",
+    "stepId": 2,
+    "fieldType": "address_search",
+    "required": true,
+    "dependencies": [
+      "latitude",
+      "longitude",
+      "coverageArea",
+      "coverageAreaCenter"
+    ],
+    "validationRules": [
+      "confirmed_geocoded_hcmc_address"
+    ],
+    "updateTool": "search_location",
+    "clearTool": "clear_field",
+    "verificationTool": "get_current_map_state"
+  },
+  {
+    "fieldId": "latitude",
+    "fieldName": "Vĩ độ (Latitude)",
+    "stepId": 2,
+    "fieldType": "coordinates",
+    "required": true,
+    "dependencies": [
+      "coverageArea",
+      "coverageAreaCenter"
+    ],
+    "validationRules": [
+      "finite_lat_inside_hcmc"
+    ],
+    "updateTool": "set_coordinates",
+    "clearTool": "clear_field",
+    "verificationTool": "get_current_map_state"
+  },
+  {
+    "fieldId": "longitude",
+    "fieldName": "Kinh độ (Longitude)",
+    "stepId": 2,
+    "fieldType": "coordinates",
+    "required": true,
+    "dependencies": [
+      "coverageArea",
+      "coverageAreaCenter"
+    ],
+    "validationRules": [
+      "finite_lon_inside_hcmc"
+    ],
+    "updateTool": "set_coordinates",
+    "clearTool": "clear_field",
+    "verificationTool": "get_current_map_state"
+  },
+  {
+    "fieldId": "coverageArea",
+    "fieldName": "Vùng giám sát (Polygon)",
+    "stepId": 2,
+    "fieldType": "map_polygon",
+    "required": true,
+    "dependencies": [
+      "radiusM",
+      "coverageAreaShape",
+      "coverageAreaCenter"
+    ],
+    "validationRules": [
+      "valid_closed_polygon_inside_hcmc_positive_area"
+    ],
+    "updateTool": "draw_area_by_hectares",
+    "clearTool": "clear_area",
+    "verificationTool": "validate_geometry"
+  },
+  {
+    "fieldId": "coverageAreaShape",
+    "fieldName": "Hình dạng vùng khoanh",
+    "stepId": 2,
+    "fieldType": "radio",
+    "required": false,
+    "dependencies": [
+      "coverageArea"
+    ],
+    "validationRules": [
+      "valid_shape_enum"
+    ],
+    "updateTool": "draw_area_by_hectares",
+    "clearTool": "clear_area",
+    "verificationTool": "get_current_map_state"
+  },
+  {
+    "fieldId": "radiusM",
+    "fieldName": "Bán kính vùng tròn (m)",
+    "stepId": 2,
+    "fieldType": "number",
+    "required": false,
+    "dependencies": [
+      "coverageArea"
+    ],
+    "validationRules": [
+      "positive_radius_meters"
+    ],
+    "updateTool": "draw_circle",
+    "clearTool": "clear_area",
+    "verificationTool": "get_current_map_state"
+  },
+  {
+    "fieldId": "altitudeM",
+    "fieldName": "Độ cao bay dự kiến (m)",
+    "stepId": 2,
+    "fieldType": "number",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "positive_altitude_meters"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "estimatedLengthM",
+    "fieldName": "Chiều dài tuyến dự kiến (m)",
+    "stepId": 2,
+    "fieldType": "text",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "optional_numeric_string"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "areaFiles",
+    "fieldName": "Tệp KML/GeoJSON vùng bay",
+    "stepId": 2,
+    "fieldType": "file",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "optional_user_provided_files_only"
+    ],
+    "updateTool": "open_attachment_picker",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "agentChecklistItems",
+    "fieldName": "Hạng mục nội dung giám sát (Checklist)",
+    "stepId": 3,
+    "fieldType": "checklist",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "mandatory_checklist_items_selected"
+    ],
+    "updateTool": "toggle_checklist_item",
+    "clearTool": "clear_checklist",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "resultFormats",
+    "fieldName": "Định dạng kết quả đầu ra",
+    "stepId": 3,
+    "fieldType": "multi_checkbox",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "at_least_one_result_format"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "deliveryMethods",
+    "fieldName": "Phương thức nhận kết quả",
+    "stepId": 3,
+    "fieldType": "multi_checkbox",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "at_least_one_delivery_method"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "resolution",
+    "fieldName": "Độ phân giải hình ảnh/video",
+    "stepId": 3,
+    "fieldType": "select",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "valid_resolution"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "dataRetentionDays",
+    "fieldName": "Thời gian lưu trữ dữ liệu",
+    "stepId": 3,
+    "fieldType": "radio",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "valid_retention_days"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "siteContactName",
+    "fieldName": "Tên người liên hệ hiện trường",
+    "stepId": 4,
+    "fieldType": "text",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "non_empty_contact_name"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "siteContactPhone",
+    "fieldName": "Số điện thoại liên hệ hiện trường",
+    "stepId": 4,
+    "fieldType": "phone",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "valid_vn_phone_number"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "accessNotes",
+    "fieldName": "Ghi chú ra vào hiện trường",
+    "stepId": 4,
+    "fieldType": "textarea",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "max_length_1000"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "monitoringRelationship",
+    "fieldName": "Mối quan hệ với khu vực giám sát",
+    "stepId": 4,
+    "fieldType": "select",
+    "required": true,
+    "dependencies": [
+      "otherMonitoringRelationship",
+      "monitoringAuthorizationDocuments"
+    ],
+    "validationRules": [
+      "valid_relationship_enum"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "monitoringAuthorizationConfirmed",
+    "fieldName": "Xác nhận quyền hợp pháp giám sát",
+    "stepId": 4,
+    "fieldType": "boolean",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "must_be_true"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "permitStatus",
+    "fieldName": "Tình trạng giấy phép bay",
+    "stepId": 4,
+    "fieldType": "radio",
+    "required": false,
+    "dependencies": [
+      "permitNumber",
+      "permitExpiresOn",
+      "permitDocuments"
+    ],
+    "validationRules": [
+      "valid_permit_status"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "preferredDateFrom",
+    "fieldName": "Ngày bay dự kiến",
+    "stepId": 5,
+    "fieldType": "date",
+    "required": true,
+    "dependencies": [
+      "preferredDateTo",
+      "preferredTimeId"
+    ],
+    "validationRules": [
+      "iso_date_at_least_7_days_ahead_asia_hcm"
+    ],
+    "updateTool": "update_schedule",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "preferredDateTo",
+    "fieldName": "Ngày kết thúc dự kiến",
+    "stepId": 5,
+    "fieldType": "date",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "gte_preferredDateFrom"
+    ],
+    "updateTool": "update_schedule",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "preferredTimeId",
+    "fieldName": "Khung giờ bay ưu tiên",
+    "stepId": 5,
+    "fieldType": "time_slot",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "valid_preferred_time_id"
+    ],
+    "updateTool": "update_schedule",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "recurrenceType",
+    "fieldName": "Tần suất lặp lại",
+    "stepId": 5,
+    "fieldType": "radio",
+    "required": false,
+    "dependencies": [
+      "recurrenceOccurrences"
+    ],
+    "validationRules": [
+      "valid_recurrence_enum"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "weatherFallback",
+    "fieldName": "Phương án xử lý thời tiết xấu",
+    "stepId": 5,
+    "fieldType": "radio",
+    "required": false,
+    "dependencies": [],
+    "validationRules": [
+      "valid_weather_fallback"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "get_form_state"
+  },
+  {
+    "fieldId": "termsAccepted",
+    "fieldName": "Đồng ý điều khoản & bảo mật dữ liệu",
+    "stepId": 6,
+    "fieldType": "boolean",
+    "required": true,
+    "dependencies": [],
+    "validationRules": [
+      "must_be_true_before_submit"
+    ],
+    "updateTool": "update_field",
+    "clearTool": "clear_field",
+    "verificationTool": "review_request"
+  }
+]

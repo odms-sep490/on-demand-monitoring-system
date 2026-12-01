@@ -379,4 +379,50 @@ class MissionChecklistExecutionServiceTest {
         assertFalse(link.isSelectedForCustomer());assertNull(link.getSelectedBy());assertNull(link.getSelectedAt());
         assertNull(link.getDetachedAt());
     }
+    @Test void sharedOperationalEvidenceDoesNotMakeTwoPaidCustomerSelectionsReady() {
+        item.setEvidencePolicyVersion(3); item.setMinimumImageCount(1); item.setMinimumEvidenceCount(1);
+        execution.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);execution.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        var asset=new com.ondemandmonitoring.media.domain.MediaAsset();asset.setId("same");asset.setType("IMAGE");asset.setChecksumSha256("abc");
+        asset.setStorageStatus(com.ondemandmonitoring.media.enums.MediaStorageStatus.AVAILABLE);asset.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE);
+        asset.setValidatedAt(java.time.Instant.now());asset.setSourceType("DRONE_CAMERA");
+        var one=new MissionChecklistEvidence();one.setMediaAsset(asset);one.setMissionChecklistExecution(execution);one.setSelectedForCustomer(true);
+        var secondItem=new OrderChecklistItem();secondItem.setId("i2");secondItem.setOrder(order);secondItem.setEvidencePolicyVersion(3);secondItem.setMinimumImageCount(1);
+        var second=new MissionChecklistExecution();second.setId("e2");second.setOrderChecklistItem(secondItem);second.setOrderChecklistItemId("i2");second.setOrderId("o");second.setMission(mission);second.setMissionId("m");second.setVersion(0L);second.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);second.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        when(assignments.findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc("m")).thenReturn(List.of(ScopeTestFixture.link(execution,mission),ScopeTestFixture.link(second,mission)));
+        when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution,second));
+        when(evidence.enrich(any(), eq(second), any())).thenAnswer(call -> call.getArgument(0));
+        var two=new MissionChecklistEvidence();two.setMediaAsset(asset);two.setMissionChecklistExecution(second);two.setSelectedForCustomer(true);
+        when(evidence.ready(second,List.of(one,two),false)).thenReturn(true);
+        when(evidence.readyForInspectorApproval(second,List.of(one,two))).thenReturn(true);
+        when(evidence.active("m")).thenReturn(List.of(one,two));
+        when(evidence.ready(execution,List.of(one,two),false)).thenReturn(true);
+        when(evidence.readyForInspectorApproval(execution,List.of(one,two))).thenReturn(true);
+        assertFalse(service.isReadyForInspectorApproval(mission));
+        var response=service.getByMissionId("m");
+        assertFalse(response.readyForSubmission());
+        assertFalse(response.readyForMissionCompletion());
+        assertFalse(response.checklistEvidenceReady());
+        assertEquals(1,response.evidenceQuantity().missingImages());
+        error(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, () -> service.requireReadyForSubmission(mission));
+        assertFalse(response.readyForFinalApproval());
+        assertEquals(1,response.deliveryQuantity().missingImages());
+        error(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, () -> service.requireReadyForInspectorApproval(mission));
+        assertNull(one.getDetachedAt());assertNull(two.getDetachedAt());
+        var extraAsset=new com.ondemandmonitoring.media.domain.MediaAsset(); extraAsset.setId("extra"); extraAsset.setType("IMAGE");
+        extraAsset.setChecksumSha256("unique"); extraAsset.setSourceType("DRONE_CAMERA"); extraAsset.setValidatedAt(java.time.Instant.now());
+        extraAsset.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE);
+        var extra=new MissionChecklistEvidence(); extra.setMediaAsset(extraAsset); extra.setMissionChecklistExecution(execution); extra.setSelectedForCustomer(true);
+        var enough=List.of(one,two,extra); when(evidence.active("m")).thenReturn(enough);
+        for (var row:List.of(execution,second)) {
+            when(evidence.ready(row,enough,false)).thenReturn(true);
+            when(evidence.readyForInspectorApproval(row,enough)).thenReturn(true);
+        }
+        var stillConflicting=service.getByMissionId("m");
+        assertTrue(stillConflicting.evidenceQuantity().ready()); assertTrue(stillConflicting.deliveryQuantity().ready());
+        assertFalse(stillConflicting.readyForFinalApproval());
+        assertTrue(stillConflicting.blockingReasons().contains("CUSTOMER_MEDIA_ALREADY_SELECTED"));
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED, () -> service.requireReadyForInspectorApproval(mission));
+
+    }
+
 }

@@ -257,7 +257,8 @@ class MediaDetailsPostgresTest {
         var guard=new com.ondemandmonitoring.mission.service.impl.MissionMediaEvidenceGuardImpl(media,
                 repositories.getRepository(com.ondemandmonitoring.mission.repository.MissionRepository.class),
                 repositories.getRepository(com.ondemandmonitoring.mission.repository.MissionResultRepository.class),
-                repositories.getRepository(com.ondemandmonitoring.mission.repository.MissionChecklistEvidenceRepository.class));
+                repositories.getRepository(com.ondemandmonitoring.mission.repository.MissionChecklistEvidenceRepository.class),
+                repositories.getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
         var storage=mock(com.ondemandmonitoring.media.service.IMediaObjectStorage.class);
         var outbox=new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(jdbc,new JpaTransactionManager(emf),new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties());
         var objectCleanup=new com.ondemandmonitoring.media.service.impl.MediaObjectCleanup(outbox);

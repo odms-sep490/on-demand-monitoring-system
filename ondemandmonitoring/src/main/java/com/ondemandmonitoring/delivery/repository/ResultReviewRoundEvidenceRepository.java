@@ -16,6 +16,10 @@ public interface ResultReviewRoundEvidenceRepository extends JpaRepository<Resul
     @EntityGraph(attributePaths = {"mediaAsset.captureMetadata", "mediaAsset.derivative", "mediaAsset.deviceAssignment", "roundItem"})
     List<ResultReviewRoundEvidence> findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(Iterable<String> roundItemIds);
 
+    @EntityGraph(attributePaths = {"mediaAsset", "roundItem.orderChecklistItem"})
+    @Query("select e from ResultReviewRoundEvidence e, OrderDelivery d where d.order.id=:orderId and e.roundItem.round.id=d.currentReviewRoundId")
+    List<ResultReviewRoundEvidence> findCurrentForOrder(@Param("orderId") String orderId);
+
     /** Customer libraries expose only the current published snapshot, never superseded rounds. */
     @Query("""
             select distinct evidence.mediaAsset.id

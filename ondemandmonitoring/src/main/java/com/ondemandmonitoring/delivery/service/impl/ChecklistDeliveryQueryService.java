@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.delivery.service.impl;
 
+import com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.delivery.domain.OrderDelivery;
@@ -71,6 +73,7 @@ public class ChecklistDeliveryQueryService {
         OrderDelivery delivery = (missionId == null ? deliveries.findByOrderId(orderId) : missionScope.find(orderId, missionId, false)).orElse(null);
         var scopedIds = missionId == null ? null : missionScope.checklistIds(orderId, missionId);
         List<OrderChecklistItem> items = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId).stream()
+                .filter(DeliveryMediaQuantityPolicy::executable)
                 .filter(item -> scopedIds == null || scopedIds.contains(item.getId())).toList();
         List<Mission> allEffectiveMissions = missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(orderId).stream()
                 .filter(ExecutionPlanCoverageService::effective).toList();
@@ -164,7 +167,9 @@ public class ChecklistDeliveryQueryService {
 
         DeliveryStatus status = delivery == null ? DeliveryStatus.READY_FOR_MANAGER_REVIEW : delivery.getStatus();
         return new ManagerDeliveryChecklistsResponse(order.getId(), status, delivery == null ? null : delivery.getVersion(),
-                delivery == null ? null : delivery.getCurrentReviewRoundId(), currentRound == null ? null : currentRound.getVersion(), mapped);
+                delivery == null ? null : delivery.getCurrentReviewRoundId(), currentRound == null ? null : currentRound.getVersion(), mapped,
+                DeliveryMediaQuantityPolicy.context(order, checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId),
+                        items, roundEvidence.findCurrentForOrder(orderId)));
     }
 
     private ManagerDeliveryChecklistsResponse.Asset mapAsset(MediaAsset asset, String missionId, String missionCode,
@@ -186,6 +191,6 @@ public class ChecklistDeliveryQueryService {
         return new ManagerDeliveryChecklistsResponse.Asset(currentEvidence == null ? null : currentEvidence.getId(),
                 asset.getId(), asset.getType(), asset.getOriginalFileName(), asset.getFileSize(), asset.getCapturedAt(),
                 missionId, missionCode, url, thumbnailUrl, previewUrl, url == null ? null : expiresAt, reason,
-                currentEvidence == null ? null : currentEvidence.getChangeType(), asset.getDerivativeStatus());
+                currentEvidence == null ? null : currentEvidence.getChangeType(), asset.getDerivativeStatus(), DeliveryMediaQuantityPolicy.contentKey(asset));
     }
 }

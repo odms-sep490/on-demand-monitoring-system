@@ -1,0 +1,23 @@
+{
+  "version": "v27",
+  "generated_at": "2026-12-01T11:58:55.879934+07:00",
+  "sources": [
+    "Vitest mimiV27.50hard.test.ts (S39-S44 multi-turn, anaphora, undo, multi-intent)",
+    "Vitest mimiV20.regression.test.ts (30/30 PASS)",
+    "Playwright Chromium E2E e2e/mimi-v26-workflow.e2e.ts (9/9 PASS; HELD-OUT-1 20/20, HELD-OUT-2 20/20, HELD-OUT-3 15/15)"
+  ],
+  "held_out_live_dom_utterances": {
+    "total": 55,
+    "understood": 55,
+    "missed": 0,
+    "wrong_field": 0,
+    "accuracy": 1.0
+  },
+  "multi_turn_features_verified": [
+    "Pronoun/anaphora resolution ('cái đó', 'gói đó', 'cái đầu tiên', 'cái kia')",
+    "Self-correction ('không phải X mà là Y', 'đổi lại', 'sửa lại')",
+    "Undo/rollback ('hoàn tác', 'bỏ cái hồi nãy đi')",
+    "Step navigation & editing earlier step without losing draft state (Playwright Test 4)",
+    "Draft persistence across close & page reload (Playwright Test 5)"
+  ]
+}

@@ -77,3 +77,5 @@ mimi-ai/geo/data/raw/*.osm.pbf
 mimi-ai/geo/data/processed/*.sqlite*
 mimi-ai/v19/datasets/*.jsonl
 mimi-ai/v19/audio_fixtures/*.wav
+Python/voice-order/datasets/
+Python/voice-order/promptfoo-errors.log

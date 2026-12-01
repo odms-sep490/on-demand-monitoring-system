@@ -103,20 +103,24 @@ class CustomerSessionMemory:
 
 
 class CustomerMemoryManager:
-    """Strictly isolated per-(account_id, session_id) session memory registry."""
+    """Strictly isolated, thread-safe per-(account_id, session_id) session memory registry."""
 
     def __init__(self, max_sessions: int = 500):
+        import threading
+        self._lock = threading.Lock()
         self._store: dict[tuple[str, str], CustomerSessionMemory] = {}
         self._max_sessions = max_sessions
 
     def get_or_create(self, account_id: str, session_id: str) -> CustomerSessionMemory:
         key = (account_id or 'anonymous', session_id or 'default')
-        if key not in self._store:
-            if len(self._store) >= self._max_sessions:
-                oldest = min(self._store.items(), key=lambda kv: kv[1].updated_at)[0]
-                del self._store[oldest]
-            self._store[key] = CustomerSessionMemory(account_id=key[0], session_id=key[1])
-        return self._store[key]
+        with self._lock:
+            if key not in self._store:
+                if len(self._store) >= self._max_sessions:
+                    oldest = min(self._store.items(), key=lambda kv: kv[1].updated_at)[0]
+                    del self._store[oldest]
+                self._store[key] = CustomerSessionMemory(account_id=key[0], session_id=key[1])
+            return self._store[key]
 
     def clear_session(self, account_id: str, session_id: str) -> None:
-        self._store.pop((account_id or 'anonymous', session_id or 'default'), None)
+        with self._lock:
+            self._store.pop((account_id or 'anonymous', session_id or 'default'), None)

@@ -1,0 +1,258 @@
+[
+  {
+    "fieldId": "serviceId",
+    "stepId": 1,
+    "required": true,
+    "rules": [
+      "non_empty_valid_service_id"
+    ]
+  },
+  {
+    "fieldId": "flightPurpose",
+    "stepId": 1,
+    "required": true,
+    "rules": [
+      "valid_decree_288_flight_purpose"
+    ]
+  },
+  {
+    "fieldId": "otherFlightPurpose",
+    "stepId": 1,
+    "required": false,
+    "rules": [
+      "required_when_flightPurpose_is_OTHER"
+    ]
+  },
+  {
+    "fieldId": "title",
+    "stepId": 1,
+    "required": false,
+    "rules": [
+      "max_length_200"
+    ]
+  },
+  {
+    "fieldId": "description",
+    "stepId": 1,
+    "required": false,
+    "rules": [
+      "max_length_2000"
+    ]
+  },
+  {
+    "fieldId": "attachments",
+    "stepId": 1,
+    "required": false,
+    "rules": [
+      "optional_user_provided_files_only"
+    ]
+  },
+  {
+    "fieldId": "address",
+    "stepId": 2,
+    "required": true,
+    "rules": [
+      "confirmed_geocoded_hcmc_address"
+    ]
+  },
+  {
+    "fieldId": "latitude",
+    "stepId": 2,
+    "required": true,
+    "rules": [
+      "finite_lat_inside_hcmc"
+    ]
+  },
+  {
+    "fieldId": "longitude",
+    "stepId": 2,
+    "required": true,
+    "rules": [
+      "finite_lon_inside_hcmc"
+    ]
+  },
+  {
+    "fieldId": "coverageArea",
+    "stepId": 2,
+    "required": true,
+    "rules": [
+      "valid_closed_polygon_inside_hcmc_positive_area"
+    ]
+  },
+  {
+    "fieldId": "coverageAreaShape",
+    "stepId": 2,
+    "required": false,
+    "rules": [
+      "valid_shape_enum"
+    ]
+  },
+  {
+    "fieldId": "radiusM",
+    "stepId": 2,
+    "required": false,
+    "rules": [
+      "positive_radius_meters"
+    ]
+  },
+  {
+    "fieldId": "altitudeM",
+    "stepId": 2,
+    "required": false,
+    "rules": [
+      "positive_altitude_meters"
+    ]
+  },
+  {
+    "fieldId": "estimatedLengthM",
+    "stepId": 2,
+    "required": false,
+    "rules": [
+      "optional_numeric_string"
+    ]
+  },
+  {
+    "fieldId": "areaFiles",
+    "stepId": 2,
+    "required": false,
+    "rules": [
+      "optional_user_provided_files_only"
+    ]
+  },
+  {
+    "fieldId": "agentChecklistItems",
+    "stepId": 3,
+    "required": true,
+    "rules": [
+      "mandatory_checklist_items_selected"
+    ]
+  },
+  {
+    "fieldId": "resultFormats",
+    "stepId": 3,
+    "required": true,
+    "rules": [
+      "at_least_one_result_format"
+    ]
+  },
+  {
+    "fieldId": "deliveryMethods",
+    "stepId": 3,
+    "required": true,
+    "rules": [
+      "at_least_one_delivery_method"
+    ]
+  },
+  {
+    "fieldId": "resolution",
+    "stepId": 3,
+    "required": false,
+    "rules": [
+      "valid_resolution"
+    ]
+  },
+  {
+    "fieldId": "dataRetentionDays",
+    "stepId": 3,
+    "required": false,
+    "rules": [
+      "valid_retention_days"
+    ]
+  },
+  {
+    "fieldId": "siteContactName",
+    "stepId": 4,
+    "required": true,
+    "rules": [
+      "non_empty_contact_name"
+    ]
+  },
+  {
+    "fieldId": "siteContactPhone",
+    "stepId": 4,
+    "required": true,
+    "rules": [
+      "valid_vn_phone_number"
+    ]
+  },
+  {
+    "fieldId": "accessNotes",
+    "stepId": 4,
+    "required": false,
+    "rules": [
+      "max_length_1000"
+    ]
+  },
+  {
+    "fieldId": "monitoringRelationship",
+    "stepId": 4,
+    "required": true,
+    "rules": [
+      "valid_relationship_enum"
+    ]
+  },
+  {
+    "fieldId": "monitoringAuthorizationConfirmed",
+    "stepId": 4,
+    "required": true,
+    "rules": [
+      "must_be_true"
+    ]
+  },
+  {
+    "fieldId": "permitStatus",
+    "stepId": 4,
+    "required": false,
+    "rules": [
+      "valid_permit_status"
+    ]
+  },
+  {
+    "fieldId": "preferredDateFrom",
+    "stepId": 5,
+    "required": true,
+    "rules": [
+      "iso_date_at_least_7_days_ahead_asia_hcm"
+    ]
+  },
+  {
+    "fieldId": "preferredDateTo",
+    "stepId": 5,
+    "required": false,
+    "rules": [
+      "gte_preferredDateFrom"
+    ]
+  },
+  {
+    "fieldId": "preferredTimeId",
+    "stepId": 5,
+    "required": true,
+    "rules": [
+      "valid_preferred_time_id"
+    ]
+  },
+  {
+    "fieldId": "recurrenceType",
+    "stepId": 5,
+    "required": false,
+    "rules": [
+      "valid_recurrence_enum"
+    ]
+  },
+  {
+    "fieldId": "weatherFallback",
+    "stepId": 5,
+    "required": false,
+    "rules": [
+      "valid_weather_fallback"
+    ]
+  },
+  {
+    "fieldId": "termsAccepted",
+    "stepId": 6,
+    "required": true,
+    "rules": [
+      "must_be_true_before_submit"
+    ]
+  }
+]

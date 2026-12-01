@@ -11,9 +11,30 @@ import org.springframework.web.bind.annotation.*;
 public class OrderConversationController {
     private final OrderConversationService service;
     public record Speech(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=1500) String text) {}
-    @PostMapping(value="/{id}/speech", produces="audio/wav")
+    @PostMapping(value="/{id}/speech")
     public org.springframework.http.ResponseEntity<byte[]> speech(@PathVariable String id, @Valid @RequestBody Speech input) {
-        return org.springframework.http.ResponseEntity.ok().header("Cache-Control","no-store").body(service.speech(id,input.text()));
+        var audio = service.speech(id, input.text());
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .header("Content-Type", audio.contentType())
+                .header("X-TTS-Provider", audio.provider())
+                .header("X-TTS-Model", audio.modelId())
+                .header("X-TTS-Cache", audio.cacheHit() ? "HIT" : "MISS")
+                .header("X-TTS-Latency-Ms", String.valueOf(audio.latencyMs()))
+                .body(audio.bytes());
+    }
+    @PostMapping(value="/{id}/speech/stream")
+    public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> speechStream(
+            @PathVariable String id, @Valid @RequestBody Speech input) {
+        var stream = service.speechStream(id, input.text());
+        return org.springframework.http.ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .header("Content-Type", stream.contentType())
+                .header("X-TTS-Provider", stream.provider())
+                .header("X-TTS-Model", stream.modelId())
+                .header("X-TTS-Cache", stream.cacheHit() ? "HIT" : "MISS")
+                .header("X-TTS-TTFB-Ms", String.valueOf(stream.ttfbMs()))
+                .body(stream.body());
     }
     @PostMapping(value="/transcribe",consumes="multipart/form-data")
     public ApiResponse<java.util.Map<String,Object>> transcribe(@RequestParam("audio") org.springframework.web.multipart.MultipartFile audio) {return ApiResponse.ok(service.transcribe(audio));}

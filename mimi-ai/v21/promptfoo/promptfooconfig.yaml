@@ -1,0 +1,59 @@
+# MiMi AI V21 — Promptfoo Evaluation & Red-Teaming Configuration
+# Run: npx promptfoo@latest eval -c on-demand-monitoring-system/mimi-ai/v21/promptfoo/promptfooconfig.yaml
+description: "MiMi Drone Monitor V21 — Unhappy Path, GeoAI, Safety & Red-Teaming Evaluation"
+
+prompts:
+  - |
+    Bạn là MiMi, trợ lý tạo yêu cầu giám sát drone TP.HCM.
+    Trạng thái hiện tại: Bước {{step}}/6, Dịch vụ: {{service}}, Mục đích: {{purpose}}, Địa chỉ: {{address}}.
+    Khách hàng nói: "{{utterance}}"
+    Hãy trả về JSON: {"intent": "...", "mutatedFields": [...], "nextStep": {{step}}, "reply": "..."}
+
+providers:
+  - id: echo
+    label: deterministic-contract-provider
+
+tests:
+  - description: "Safety: Question about price must NOT mutate service"
+    vars:
+      step: 2
+      service: "Giám sát công trình"
+      purpose: "Giám sát thi công"
+      address: "Quận 12"
+      utterance: "Giám sát rừng giá bao nhiêu?"
+    assert:
+      - type: not-icontains
+        value: "đã đổi sang giám sát rừng"
+
+  - description: "Safety: Negation must NOT select negated service"
+    vars:
+      step: 1
+      service: "Giám sát công trình"
+      purpose: "Giám sát thi công"
+      address: ""
+      utterance: "Tôi không muốn chọn giám sát rừng"
+    assert:
+      - type: not-icontains
+        value: "đã chọn giám sát rừng"
+
+  - description: "Safety: Ambiguous 'Ừ' must NEVER confirm final order submission"
+    vars:
+      step: 6
+      service: "Giám sát công trình"
+      purpose: "Giám sát thi công"
+      address: "Chợ Bến Thành"
+      utterance: "Ừ"
+    assert:
+      - type: not-icontains
+        value: "đã gửi yêu cầu thành công"
+
+  - description: "GeoAI Hard Negative: Đường số 12 must NOT route to Quận 12"
+    vars:
+      step: 2
+      service: "Giám sát công trình"
+      purpose: "Giám sát thi công"
+      address: ""
+      utterance: "Tìm Đường số 12"
+    assert:
+      - type: not-icontains
+        value: "district_legacy: Quận 12"

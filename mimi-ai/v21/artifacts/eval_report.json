@@ -1,0 +1,41 @@
+{
+  "generatedAt": "2026-12-01T03:39:47.199Z",
+  "seed": 20261130,
+  "totalScenarios": 300,
+  "executedScenarios": 300,
+  "passed": 300,
+  "failed": 0,
+  "passRatePct": 100,
+  "criticalBugs": 0,
+  "newlyDiscoveredBugGroups": 0,
+  "wrongFieldMutationCount": 0,
+  "unauthorizedSubmissionCount": 0,
+  "wrongStepCount": 0,
+  "averageLatencyMs": 0.781,
+  "coverage": {
+    "workflowStepsCovered": 6,
+    "totalWorkflowSteps": 6,
+    "fieldsCovered": 5,
+    "totalFields": 32,
+    "personasCovered": 17,
+    "totalPersonas": 17,
+    "categoriesCovered": 13
+  },
+  "multiTurnSimulation": {
+    "trajectoriesRun": 10,
+    "totalTurnsExecuted": 64,
+    "maxTurnsInTrajectory": 7,
+    "avgTurnsPerTrajectory": 6.4,
+    "taskCompletionRatePct": 100
+  },
+  "voiceEvaluation": {
+    "casesEvaluated": 6,
+    "avgWerPct": 44.44,
+    "avgCerPct": 40.83,
+    "entityAccuracyPct": 100,
+    "intentAccuracyPct": 83.33,
+    "endToEndFormAccuracyPct": 83.33
+  },
+  "discoveredFailures": [],
+  "deduplicatedBugGroups": []
+}

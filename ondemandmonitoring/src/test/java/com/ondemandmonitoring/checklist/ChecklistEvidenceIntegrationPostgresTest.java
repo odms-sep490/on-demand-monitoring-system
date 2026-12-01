@@ -35,6 +35,8 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
     @Autowired IMissionResultService resultService;
     @Autowired IManagerMediaApprovalService approvals;
     @Autowired MediaAssetRepository mediaRepository;
+    @Autowired IMediaOrphanCleanupService orphanCleanup;
+    @Autowired MediaObjectCleanup objectCleanup;
     @Override @BeforeEach void prepare() {
         super.prepare(); reset(auth);
         when(auth.canViewMission(anyString())).thenReturn(true); when(auth.canExecuteMonitoringChecklist(anyString())).thenReturn(true);
@@ -79,6 +81,79 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         executionService.update(mission,row.getId(),request);
     }
     BatchChecklistEvidenceRequest attachRequest(String mission,String asset) {var row=row(mission);return new BatchChecklistEvidenceRequest(asset,List.of(new BatchChecklistEvidenceRequest.Target(row.getId(),row.getVersion())),null);}
+    @Test void lastDetachWaitsReattachmentCancelsAndWorkerOnlyDeletesTheUnusedFile() {
+        String mission=mission(2), shared=asset(mission,MediaStatus.AVAILABLE);
+        String reserve=asset(mission,MediaStatus.AVAILABLE);
+        var rows=executionService.getByMissionId(mission).executions();
+        var source = rows.getFirst();
+        var target = rows.getLast();
+        var original = attach(mission, shared, source);
+        var sourceVersion = row(mission).getVersion();
+        evidenceService.transfer(mission, new TransferChecklistEvidenceRequest(shared, source.getId(),
+                target.getId(), sourceVersion, target.getVersion()));
+        var moved = executionService.getByMissionId(mission).executions();
+        assertEquals(sourceVersion + 1, moved.getFirst().getVersion());
+        assertEquals(target.getVersion() + 1, moved.getLast().getVersion());
+        var db=new JdbcTemplate(dataSource);
+        assertNotNull(db.queryForObject("select detached_at from mission_checklist_evidence where id=?",
+                java.sql.Timestamp.class, original.getEvidenceId()));
+        assertNull(db.queryForObject("select orphan_cleanup_requested_at from drone_media where id=?",java.sql.Timestamp.class,shared));
+        var active = moved.getLast().getEvidence().getFirst();
+        assertEquals(shared, active.getMediaId());
+        evidenceService.detach(mission,target.getId(),active.getEvidenceId(),moved.getLast().getVersion(),null);
+        assertNotNull(db.queryForObject("select orphan_cleanup_requested_at from drone_media where id=?",java.sql.Timestamp.class,shared));
+        assertEquals(0,orphanCleanup.cleanup());
+        assertEquals("AVAILABLE",db.queryForObject("select storage_status from drone_media where id=?",String.class,shared));
+        var replacement=evidenceService.attach(mission,attachRequest(mission,shared)).getFirst();
+        assertNull(db.queryForObject("select orphan_cleanup_requested_at from drone_media where id=?",java.sql.Timestamp.class,shared));
+        evidenceService.detach(mission,replacement.getExecutionId(),replacement.getEvidenceId(),row(mission).getVersion(),null);
+        db.update("update drone_media set orphan_cleanup_requested_at=now()-interval '1 hour' where id=?",shared);
+        assertEquals(0,orphanCleanup.cleanup()); // Only enqueues; S3 I/O is performed by the durable worker.
+        assertEquals("REMOVED",db.queryForObject("select media_status from drone_media where id=?",String.class,shared));
+        var storage=storageForCleanup;
+        var outbox=new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(db,transactionManager,new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties());
+        var worker=new com.ondemandmonitoring.media.cleanup.ObjectCleanupWorker(outbox,storage,
+                new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties(),List.of(new MediaObjectCleanupGuard(db)));
+        worker.poll();
+        assertEquals(1,orphanCleanup.cleanup());
+        assertEquals("DELETED",db.queryForObject("select storage_status from drone_media where id=?",String.class,shared));
+        assertEquals("AVAILABLE",db.queryForObject("select storage_status from drone_media where id=?",String.class,reserve));
+        assertEquals(3,db.queryForObject("select count(*) from mission_checklist_evidence where media_asset_id=? and detached_at is not null",Integer.class,shared));
+        assertNotNull(db.queryForObject("select validated_at from drone_media where id=?",java.sql.Timestamp.class,shared));
+        verify(storage).delete("test",shared);
+        verify(storage,never()).delete("test",reserve);
+    }
+    @Test void historicalPublishedSnapshotPreventsCleanupAfterEveryChecklistLinkIsDetached() {
+        String mission=mission(1), file=asset(mission,MediaStatus.AVAILABLE);
+        var link=evidenceService.attach(mission,attachRequest(mission,file)).getFirst();
+        evidenceService.detach(mission,link.getExecutionId(),link.getEvidenceId(),row(mission).getVersion(),null);
+        transaction.executeWithoutResult(tx -> {
+            var em=SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+            var delivery=new com.ondemandmonitoring.delivery.domain.OrderDelivery();
+            delivery.setOrder(missions.findById(mission).orElseThrow().getOrder());
+            delivery.setStatus(com.ondemandmonitoring.delivery.enums.DeliveryStatus.DELIVERED);
+            delivery.setCreatedAt(java.time.Instant.now()); em.persist(delivery);
+            var round=new com.ondemandmonitoring.delivery.domain.ResultReviewRound();
+            round.setOrder(delivery.getOrder()); round.setDeliveryId(delivery.getId());
+            round.setRoundNumber(1); round.setChecklistRevision(1); round.setPublishedAt(java.time.Instant.now());
+            round.setStatus(com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.SUPERSEDED);
+            round.setCreatedAt(java.time.Instant.now()); em.persist(round);
+            var item=new com.ondemandmonitoring.delivery.domain.ResultReviewRoundItem();
+            item.setRound(round); item.setOrderChecklistItem(em.getReference(com.ondemandmonitoring.order.domain.OrderChecklistItem.class,row(mission).getOrderChecklistItemId()));
+            item.setContentSnapshot("Previously delivered"); item.setCreatedAt(java.time.Instant.now()); em.persist(item);
+            var published=new com.ondemandmonitoring.delivery.domain.ResultReviewRoundEvidence();
+            published.setRoundItem(item); published.setMediaAsset(em.getReference(com.ondemandmonitoring.media.domain.MediaAsset.class,file));
+            published.setCreatedAt(java.time.Instant.now()); em.persist(published);
+        });
+        var db=new JdbcTemplate(dataSource);
+        db.update("update drone_media set orphan_cleanup_requested_at=now()-interval '1 hour' where id=?",file);
+        assertEquals(0,orphanCleanup.cleanup());
+        assertNull(db.queryForObject("select orphan_cleanup_requested_at from drone_media where id=?",java.sql.Timestamp.class,file));
+        assertEquals("AVAILABLE",db.queryForObject("select storage_status from drone_media where id=?",String.class,file));
+        verify(storageForCleanup,never()).delete("test",file);
+    }
+    @Autowired IMediaObjectStorage storageForCleanup;
+
     @Test void newSnapshotSubmitsValidatedEvidenceButFinalResultRequiresMediaApproval() {
         String mission=mission(1); assertEquals(2,row(mission).getEvidencePolicyVersion());
         assertEquals(1,row(mission).getMinimumEvidenceCount());
@@ -318,6 +393,17 @@ String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROV
         @Bean com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence(EntityManagerFactory factory) {
             return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory))
                     .getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class);
+        }
+        @Bean MediaUploadAttemptRepository uploadAttempts(EntityManagerFactory factory) {
+            return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory)).getRepository(MediaUploadAttemptRepository.class);
+        }
+        @Bean MediaObjectCleanup objectCleanup(javax.sql.DataSource dataSource,org.springframework.transaction.PlatformTransactionManager tx) {
+            return new MediaObjectCleanup(new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(
+                    new JdbcTemplate(dataSource),tx,new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties()));
+        }
+        @Bean IMediaOrphanCleanupService orphanCleanup(MediaAssetRepository media,MediaUploadAttemptRepository attempts,
+                IMissionMediaEvidenceGuard guard,IMediaObjectStorage storage,org.springframework.transaction.PlatformTransactionManager tx,MediaObjectCleanup cleanup) {
+            return new MediaOrphanCleanupServiceImpl(media,attempts,guard,storage,tx,cleanup);
         }
         @Bean IManagerMediaApprovalService approvalService(MediaAssetRepository media,IMediaObjectStorage storage,com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard lock) {
             return new ManagerMediaApprovalServiceImpl(media,

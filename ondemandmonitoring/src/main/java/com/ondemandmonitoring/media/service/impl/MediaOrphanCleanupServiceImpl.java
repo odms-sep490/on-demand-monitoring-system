@@ -123,6 +123,11 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
         if (asset.getPreviewKey() != null) keys.add(asset.getPreviewKey());
         keys.removeIf(k -> k == null || k.isBlank());
         asset.setStorageStatus(MediaStorageStatus.DELETE_PENDING);
+        // A completed file detached from every use is retired, not offered as a broken upload.
+        // Keep its validation/history metadata and exclude it from library/dedup candidates.
+        if (asset.getValidatedAt() != null && Set.of(MediaStatus.AVAILABLE,
+                MediaStatus.PENDING_MANAGER_APPROVAL, MediaStatus.REJECTED).contains(asset.getMediaStatus()))
+            asset.setMediaStatus(MediaStatus.REMOVED);
         if (asset.getMediaStatus() != MediaStatus.REMOVED) {
             asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
             asset.setValidatedAt(null);
@@ -149,8 +154,9 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
     }
 
     private boolean protectedAsset(MediaAsset asset) {
-        return asset.getMediaStatus() != MediaStatus.REMOVED
-                && (asset.getMediaStatus() == MediaStatus.AVAILABLE || asset.getAvailableAt() != null || asset.isPreviewSelected());
+        // Being validated/approved alone is no longer a retention reason after the last detach.
+        // Active evidence, result packages, reports and published rounds are checked separately.
+        return asset.getMediaStatus() != MediaStatus.REMOVED && asset.isPreviewSelected();
     }
     private record Claim(List<String> taskIds, Instant claimedAt) {}
 }

@@ -101,6 +101,7 @@ app:
       max-video-preview-bytes: ${APP_MEDIA_VIDEO_DERIVATIVE_MAX_PREVIEW_BYTES:536870912}
     orphan-cleanup:
       enabled: ${APP_MEDIA_ORPHAN_CLEANUP_ENABLED:true}
+      # Last checklist detach starts this wait; reattachment cancels it. Published media stays protected.
       delay-seconds: ${APP_MEDIA_ORPHAN_CLEANUP_DELAY_SECONDS:300}
       upload-grace-seconds: ${APP_MEDIA_ORPHAN_CLEANUP_UPLOAD_GRACE_SECONDS:900}
       fixed-delay-ms: ${APP_MEDIA_ORPHAN_CLEANUP_FIXED_DELAY_MS:60000}

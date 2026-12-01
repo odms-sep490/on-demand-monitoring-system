@@ -53,7 +53,13 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         var user = resolver.getCurrentUser();
         when(resolver.getCurrentUserId()).thenReturn(user.getId());
         transaction.executeWithoutResult(tx->orders.findById(order).orElseThrow().setOrderStatus(OrderStatus.APPROVED));
-        String mission=legacyMission(order, request(order)).getId(); setStatus(mission,MissionStatus.PENDING_REVIEW);return mission;
+        String mission=legacyMission(order, request(order)).getId(); setStatus(mission,MissionStatus.PENDING_REVIEW);
+        transaction.executeWithoutResult(tx -> {
+            var plan=missions.findById(mission).orElseThrow().getOrder().getExecutionPlan();
+            plan.setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+            plan.setRevision(1); plan.setFinalizedAt(java.time.Instant.now());
+        });
+        return mission;
     }
     void setStatus(String mission,MissionStatus status) { transaction.executeWithoutResult(tx->{Mission entity=missions.findByIdForUpdate(mission).orElseThrow();entity.setStatus(status);if(status==MissionStatus.COMPLETED)entity.setCompletedAt(java.time.Instant.now());}); }
     String asset(String mission,MediaStatus status) { return asset(mission,status,"IMAGE"); }
@@ -123,22 +129,115 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         assertFalse(executionService.getByMissionId(second).readyForSubmission());
     }
 
-    @Test void batchIsAtomicAndSameMediaSupportsManyExecutions() {
-        String mission=mission(2),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROVAL);var rows=executionService.getByMissionId(mission).executions();
-        var bad=new BatchChecklistEvidenceRequest(media,List.of(new BatchChecklistEvidenceRequest.Target(rows.getFirst().getId(),0L),new BatchChecklistEvidenceRequest.Target(rows.getLast().getId(),9L)),null);
-        assertThrows(ApiException.class,()->evidenceService.attach(mission,bad));assertEquals(0,new JdbcTemplate(dataSource).queryForObject("select count(*) from mission_checklist_evidence",Integer.class));
-        assertEquals(2,evidenceService.attach(mission,new BatchChecklistEvidenceRequest(media,rows.stream().map(r->new BatchChecklistEvidenceRequest.Target(r.getId(),r.getVersion())).toList(),null)).size());
+    private ChecklistEvidenceResponse attach(String mission, String media, ChecklistExecutionResponse target) {
+        return evidenceService.attach(mission, new BatchChecklistEvidenceRequest(media, List.of(
+                new BatchChecklistEvidenceRequest.Target(target.getId(), target.getVersion())), null)).getFirst();
     }
-    @Test void sharedEvidenceRemainsReusableButCustomerDeliveryRequiresDistinctFiles() {
-        String mission=mission(2),shared=asset(mission,MediaStatus.AVAILABLE);
-        transaction.executeWithoutResult(tx -> {
-            var plan=missions.findById(mission).orElseThrow().getOrder().getExecutionPlan();
-            plan.setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
-            plan.setRevision(1);plan.setFinalizedAt(java.time.Instant.now());
-        });
+
+    @Test void exclusiveAttachRejectsMultipleTargetsAndConflictingOwner() {
+        String mission = mission(2), media = asset(mission, MediaStatus.AVAILABLE);
+        var rows = executionService.getByMissionId(mission).executions();
+        var batch = new BatchChecklistEvidenceRequest(media, rows.stream()
+                .map(r -> new BatchChecklistEvidenceRequest.Target(r.getId(), r.getVersion())).toList(), null);
+        assertEquals(ErrorCode.INVALID_REQUEST, assertThrows(ApiException.class,
+                () -> evidenceService.attach(mission, batch)).getErrorCode());
+        var db = new JdbcTemplate(dataSource);
+        assertEquals(0, db.queryForObject("select count(*) from mission_checklist_evidence where media_asset_id=?", Integer.class, media));
+        var link = attach(mission, media, rows.getFirst());
+        assertEquals(ErrorCode.EVIDENCE_ALREADY_ATTACHED, assertThrows(ApiException.class,
+                () -> attach(mission, media, rows.getLast())).getErrorCode());
+        assertThrows(org.springframework.dao.DuplicateKeyException.class, () -> db.update("""
+                insert into mission_checklist_evidence
+                    (id, created_at, version, mission_id, mission_checklist_execution_id, media_asset_id, attached_by, attached_at)
+                select ?, now(), 0, mission_id, ?, media_asset_id, attached_by, now()
+                from mission_checklist_evidence where id=?
+                """, UUID.randomUUID().toString(), rows.getLast().getId(), link.getEvidenceId()));
+        assertEquals(link.getEvidenceId(), db.queryForObject(
+                "select id from mission_checklist_evidence where media_asset_id=? and detached_at is null", String.class, media));
+        assertEquals(rows.getLast().getVersion(), executionService.getByMissionId(mission).executions().getLast().getVersion());
+    }
+
+    @Test void transferRequiresCurrentVersionsAndBothPermissions() {
+        String mission = mission(2), media = asset(mission, MediaStatus.AVAILABLE);
+        var initial = executionService.getByMissionId(mission).executions();
+        var link = attach(mission, media, initial.getFirst());
+        var rows = executionService.getByMissionId(mission).executions();
+        var source = rows.getFirst();
+        var target = rows.getLast();
+        var valid = new TransferChecklistEvidenceRequest(media, source.getId(), target.getId(), source.getVersion(), target.getVersion());
+        for (var stale : List.of(
+                new TransferChecklistEvidenceRequest(media, source.getId(), target.getId(), initial.getFirst().getVersion(), target.getVersion()),
+                new TransferChecklistEvidenceRequest(media, source.getId(), target.getId(), source.getVersion(), target.getVersion() + 1))) {
+            assertEquals(ErrorCode.CONCURRENT_UPDATE, assertThrows(ApiException.class,
+                    () -> evidenceService.transfer(mission, stale)).getErrorCode());
+        }
+        when(auth.canAttachChecklistEvidence(mission)).thenReturn(false);
+        assertEquals(ErrorCode.ACCESS_DENIED, assertThrows(ApiException.class,
+                () -> evidenceService.transfer(mission, valid)).getErrorCode());
+        when(auth.canAttachChecklistEvidence(mission)).thenReturn(true);
+        when(auth.canDetachChecklistEvidence(mission)).thenReturn(false);
+        assertEquals(ErrorCode.ACCESS_DENIED, assertThrows(ApiException.class,
+                () -> evidenceService.transfer(mission, valid)).getErrorCode());
+        var after = executionService.getByMissionId(mission).executions();
+        assertEquals(source.getVersion(), after.getFirst().getVersion());
+        assertEquals(target.getVersion(), after.getLast().getVersion());
+        assertEquals(link.getEvidenceId(), after.getFirst().getEvidence().getFirst().getEvidenceId());
+        assertTrue(after.getLast().getEvidence().isEmpty());
+    }
+
+    private List<ChecklistEvidenceResponse> attachChecksumAliases(String mission, List<ChecklistExecutionResponse> rows) {
+        String first = asset(mission, MediaStatus.AVAILABLE);
+        String second = asset(mission, MediaStatus.AVAILABLE);
+        new JdbcTemplate(dataSource).update("update drone_media set checksum_sha256=? where id in (?,?)",
+                "ab".repeat(32), first, second);
+        return List.of(attach(mission, first, rows.getFirst()), attach(mission, second, rows.getLast()));
+    }
+
+    @Test void deliveryAllocationIsAtomicAndConcurrentSelectionsCannotClaimTheSameSharedFile() throws Exception {
+        String mission=mission(2), reserve=asset(mission,MediaStatus.AVAILABLE);
+        when(auth.canSelectCustomerEvidence(mission)).thenReturn(true);
         var rows=executionService.getByMissionId(mission).executions();
-        evidenceService.attach(mission,new BatchChecklistEvidenceRequest(shared,rows.stream()
-                .map(row->new BatchChecklistEvidenceRequest.Target(row.getId(),row.getVersion())).toList(),null));
+        var common=attachChecksumAliases(mission,rows);
+        evidenceService.attach(mission,attachRequest(mission,reserve));
+        var db=new JdbcTemplate(dataSource);
+        db.update("update mission_checklist_executions set execution_status='COMPLETED',assessment_status='COMPLIANT',started_at=now(),completed_at=now() where mission_id=?",mission);
+        var preview=evidenceService.getCustomerAllocation(mission);
+        assertTrue(preview.quantity().ready());
+        db.update("update mission_checklist_executions set version=version+1 where id=?",preview.selections().getLast().executionId());
+        assertEquals(ErrorCode.CONCURRENT_UPDATE,assertThrows(ApiException.class,() -> evidenceService.applyCustomerAllocation(mission,
+                new MissionCustomerAllocationRequest(preview.selections(),false))).getErrorCode());
+        assertEquals(0,db.queryForObject("select count(*) from mission_checklist_evidence where mission_id=? and selected_for_customer",Integer.class,mission));
+        var current=evidenceService.getCustomerAllocation(mission);
+        evidenceService.applyCustomerAllocation(mission,new MissionCustomerAllocationRequest(current.selections(),false));
+        assertEquals(2,db.queryForObject("select count(distinct media_asset_id) from mission_checklist_evidence where mission_id=? and selected_for_customer",Integer.class,mission));
+        var selected=executionService.getByMissionId(mission).executions();
+        evidenceService.applyCustomerAllocation(mission,new MissionCustomerAllocationRequest(selected.stream()
+                .map(row -> new MissionCustomerAllocationRequest.Selection(row.getId(),row.getVersion(),List.of())).toList(),false));
+        var versions=executionService.getByMissionId(mission).executions();
+        var start=new java.util.concurrent.CountDownLatch(1);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var futures=common.stream().map(link -> pool.submit(() -> {
+                start.await();
+                var version=versions.stream().filter(row -> row.getId().equals(link.getExecutionId())).findFirst().orElseThrow().getVersion();
+                try { evidenceService.selectForCustomer(mission,link.getExecutionId(),new ChecklistCustomerSelectionRequest(version,List.of(link.getEvidenceId()),false)); return "saved"; }
+                catch(ApiException e) { return e.getErrorCode().name(); }
+            })).toList();
+            start.countDown();
+            var outcomes=new ArrayList<String>();
+            for(var future:futures) outcomes.add(future.get(20,java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(outcomes.contains("saved")); assertTrue(outcomes.contains("CUSTOMER_MEDIA_ALREADY_SELECTED"));
+        }
+        assertEquals(1,db.queryForObject("select count(*) from mission_checklist_evidence where mission_id=? and selected_for_customer",Integer.class,mission));
+        assertEquals(3,db.queryForObject("select count(*) from mission_checklist_evidence where mission_id=? and detached_at is null",Integer.class,mission));
+        var repair=evidenceService.getCustomerAllocation(mission);
+        evidenceService.applyCustomerAllocation(mission,new MissionCustomerAllocationRequest(repair.selections(),false));
+        assertTrue(executionService.getByMissionId(mission).readyForFinalApproval());
+    }
+
+    @Test void checksumAliasesRequireDistinctContentForCustomerDelivery() {
+        String mission=mission(2);
+        var rows=executionService.getByMissionId(mission).executions();
+        attachChecksumAliases(mission, rows);
         var jdbc=new JdbcTemplate(dataSource);
         jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',assessment_status='COMPLIANT',started_at=now(),completed_at=now() where mission_id=?",mission);
         jdbc.update("update mission_checklist_evidence set selected_for_customer=true where mission_id=?",mission);
@@ -150,7 +249,7 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
                         missions.findById(mission).orElseThrow()))).getErrorCode());
         assertEquals(1,before.deliveryQuantity().missingFiles());
         assertEquals(2,jdbc.queryForObject("select count(*) from mission_checklist_evidence where mission_id=?",Integer.class,mission));
-        assertEquals(1,jdbc.queryForObject("select count(*) from drone_media where mission_id=?",Integer.class,mission));
+        assertEquals(2,jdbc.queryForObject("select count(*) from drone_media where mission_id=?",Integer.class,mission));
         assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET,assertThrows(ApiException.class,
                 ()->transaction.executeWithoutResult(tx -> executionService.requireReadyForInspectorApproval(
                         missions.findById(mission).orElseThrow()))).getErrorCode());
@@ -160,7 +259,9 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         var after=executionService.getByMissionId(mission);
         assertTrue(after.readyForSubmission());assertTrue(after.evidenceQuantity().ready());
         assertTrue(after.deliveryQuantity().ready());
-        assertFalse(after.readyForFinalApproval(),"New evidence must still be reassessed by Inspector");
+        assertTrue(after.blockingReasons().contains("CUSTOMER_MEDIA_ALREADY_SELECTED"));
+        assertFalse(after.readyForFinalApproval());
+        jdbc.update("update mission_checklist_evidence set selected_for_customer=false where mission_checklist_execution_id=? and media_asset_id<>?", target.getId(), extra);
         jdbc.update("update mission_checklist_executions set assessment_status='COMPLIANT' where mission_id=?",mission);
         assertTrue(executionService.getByMissionId(mission).readyForFinalApproval());
         var published=new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
@@ -213,7 +314,11 @@ String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROV
         @Bean com.ondemandmonitoring.finance.repository.PaymentRepository payments() { return mock(com.ondemandmonitoring.finance.repository.PaymentRepository.class); }
         @Bean com.ondemandmonitoring.refund.service.RefundService refunds() { return mock(com.ondemandmonitoring.refund.service.RefundService.class); }
 
-        @Bean com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard mediaLock(MediaAssetRepository media,MissionRepository missions,MissionResultRepository results,MissionChecklistEvidenceRepository evidence) {return new com.ondemandmonitoring.mission.service.impl.MissionMediaEvidenceGuardImpl(media,missions,results,evidence);}
+        @Bean com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard mediaLock(MediaAssetRepository media,MissionRepository missions,MissionResultRepository results,MissionChecklistEvidenceRepository evidence,com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository published) {return new com.ondemandmonitoring.mission.service.impl.MissionMediaEvidenceGuardImpl(media,missions,results,evidence,published);}
+        @Bean com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence(EntityManagerFactory factory) {
+            return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory))
+                    .getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class);
+        }
         @Bean IManagerMediaApprovalService approvalService(MediaAssetRepository media,IMediaObjectStorage storage,com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard lock) {
             return new ManagerMediaApprovalServiceImpl(media,
                 storage,

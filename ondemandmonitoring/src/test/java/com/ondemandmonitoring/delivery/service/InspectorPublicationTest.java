@@ -354,7 +354,7 @@ class InspectorPublicationTest {
                 new com.ondemandmonitoring.delivery.dto.request.ChecklistDeliveryPublishRequest.ChecklistSelection("b",List.of("shared"),List.of(),List.of())));
         assertThatThrownBy(() -> service.releaseChecklistPreview("order",request,"first"))
                 .isInstanceOfSatisfying(com.ondemandmonitoring.common.exception.ApiException.class,
-                    e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET));
+                    e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED));
         verifyNoInteractions(publisher);
     }
 

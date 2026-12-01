@@ -11,6 +11,19 @@ import java.util.function.Function;
 public final class MissionEvidenceQuantityPolicy {
     private MissionEvidenceQuantityPolicy() {}
 
+    public static boolean customerSelectionConflict(List<MissionChecklistExecution> actual, List<MissionChecklistEvidence> links,
+            Map<String,MissionChecklistExecution> delegated, Function<String,List<MissionChecklistEvidence>> loadActive) {
+        Set<String> selected=new HashSet<>();
+        Map<String,List<MissionChecklistEvidence>> cache=new HashMap<>();
+        for (var original:actual) {
+            var execution=delegated.getOrDefault(original.getId(),original);
+            var source=execution==original?links:cache.computeIfAbsent(execution.getMissionId(),loadActive);
+            for (var link:source) if (link.getDetachedAt()==null && link.getMediaAsset()!=null && link.isSelectedForCustomer()
+                    && execution.getId().equals(link.getMissionChecklistExecution().getId())
+                    && !selected.add(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset()))) return true;
+        }
+        return false;
+    }
     public static DeliveryMediaQuantityPolicy.Summary evaluate(
             List<MissionChecklistExecution> actual, List<MissionChecklistEvidence> links,
             Map<String, MissionChecklistExecution> delegated,

@@ -104,6 +104,29 @@ public final class DeliveryMediaQuantityPolicy {
         return new Summary(minImages,minVideos,minFiles,images,videos,missingImages,missingVideos,missingFiles,
                 List.copyOf(shortfalls),missingFiles==0);
     }
+    /** Maximum matching also supplies a concrete, non-overlapping allocation for staff review. */
+    public static Map<String, List<File>> allocate(Context context, Map<String, List<File>> bundles) {
+        List<Slot> slots = new ArrayList<>();
+        for (var r : context.requirements()) {
+            for (int i=0;i<r.images();i++) slots.add(new Slot(r.checklistId(), "IMAGE"));
+            for (int i=0;i<r.videos();i++) slots.add(new Slot(r.checklistId(), "VIDEO"));
+            for (int i=r.images()+r.videos();i<r.total();i++) slots.add(new Slot(r.checklistId(), null));
+        }
+        Map<String,Integer> assigned = new LinkedHashMap<>();
+        for (int i=0;i<slots.size();i++) assign(i,slots,bundles,assigned,new HashSet<>());
+        Map<String,List<File>> result = new LinkedHashMap<>();
+        for (var r : context.requirements()) result.put(r.checklistId(),new ArrayList<>());
+        assigned.forEach((key,index) -> {
+            var slot=slots.get(index);
+            result.get(slot.checklistId()).add(bundles.get(slot.checklistId()).stream().filter(f -> f.key().equals(key)).findFirst().orElseThrow());
+        });
+        return result;
+    }
+    public static boolean repeatedSelections(Map<String, List<File>> bundles) {
+        Set<String> seen=new HashSet<>();
+        for (var files:bundles.values()) for (var file:files) if (!seen.add(file.key())) return true;
+        return false;
+    }
     private static boolean assign(int index, List<Slot> slots, Map<String,List<File>> bundles,
                                   Map<String,Integer> assigned, Set<String> visited) {
         var slot=slots.get(index);

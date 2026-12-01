@@ -327,6 +327,70 @@ class ChecklistCustomerSelectionServiceTest {
         order.verify(media).findByIdForUpdate(one.getMediaAsset().getId());
     }
 
+    private MissionChecklistExecution secondExecution() {
+        var otherItem=new OrderChecklistItem(); otherItem.setId("i2"); otherItem.setOrder(mission.getOrder());
+        otherItem.setEvidencePolicyVersion(2); otherItem.setRequiredEvidenceType(RequiredEvidenceType.IMAGE); otherItem.setMinimumEvidenceCount(1);
+        var row=new MissionChecklistExecution(); row.setId("e2"); row.setMissionId("m"); row.setOrderId("o"); row.setOrderChecklistItemId("i2");
+        row.setOrderChecklistItem(otherItem); row.setVersion(0L); row.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        row.setExecutionStatus(ChecklistExecutionStatus.COMPLETED); ScopeTestFixture.link(row,mission);
+        when(executions.findByIdForUpdate("e2")).thenReturn(Optional.of(row));
+        when(executions.saveAndFlush(row)).thenAnswer(call -> { row.setVersion(row.getVersion()+1); return row; });
+        when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution,row));
+        return row;
+    }
+    private MissionCustomerAllocationRequest.Selection plan(MissionChecklistExecution row,String... ids) {
+        return new MissionCustomerAllocationRequest.Selection(row.getId(),row.getVersion(),List.of(ids));
+    }
+    @Test void sharedEvidenceIsAllowedButDuplicateDeliveryIdentityIsRejectedIncludingChecksumAliases() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var alias=link("alias","IMAGE"); alias.setMissionChecklistExecution(second);
+        alias.getMediaAsset().setChecksumSha256(shared.getMediaAsset().getChecksumSha256());
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED,() -> service.selectForCustomer("m","e2",new ChecklistCustomerSelectionRequest(0L,List.of("alias"),false)));
+        assertFalse(alias.isSelectedForCustomer()); assertTrue(shared.isSelectedForCustomer());
+        assertEquals(2,service.active("m").size());
+        verify(executions,never()).saveAndFlush(second);
+    }
+    @Test void atomicTransferChangesBothSelectionsVersionsAndKeepsAssessmentsAndEvidence() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var assessedAt=execution.getAssessedAt();
+        service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),plan(second,"target")),false));
+        assertFalse(shared.isSelectedForCustomer()); assertTrue(target.isSelectedForCustomer());
+        assertEquals(2L,execution.getVersion()); assertEquals(1L,second.getVersion());
+        assertEquals(assessedAt,execution.getAssessedAt()); assertEquals(ChecklistAssessmentStatus.COMPLIANT,second.getAssessmentStatus());
+        assertNull(shared.getDetachedAt()); assertNull(target.getDetachedAt());
+    }
+    @Test void staleTransferAndApprovedShortfallLeaveEverySelectionUntouched() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var stale=new MissionCustomerAllocationRequest.Selection("e2",9L,List.of("target"));
+        error(ErrorCode.CONCURRENT_UPDATE,() -> service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),stale),false)));
+        assertTrue(shared.isSelectedForCustomer()); assertFalse(target.isSelectedForCustomer());
+        var result=new MissionResult(); result.setApprovalStatus(MissionResultApprovalStatus.APPROVED); result.setInspectorConfirmed(true);
+        when(results.findByMissionId("m")).thenReturn(Optional.of(result));
+        error(ErrorCode.CHECKLIST_NOT_READY,() -> service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),plan(second,"target")),false)));
+        assertTrue(shared.isSelectedForCustomer()); assertFalse(target.isSelectedForCustomer());
+    }
+    @Test void globalSuggestionRebalancesSharedFilesInsteadOfGreedilyLeavingTheRestrictedChecklistShort() {
+        item.setMinimumEvidenceCount(1);
+        var shared=link("shared","IMAGE"); var reserve=link("reserve","IMAGE");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var result=service.getCustomerAllocation("m");
+        assertTrue(result.quantity().ready());
+        assertEquals(List.of("reserve"),result.selections().getFirst().evidenceIds());
+        assertEquals(List.of("target"),result.selections().getLast().evidenceIds());
+        assertFalse(shared.isSelectedForCustomer()); assertFalse(reserve.isSelectedForCustomer());
+        service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(result.selections(),false));
+        assertTrue(reserve.isSelectedForCustomer()); assertTrue(target.isSelectedForCustomer()); assertFalse(shared.isSelectedForCustomer());
+    }
+    @Test void allocationReportsShortfallsAndSkipsUnapprovedMediaWithoutMutatingEvidence() {
+        var shared=link("shared","IMAGE"); var bad=link("bad","IMAGE"); bad.getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var result=service.getCustomerAllocation("m");
+        assertFalse(result.quantity().ready()); assertEquals(2,result.quantity().missingFiles());
+        assertFalse(bad.isSelectedForCustomer()); verify(evidence,never()).saveAllAndFlush(any());
+    }
+
     @Test void identicalSelectionPreservesAuditAndVersionButStillChecksExpectedVersion() {
         var one = link("one", "IMAGE"); select(false, "one");
         var selectedAt = one.getSelectedAt(); select(false, "one");
@@ -382,9 +446,10 @@ class ChecklistCustomerSelectionServiceTest {
     @Test void reserveEvidenceDoesNotBlockStrictApprovalAndDuplicateChecksumsCannotMeetMinimum() {
         var one = link("one", "IMAGE"); var two = link("two", "IMAGE"); var reserve = link("reserve", "IMAGE");
         reserve.getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
-        two.getMediaAsset().setChecksumSha256("ONE"); select(false, "one", "two");
+        two.getMediaAsset().setChecksumSha256("ONE");
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED, () -> select(false, "one", "two"));
         assertFalse(service.readyForInspectorApproval(execution, links));
-        two.getMediaAsset().setChecksumSha256("different"); assertTrue(service.readyForInspectorApproval(execution, links));
+        two.getMediaAsset().setChecksumSha256("different"); select(false, "one", "two"); assertTrue(service.readyForInspectorApproval(execution, links));
         assertFalse(service.ready(execution, links, true), "Legacy approval still considers all attachments");
         assertTrue(service.enrich(new ChecklistExecutionResponse(), execution, links).isReadyForFinalApproval());
         one.getMediaAsset().setMediaStatus(MediaStatus.REJECTED); assertFalse(service.readyForInspectorApproval(execution, links));
@@ -409,8 +474,8 @@ class ChecklistCustomerSelectionServiceTest {
 
     @Test void attachmentAndDetachInvalidateAcceptanceButDuplicateAttachDoesNot() {
         var one = link("one", "IMAGE"); one.setSelectedForCustomer(true);
-        when(evidence.findByMissionChecklistExecution_IdAndMediaAsset_IdAndDetachedAtIsNull("e", "media-one"))
-                .thenReturn(Optional.of(one));
+        when(evidence.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "media-one"))
+                .thenReturn(List.of(one));
         service.attach("m", new BatchChecklistEvidenceRequest("media-one",
                 List.of(new BatchChecklistEvidenceRequest.Target("e", 0L)), null));
         assertEquals(ChecklistAssessmentStatus.COMPLIANT, execution.getAssessmentStatus()); assertEquals(0L, execution.getVersion());

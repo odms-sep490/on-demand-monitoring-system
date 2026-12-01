@@ -92,9 +92,11 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         boolean operational = scope.isMaterialized(mission) && operationalReady(mission, actual, links);
         var quantity = selectedDeliveryQuantity(actual, links, delegated);
         var evidenceQuantity = MissionEvidenceQuantityPolicy.evaluate(actual, links, delegated, evidenceService::active, false);
-        boolean finalReady = quantity.ready() && operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
+        boolean selectionConflict = MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active);
+        boolean finalReady = !selectionConflict && quantity.ready() && operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
         var blockers = new java.util.LinkedHashSet<String>();
         rows.forEach(r -> blockers.addAll(r.getBlockingReasons()));
+        if (selectionConflict) blockers.add("CUSTOMER_MEDIA_ALREADY_SELECTED");
         if (!quantity.ready()) blockers.add("DELIVERY_MEDIA_QUANTITY_NOT_MET");
         if (!evidenceQuantity.ready()) blockers.add("EVIDENCE_MEDIA_QUANTITY_NOT_MET");
         if (!operational && blockers.isEmpty()) blockers.add(MissionRuntimeGate.isStructurallyFinalized(mission)
@@ -284,7 +286,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var actual = executions.findOrderedByMissionId(mission.getId());
         var links = evidenceService.active(mission.getId());
         var delegated=inspectionCorrections.delegatedExecutions(mission.getId());
-        return selectedDeliveryQuantity(actual, links, delegated).ready()
+        return !MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active)
+                && selectedDeliveryQuantity(actual, links, delegated).ready()
                 && !inspectionCorrections.hasOpen(mission.getId()) && operationalReady(mission, actual, links)
                 && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
     }
@@ -310,6 +313,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
             throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
                     reason == null ? "Selected customer evidence does not satisfy the saved checklist policy." : reason);
         }
+        if (MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active))
+            throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
         if (!selectedDeliveryQuantity(actual, links, delegated).ready())
             throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
     }

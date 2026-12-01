@@ -57,6 +57,21 @@ class ChecklistEvidenceHttpTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         verify(evidence).attach(eq("m"),argThat(request->request.mediaId().equals("backend-media")&&request.targets().getFirst().executionId().equals("e")&&request.targets().getFirst().expectedVersion()==4L));
     }
+    @Test void transferAcceptsBothVersionsAndReturnsNoContent() throws Exception {
+        String url = "/api/missions/m/checklist-evidence/transfer";
+        String body = """
+                {"mediaId":"a","sourceExecutionId":"e","targetExecutionId":"f","sourceExpectedVersion":2,"targetExpectedVersion":4}
+                """;
+        mvc.perform(post(url).with(jwt().authorities(() -> "ROLE_CUSTOMER"))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mvc.perform(post(url).with(jwt().authorities(() -> "ROLE_STAFF"))
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(evidence);
+        mvc.perform(post(url).with(jwt().authorities(() -> "ROLE_STAFF"))
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        verify(evidence).transfer("m", new com.ondemandmonitoring.mission.dto.request.TransferChecklistEvidenceRequest("a","e","f",2L,4L));
+    }
     @Test void missingVersionAndOversizedBatchRejected() throws Exception {
         mvc.perform(put("/api/missions/m/checklist-executions/e/evidence/a").with(jwt().authorities(()->"ROLE_STAFF"))
                 .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
@@ -81,6 +96,19 @@ class ChecklistEvidenceHttpTest {
                 .andExpect(jsonPath("$.data[0].selectedBy").value("inspector"));
         verify(evidence).selectForCustomer(eq("m"), eq("e"), argThat(request -> request.expectedVersion() == 4L
                 && request.evidenceIds().equals(List.of("evidence-1")) && request.confirmSurplus()));
+    }
+
+    @Test void allocationRequiresStaffAndAcceptsVersionedAtomicChanges() throws Exception {
+        String url="/api/missions/m/customer-allocation";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).with(jwt().authorities(() -> "ROLE_CUSTOMER"))).andExpect(status().isForbidden());
+        mvc.perform(put(url).with(jwt().authorities(() -> "ROLE_STAFF")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"selections\":[{\"executionId\":\"e\",\"expectedVersion\":4,\"evidenceIds\":[\"link\"]}],\"confirmSurplus\":false}"))
+                .andExpect(status().isOk());
+        verify(evidence).applyCustomerAllocation(eq("m"),argThat(request -> request.selections().size()==1
+                && request.selections().getFirst().expectedVersion()==4L && request.selections().getFirst().evidenceIds().equals(List.of("link"))));
+        mvc.perform(put(url).with(jwt().authorities(() -> "ROLE_STAFF")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"selections\":[]}")).andExpect(status().isBadRequest());
     }
 
     @Test void unauthenticatedAndCustomerCannotReadDeliverySuggestions() throws Exception {

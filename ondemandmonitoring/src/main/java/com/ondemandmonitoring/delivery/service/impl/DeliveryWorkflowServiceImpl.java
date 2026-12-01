@@ -988,6 +988,8 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         Map<String, List<DeliveryMediaQuantityPolicy.File>> bundles = new LinkedHashMap<>();
         selectedIds.forEach((id, ids) -> bundles.put(id, ids.stream().map(assets::get).filter(Objects::nonNull)
                 .map(DeliveryMediaQuantityPolicy::file).toList()));
+        var complete = new LinkedHashMap<>(context.fixedSelections()); complete.putAll(bundles);
+        if (DeliveryMediaQuantityPolicy.repeatedSelections(complete)) throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
         if (!DeliveryMediaQuantityPolicy.evaluate(context, bundles).ready())
             throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
     }

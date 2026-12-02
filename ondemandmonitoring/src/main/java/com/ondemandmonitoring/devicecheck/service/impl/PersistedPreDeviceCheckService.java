@@ -8,7 +8,10 @@ import com.ondemandmonitoring.devicecheck.domain.PersistedPreDeviceCheck;
 import com.ondemandmonitoring.devicecheck.domain.PersistedPreDeviceCheckItem;
 import com.ondemandmonitoring.devicecheck.dto.request.PreDeviceCheckItemUpdateRequest;
 import com.ondemandmonitoring.devicecheck.dto.response.PersistedPreDeviceCheckResponse;
+import com.ondemandmonitoring.devicecheck.enums.DeviceCheckPhase;
+import com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckLevel;
 import com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus;
+import com.ondemandmonitoring.devicecheck.service.DeviceCheckCatalog;
 import com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckType;
 import com.ondemandmonitoring.devicecheck.enums.PreDeviceItemStatus;
 import com.ondemandmonitoring.devicecheck.enums.PreflightCheckSource;
@@ -16,9 +19,7 @@ import com.ondemandmonitoring.device.domain.Device;
 import com.ondemandmonitoring.device.domain.DeviceTelemetry;
 import com.ondemandmonitoring.device.enums.DeviceStatus;
 import com.ondemandmonitoring.device.repository.DeviceTelemetryRepository;
-import com.ondemandmonitoring.mission.domain.DeviceConnection;
 import com.ondemandmonitoring.mission.enums.FlightPermitStatus;
-import com.ondemandmonitoring.mission.repository.DeviceConnectionRepository;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import com.ondemandmonitoring.weather.domain.MissionWeatherCheck;
@@ -78,7 +79,8 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             PreDeviceCheckType.WEATHER_CONDITIONS,
             PreDeviceCheckType.MEDIA_STORAGE);
 
-    private static final List<PreDeviceCheckType> CHECKS = Arrays.stream(PreDeviceCheckType.values())
+    /** Built-in catalogue used to seed admin criteria and as fallback before any criterion is stored. */
+    public static final List<PreDeviceCheckType> DEFAULT_CHECKS = Arrays.stream(PreDeviceCheckType.values())
             .filter(check -> !REMOVED_CHECKS.contains(check))
             .toList();
     private static final Set<String> IGNORED_CHECK_TYPES = Set.of(
@@ -103,15 +105,32 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
     private final PersistedPreDeviceCheckRepository runRepository;
     private final MissionRepository missionRepository;
     private final MissionDeviceAssignmentRepository missionDeviceAssignmentRepository;
-    private final DeviceConnectionRepository connectionRepository;
     private final DeviceTelemetryRepository telemetryRepository;
     private final AuthenticatedUserResolver authenticatedUserResolver;
     private final MissionWeatherCheckRepository weatherCheckRepository;
+    /** Optional so unit tests and slim contexts work without the maintenance module; lazy to avoid cycles. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.ondemandmonitoring.device.maintenance.service.MaintenanceWorkflowService maintenanceWorkflowService;
+    private DeviceCheckCatalog catalog = new DeviceCheckCatalog(null) {
+        @Override
+        public List<Criterion> activeCriteria(DeviceCheckPhase phase) { return defaults(phase); }
+    };
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCatalog(DeviceCheckCatalog catalog) {
+        if (catalog != null) this.catalog = catalog;
+    }
 
     @Transactional
     @Override
     @PreAuthorize("@missionAuthorizationService.canOperatePayload(#missionId)")
-    public PersistedPreDeviceCheckResponse start(String missionId) {
+    public PersistedPreDeviceCheckResponse start(String missionId) { return start(missionId, null); }
+
+    @Transactional
+    @Override
+    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#missionId)")
+    public PersistedPreDeviceCheckResponse start(String missionId, String deviceId) {
         Mission mission = missionRepository.findByIdForUpdate(missionId)
                 .orElseThrow(() -> new ApiException(
                         ErrorCode.MISSION_NOT_FOUND,
@@ -122,16 +141,19 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     "Preflight inspection requires staff-confirmation stage after payment.");
         }
 
-        DeviceConnection connection = connectionRepository
-                .findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc(missionId, "CONNECTED")
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "No active device connection found for mission: " + missionId));
         MissionDeviceAssignment assignment = missionDeviceAssignmentRepository
-                .findByMissionIdAndDeviceIdAndIsCurrentTrue(missionId, connection.getDevice().getId())
-                .filter(candidate -> candidate.getDeviceRole() == DeviceRole.MAIN)
+                .findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(missionId)
+                .stream()
+                .filter(candidate -> deviceId == null ? candidate.getDeviceRole() == DeviceRole.MAIN : candidate.getDevice() != null && deviceId.equals(candidate.getDevice().getId()))
+                .filter(candidate -> candidate.getReleasedAt() == null
+                        && candidate.getDevice() != null
+                        && Boolean.TRUE.equals(candidate.getIsCurrent()))
+                .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "The connected device is not the current main device assigned to this mission."));
+                        "No current assigned drone matches this preflight request."));
         if (assignment.getStatus() != MissionDeviceAssignmentStatus.CONNECTED
+                && assignment.getStatus() != MissionDeviceAssignmentStatus.ASSIGNED
+                && assignment.getStatus() != MissionDeviceAssignmentStatus.CONNECTION_LOST
                 && assignment.getStatus() != MissionDeviceAssignmentStatus.PREFLIGHT_CHECKING
                 && assignment.getStatus() != MissionDeviceAssignmentStatus.READY_TO_FLY
                 && assignment.getStatus() != MissionDeviceAssignmentStatus.FAILED) {
@@ -142,15 +164,15 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
         assignment.setCheckupStatus(MissionDeviceCheckStatus.CHECKING);
 
         PersistedPreDeviceCheck activeRun = runRepository
-                .findFirstByMissionIdOrderByCreatedAtDesc(missionId)
+                .findByMissionIdOrderByCreatedAtDesc(missionId).stream()
+                .filter(run -> run.getMissionDeviceAssignment() != null
+                        && assignment.getId().equals(run.getMissionDeviceAssignment().getId())).findFirst()
                 .filter(run -> run.getStatus() == PreDeviceCheckStatus.CHECKING
                         && run.getStartedAt() != null
                         && run.getStartedAt().isAfter(
                                 Instant.now().minusSeconds(START_IDEMPOTENCY_WINDOW_SECONDS))
-                        && run.getDeviceConnection() != null
-                        && run.getDeviceConnection().getDevice() != null
-                        && connection.getDevice().getId().equals(
-                                run.getDeviceConnection().getDevice().getId()))
+                        && run.getMissionDeviceAssignment() != null
+                        && assignment.getId().equals(run.getMissionDeviceAssignment().getId()))
                 .orElse(null);
         if (activeRun != null) {
             return PersistedPreDeviceCheckResponse.from(activeRun);
@@ -159,24 +181,33 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
         PersistedPreDeviceCheck run = new PersistedPreDeviceCheck();
         run.setMission(mission);
         run.setStatus(PreDeviceCheckStatus.CHECKING);
-        run.setTotalChecks(CHECKS.size());
+        List<DeviceCheckCatalog.Criterion> criteria = catalog.activeCriteria(DeviceCheckPhase.PRE);
+        if (criteria.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "No active preflight criteria are configured.");
+        }
+        run.setTotalChecks(criteria.size());
         run.setPassedChecks(0);
         run.setFailedChecks(0);
         run.setStartedAt(Instant.now());
 
-        run.setDeviceConnection(connection);
+        run.setMissionDeviceAssignment(assignment);
 
-        for (PreDeviceCheckType definition : CHECKS) {
+        for (DeviceCheckCatalog.Criterion definition : criteria) {
             PersistedPreDeviceCheckItem item = new PersistedPreDeviceCheckItem();
             item.setPreDeviceCheck(run);
             item.setCheckType(definition.code());
-            item.setCheckName(definition.displayName());
-            item.setCheckLevel(definition.level());
+            item.setCheckName(definition.name());
+            item.setCheckLevel(definition.required() ? PreDeviceCheckLevel.CRITICAL : PreDeviceCheckLevel.WARNING);
             item.setDescription(definition.description());
             item.setCategory(definition.category());
             item.setRequired(definition.required());
             item.setSource(definition.source());
-            evaluateAvailableEvidence(item, definition, mission, connection);
+            if (definition.builtIn().isPresent()) {
+                evaluateAvailableEvidence(item, definition.builtIn().get(), mission, assignment);
+            } else {
+                item.setStatus(PreDeviceItemStatus.PENDING);
+                item.setMessage("Chờ người vận hành xác nhận");
+            }
             run.getItems().add(item);
         }
 
@@ -207,6 +238,20 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                 .orElse(null);
     }
 
+    @Transactional(readOnly = true)
+    @Override
+    @PreAuthorize("@missionAuthorizationService.canViewMission(#missionId)")
+    public PersistedPreDeviceCheckResponse current(String missionId, String deviceId) {
+        if (deviceId == null) return current(missionId);
+        ensureMission(missionId);
+        // Historical results remain readable after the assignment is released.
+        return runRepository.findByMissionIdOrderByCreatedAtDesc(missionId).stream()
+                .filter(run -> run.getMissionDeviceAssignment() != null
+                        && run.getMissionDeviceAssignment().getDevice() != null
+                        && deviceId.equals(run.getMissionDeviceAssignment().getDevice().getId()))
+                .findFirst().map(PersistedPreDeviceCheckResponse::from).orElse(null);
+    }
+
     @Transactional
     @Override
     public void refreshFlightPermitCheck(String missionId) {
@@ -225,7 +270,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                             .ifPresent(item -> {
                                 item.setCheckedAt(Instant.now());
                                 evaluateAvailableEvidence(item, PreDeviceCheckType.AIRSPACE_PERMISSION,
-                                        mission, run.getDeviceConnection());
+                                        mission, run.getMissionDeviceAssignment());
                                 refreshRunStatus(run);
                                 runRepository.save(run);
                             });
@@ -272,10 +317,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                 && (item.getStatus() == PreDeviceItemStatus.FAILED
                 || item.getStatus() == PreDeviceItemStatus.UNKNOWN
                 );
-        boolean batteryFallback = PreDeviceCheckType.BATTERY_HEALTH.code().equals(item.getCheckType())
-                && (item.getStatus() == PreDeviceItemStatus.FAILED
-                || item.getStatus() == PreDeviceItemStatus.UNKNOWN
-                );
+        boolean batteryFallback = PreDeviceCheckType.BATTERY_HEALTH.code().equals(item.getCheckType());
         boolean connectionFallback = CONNECTION_MANUAL_FALLBACK_TYPES.contains(item.getCheckType());
         if (item.getSource() != PreflightCheckSource.MANUAL
                 && !mediaFallback && !batteryFallback && !connectionFallback) {
@@ -283,28 +325,20 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     "Only manual inspection items can be confirmed by the operator");
         }
         if (batteryFallback) {
-            double percent = parseBatteryPercent(request.getMeasuredValue());
-            boolean operatorConfirmed = request.getMessage() != null
-                    && request.getMessage().startsWith("Người vận hành xác nhận")
-                    && (request.getStatus() == PreDeviceItemStatus.PASSED
-                    || request.getStatus() == PreDeviceItemStatus.FAILED);
-            if (operatorConfirmed) {
-                item.setStatus(request.getStatus());
-                item.setMeasuredValue(percent + "%");
-                item.setMessage(request.getMessage() + " với mức pin " + percent + "%");
-                item.setErrorCode(request.getStatus() == PreDeviceItemStatus.FAILED
-                        ? "OPERATOR_REJECTED_BATTERY" : null);
-            } else {
-                evaluateManualBattery(item, run.getDeviceConnection() == null ? null : run.getDeviceConnection().getDevice(), percent);
-                boolean automaticGazeboReading = request.getMessage() != null
-                        && request.getMessage().startsWith("Hệ thống tự động");
-                item.setMessage((automaticGazeboReading
-                        ? "Pin Gazebo tự động: "
-                        : "Người vận hành nhập mức pin thủ công: ") + percent + "%");
+            if (request.getStatus() != PreDeviceItemStatus.PASSED) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST,
+                        "Submit the measured battery level for automatic threshold evaluation");
             }
+            double percent = parseBatteryPercent(request.getMeasuredValue());
+            Device batteryDevice = run.getMissionDeviceAssignment() == null
+                    ? null : run.getMissionDeviceAssignment().getDevice();
+            evaluateManualBattery(item, batteryDevice, percent);
             item.setCheckedAt(Instant.now());
             item.setCheckedBy(authenticatedUserResolver.getCurrentUserId());
             refreshRunStatus(run);
+            if (run.getStatus() != PreDeviceCheckStatus.CHECKING) {
+                run.setCompletedAt(Instant.now());
+            }
             return PersistedPreDeviceCheckResponse.from(run);
         }
         if (request.getStatus() != PreDeviceItemStatus.PASSED
@@ -323,6 +357,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     "A required inspection cannot be marked not applicable");
         }
 
+        PreDeviceItemStatus previousStatus = item.getStatus();
         item.setStatus(request.getStatus());
         item.setMessage(request.getMessage());
         item.setMeasuredValue(request.getMeasuredValue());
@@ -335,7 +370,42 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             run.setCompletedAt(Instant.now());
         }
 
+        if (request.getStatus() == PreDeviceItemStatus.FAILED) {
+            openMaintenanceTicketForFailedItem(run, item);
+        } else if (previousStatus == PreDeviceItemStatus.FAILED) {
+            cancelMaintenanceTicketIfCorrected(run);
+        }
+
         return PersistedPreDeviceCheckResponse.from(run);
+    }
+
+    /**
+     * A drone that fails a manual preflight inspection goes straight to the shared Technical queue.
+     * Idempotent per drone: an already open ticket is reused.
+     */
+    private void openMaintenanceTicketForFailedItem(PersistedPreDeviceCheck run, PersistedPreDeviceCheckItem item) {
+        Device device = run.getMissionDeviceAssignment() == null ? null : run.getMissionDeviceAssignment().getDevice();
+        if (maintenanceWorkflowService == null || device == null) return;
+        String label = item.getCheckName() == null || item.getCheckName().isBlank() ? item.getCheckType() : item.getCheckName();
+        String summary = item.getMessage() == null || item.getMessage().isBlank()
+                ? label : label + ": " + item.getMessage().trim();
+        maintenanceWorkflowService.openPreflightFailureTicket(device, authenticatedUserResolver.getCurrentUser(), summary);
+    }
+
+    /**
+     * A mistaken "failed" mark that the pilot corrects must not leave the drone locked. When no item of this
+     * run is FAILED any more and the pilot has not requested a drone replacement (which confirms a real
+     * fault), the unclaimed ticket the preflight opened is cancelled and the drone unlocked.
+     */
+    private void cancelMaintenanceTicketIfCorrected(PersistedPreDeviceCheck run) {
+        var assignment = run.getMissionDeviceAssignment();
+        Device device = assignment == null ? null : assignment.getDevice();
+        if (maintenanceWorkflowService == null || device == null) return;
+        if (assignment.getReplacementRequestedAt() != null) return;
+        boolean stillFailing = run.getItems().stream().anyMatch(i -> i.getStatus() == PreDeviceItemStatus.FAILED);
+        if (stillFailing) return;
+        maintenanceWorkflowService.cancelPreflightFailureTicket(device, authenticatedUserResolver.getCurrentUser(),
+                "Phi công đã sửa kết quả kiểm tra trước bay thành đạt");
     }
 
     /** Internal evidence path used by trusted backend probes; intentionally not exposed by a controller. */
@@ -370,14 +440,13 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
         if (!PreDeviceCheckType.BATTERY_HEALTH.code().equals(type)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "This check does not support an individual retry");
         }
-        DeviceConnection connection = run.getDeviceConnection();
-        if (connection == null) {
-            connection = connectionRepository.findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc(
-                    run.getMission().getId(), "CONNECTED").orElse(null);
-            run.setDeviceConnection(connection);
+        if (item.getSource() == PreflightCheckSource.MANUAL) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
+                    "Battery level must be entered manually for this preflight check");
         }
-        DeviceTelemetry telemetry = connection == null ? null : telemetryRepository
-                .findTopByDeviceConnectionIdOrderByRecordedAtDesc(connection.getId()).orElse(null);
+        MissionDeviceAssignment assignment = run.getMissionDeviceAssignment();
+        DeviceTelemetry telemetry = assignment == null ? null : telemetryRepository
+                .findTopByMissionDeviceAssignmentIdOrderByRecordedAtDesc(assignment.getId()).orElse(null);
         clearEvidence(item);
         Instant now = Instant.now();
         if (telemetry != null && telemetry.getRecordedAt() != null
@@ -389,7 +458,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     ? telemetry.getRecordedAt().toString()
                     : telemetry.getBatteryPercent() + "%");
         } else {
-            evaluateBattery(item, connection == null ? null : connection.getDevice(), telemetry);
+            evaluateBattery(item, assignment == null ? null : assignment.getDevice(), telemetry);
         }
         item.setCheckedAt(now);
         refreshRunStatus(run);
@@ -414,31 +483,26 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
         run.setStatus(hasFailedCheck ? PreDeviceCheckStatus.FAILED : allResolved ? PreDeviceCheckStatus.PASSED : PreDeviceCheckStatus.CHECKING);
         if (run.getStatus() != PreDeviceCheckStatus.CHECKING) run.setCompletedAt(Instant.now());
 
-        DeviceConnection connection = run.getDeviceConnection();
-        if (connection != null && connection.getDevice() != null) {
-            missionDeviceAssignmentRepository
-                    .findByMissionIdAndDeviceIdAndIsCurrentTrue(run.getMission().getId(), connection.getDevice().getId())
-                    .filter(assignment -> assignment.getDeviceRole() == DeviceRole.MAIN)
-                    .ifPresent(assignment -> {
-                        if (run.getStatus() == PreDeviceCheckStatus.CHECKING) {
-                            assignment.setStatus(MissionDeviceAssignmentStatus.PREFLIGHT_CHECKING);
-                            assignment.setCheckupStatus(MissionDeviceCheckStatus.CHECKING);
-                        } else if (run.getStatus() == PreDeviceCheckStatus.PASSED) {
-                            assignment.setStatus(MissionDeviceAssignmentStatus.READY_TO_FLY);
-                            assignment.setCheckupStatus(MissionDeviceCheckStatus.PASSED);
-                            assignment.setReplacementRequestedAt(null);
-                            assignment.setReplacementRequestReason(null);
-                            assignment.setReplacementRequestedBy(null);
-                        } else {
-                            assignment.setStatus(MissionDeviceAssignmentStatus.FAILED);
-                            assignment.setCheckupStatus(MissionDeviceCheckStatus.FAILED);
-                        }
-                    });
+        MissionDeviceAssignment assignment = run.getMissionDeviceAssignment();
+        if (assignment != null) {
+            if (run.getStatus() == PreDeviceCheckStatus.CHECKING) {
+                assignment.setStatus(MissionDeviceAssignmentStatus.PREFLIGHT_CHECKING);
+                assignment.setCheckupStatus(MissionDeviceCheckStatus.CHECKING);
+            } else if (run.getStatus() == PreDeviceCheckStatus.PASSED) {
+                assignment.setStatus(MissionDeviceAssignmentStatus.READY_TO_FLY);
+                assignment.setCheckupStatus(MissionDeviceCheckStatus.PASSED);
+                assignment.setReplacementRequestedAt(null);
+                assignment.setReplacementRequestReason(null);
+                assignment.setReplacementRequestedBy(null);
+            } else {
+                assignment.setStatus(MissionDeviceAssignmentStatus.FAILED);
+                assignment.setCheckupStatus(MissionDeviceCheckStatus.FAILED);
+            }
         }
     }
 
     private void evaluateAvailableEvidence(PersistedPreDeviceCheckItem item, PreDeviceCheckType definition,
-                                           Mission mission, DeviceConnection connection) {
+                                           Mission mission, MissionDeviceAssignment assignment) {
         if (definition.source() == PreflightCheckSource.MANUAL) {
             item.setStatus(PreDeviceItemStatus.PENDING);
             item.setMessage("Chờ người vận hành xác nhận");
@@ -446,14 +510,14 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
         }
         Instant now = Instant.now();
         item.setCheckedAt(now);
-        Device device = connection == null ? null : connection.getDevice();
-        DeviceTelemetry telemetry = connection == null ? null : telemetryRepository
-                .findTopByDeviceConnectionIdOrderByRecordedAtDesc(connection.getId()).orElse(null);
+        Device device = assignment == null ? null : assignment.getDevice();
+        DeviceTelemetry telemetry = assignment == null ? null : telemetryRepository
+                .findTopByMissionDeviceAssignmentIdOrderByRecordedAtDesc(assignment.getId()).orElse(null);
 
         switch (definition) {
             case AIRCRAFT_CONNECTION, MONITORING_CONNECTION -> {
-                if (connection == null || !Boolean.TRUE.equals(connection.getTelemetryActive())) {
-                    fail(item, "Không có kết nối giám sát đang hoạt động", "CONNECTION_UNAVAILABLE");
+                if (assignment == null) {
+                    fail(item, "Nhiệm vụ chưa được phân công thiết bị", "DEVICE_ASSIGNMENT_MISSING");
                 } else if (telemetry == null) {
                     unknown(item, "Chưa nhận được dữ liệu telemetry", "TELEMETRY_MISSING");
                 } else if (telemetry.getRecordedAt().isBefore(now.minusSeconds(10))) {
@@ -474,11 +538,17 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                     fail(item, "Không đạt: kết quả thời tiết không còn hợp lệ", "WEATHER_DATA_INVALID");
                 } else if (Boolean.TRUE.equals(weather.getSafeToFly())) {
                     pass(item, weather.getSummary(), "Gió " + weather.getWindSpeedMps() + " m/s; tầm nhìn " + weather.getVisibilityKm() + " km");
-                } else fail(item, weather.getSummary(), "WEATHER_UNSAFE");
+                } else {
+                    pass(item, "Cảnh báo thời tiết (không chặn luồng): " + weather.getSummary(), "Gió " + weather.getWindSpeedMps() + " m/s; tầm nhìn " + weather.getVisibilityKm() + " km");
+                }
             }
             case AIRSPACE_PERMISSION -> {
                 if (mission.getFlightPermit() != null
-                        && mission.getFlightPermit().getStatus() == FlightPermitStatus.APPROVED) pass(item, "Giấy phép bay đã được xác nhận", null);
+                        && mission.getFlightPermit().getStatus() == FlightPermitStatus.APPROVED
+                        && mission.getFlightPermit().getReusedFromMissionId() == null
+                        && !mission.getFlightPermit().isReplacementRequired()
+                        && mission.getFlightPermit().getDataUrl() != null
+                        && !mission.getFlightPermit().getDataUrl().isBlank()) pass(item, "Giấy phép bay đã được xác nhận", null);
                 else fail(item, "Giấy phép bay chưa được xác nhận", "FLIGHT_PERMISSION_REQUIRED");
             }
             case FLIGHT_ROUTE, FLIGHT_LIMITS, LANDING_DESTINATION -> {
@@ -528,10 +598,10 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
     private void evaluateManualBattery(PersistedPreDeviceCheckItem item, Device device, double percent) {
         item.setMeasuredValue(percent + "%");
         double threshold = batteryThreshold(device);
-        if (percent >= threshold) {
-            pass(item, "Mức pin nhập tay đáp ứng ngưỡng của thiết bị", item.getMeasuredValue());
+        if (percent > 90 && percent >= threshold) {
+            pass(item, "Mức pin trên 90% và đáp ứng ngưỡng của thiết bị", item.getMeasuredValue());
         } else {
-            fail(item, "Mức pin nhập tay thấp hơn ngưỡng vận hành", "BATTERY_BELOW_LIMIT");
+            fail(item, "Mức pin phải trên 90% và đáp ứng ngưỡng của thiết bị", "BATTERY_BELOW_LIMIT");
         }
     }
 

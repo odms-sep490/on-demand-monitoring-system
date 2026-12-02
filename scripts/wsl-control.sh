@@ -10,9 +10,11 @@ DRONE_ENV="${DRONE_ENV:-$HOME/drone-env}"
 mkdir -p "$DRONE_WORKDIR"
 cd "$DRONE_WORKDIR" || exit 1
 cp "$REPO_CONTROLLER/flight_controller.py" flight_controller.py
+cp "$REPO_CONTROLLER/flight_smoothing.py" flight_smoothing.py
 cp "$REPO_CONTROLLER/devicecheck_media_probe.py" devicecheck_media_probe.py
 cp "$REPO_CONTROLLER/media_uploader.py" media_uploader.py
 cp "$REPO_CONTROLLER/media_review.py" media_review.py
+cp "$REPO_CONTROLLER/fresh_frame_capture.py" fresh_frame_capture.py
 cp "$REPO_CONTROLLER/battery_simulator.py" battery_simulator.py
 cp "$REPO_CONTROLLER/geofence_monitor.py" geofence_monitor.py
 cp "$REPO_CONTROLLER/thermal_camera_gateway.py" thermal_camera_gateway.py
@@ -305,7 +307,7 @@ wait_for_mavsdk_system() {
     printf '%s\n' '[DIAG] MAVSDK is running and owns UDP 14030, but no valid PX4 HEARTBEAT was observed.' >&2
     print_server_log_tail
     print_port_diagnostics
-    printf '%s\n' '[ACTION] Verify PX4 remains running and its onboard MAVLink instance targets 127.0.0.1:14030.' >&2
+    printf '%s\n' '[ACTION] Verify PX4 remains running and its onboard MAVLink instance targets localhost:14030.' >&2
     return 1
 }
 

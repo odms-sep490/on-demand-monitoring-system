@@ -47,17 +47,19 @@ class CustomerMediaServiceTest {
         verifyNoInteractions(storage);
     }
     @Test void explicitDownloadChecksGateAndRetentionBeforeSigning() {
+        when(storage.inspect("bucket", "original")).thenReturn(
+                new IMediaObjectStorage.StoredObjectInfo(12L, "image/jpeg", Map.of()));
         when(storage.createPresignedDownloadUrl("bucket", "original", "image.jpg")).thenReturn("signed");
         when(storage.presignedUrlExpiresSeconds()).thenReturn(600L);
         var result = service.createOriginalDownload("a");
         assertThat(result.downloadUrl()).isEqualTo("signed");
         var ordered = inOrder(delivery, retention, storage);
-        ordered.verify(delivery).requireOriginalAccess("order");
+        ordered.verify(delivery).requireOriginalAccessForMedia("order", "a");
         ordered.verify(retention).requireAccessible(asset);
         ordered.verify(storage).createPresignedDownloadUrl("bucket", "original", "image.jpg");
     }
     @Test void unpaidOrUnacceptedDeliveryCannotIssueOriginal() {
-        doThrow(new ApiException(ErrorCode.FINAL_PAYMENT_REQUIRED)).when(delivery).requireOriginalAccess("order");
+        doThrow(new ApiException(ErrorCode.INVOICE_NOT_PAID)).when(delivery).requireOriginalAccessForMedia("order", "a");
         assertThatThrownBy(() -> service.createOriginalDownload("a")).isInstanceOf(ApiException.class);
         verifyNoInteractions(storage);
     }
@@ -69,7 +71,7 @@ class CustomerMediaServiceTest {
     @Test void reserveMediaCannotIssueOriginal() {
         when(delivery.publishedMediaAssetIds(List.of("m"))).thenReturn(Set.of());
         assertThatThrownBy(() -> service.createOriginalDownload("a")).isInstanceOf(ApiException.class);
-        verify(delivery, never()).requireOriginalAccess(anyString());
+        verify(delivery, never()).requireOriginalAccessForMedia(anyString(), anyString());
         verifyNoInteractions(storage);
     }
     @Test void OtherCustomersCannotIssueOriginal() {
@@ -80,7 +82,7 @@ class CustomerMediaServiceTest {
 
     private CustomerMediaServiceImpl fallbackService() {
         var display = new MediaDerivativeService(media, storage,
-                mock(org.springframework.transaction.PlatformTransactionManager.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class), mock(com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox.class));
         var result = new CustomerMediaServiceImpl(access, media, storage, display,
                 org.mapstruct.factory.Mappers.getMapper(MediaWorkflowMapper.class), retention);
         ReflectionTestUtils.setField(result, "deliveryWorkflow", delivery);
@@ -89,14 +91,13 @@ class CustomerMediaServiceTest {
         return result;
     }
 
-    @Test void publishedFailedImageIsViewableBeforeAcceptanceButDownloadActionRemainsLocked() {
-        var fallback = fallbackService();
-        when(storage.createPresignedGetUrl("bucket", "original")).thenReturn("original-view");
-        var result = fallback.getAvailable("a");
-        assertThat(result.getThumbnailUrl()).isEqualTo("original-view");
-        assertThat(result.getPreviewUrl()).isEqualTo("original-view");
+    @Test void publishedFailedImageDoesNotExposeOriginalThroughDisplayFields() {
+        var result = fallbackService().getAvailable("a");
+        assertThat(result.getThumbnailUrl()).isNull();
+        assertThat(result.getPreviewUrl()).isNull();
         assertThat(result.getDownloadUrl()).isNull();
         assertThat(result.isCanDownloadOriginal()).isFalse();
+        verifyNoInteractions(storage);
     }
 
     @Test void unpublishedFallbackCannotBeSigned() {
@@ -120,17 +121,13 @@ class CustomerMediaServiceTest {
         verifyNoInteractions(storage);
     }
 
-    @Test void refreshesOriginalViewingUrlWithoutUnlockingOfficialDownload() {
+    @Test void failedPreviewRefreshNeverFallsBackToOriginalEvenWhenDownloadCouldBeAuthorized() {
         asset.setStorageProvider("S3");
         asset.setDerivativeStatus(com.ondemandmonitoring.media.enums.MediaDerivativeStatus.FAILED);
-        when(storage.createPresignedGetUrl("bucket", "original")).thenReturn("fresh-view");
-        var result = service.createViewingFallback("a");
-        assertThat(result.viewUrl()).isEqualTo("fresh-view");
-        var ordered = inOrder(retention, storage);
-        ordered.verify(retention).requireAccessible(asset);
-        ordered.verify(storage).inspect("bucket", "original");
-        ordered.verify(storage).createPresignedGetUrl("bucket", "original");
-        verify(delivery, never()).requireOriginalAccess(anyString());
+        assertThatThrownBy(() -> service.createViewingFallback("a"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("Bản xem trước chưa khả dụng");
+        verifyNoInteractions(storage);
+        verify(delivery, never()).requireOriginalAccessForMedia(anyString(), anyString());
     }
 
     @Test void viewingRefreshUsesReadyDerivativeInsteadOfExposingOriginal() {
@@ -173,23 +170,15 @@ class CustomerMediaServiceTest {
         verify(storage, never()).createPresignedGetUrl("bucket", "original");
     }
 
-    @Test void viewingRefreshUsesOriginalOnlyWhenNoReadyDerivativeObjectCanBeFound() {
-        asset.setType("IMAGE");
+    @Test void missingReadyDerivativeCannotExposeOriginal() {
         asset.setDerivativeStatus(com.ondemandmonitoring.media.enums.MediaDerivativeStatus.READY);
-        asset.setPreviewKey("derived/missing-preview.jpg");
         when(derivatives.viewingDerivativeKeys(asset)).thenReturn(List.of("derived/missing-preview.jpg"));
         when(storage.inspect("bucket", "derived/missing-preview.jpg")).thenThrow(
                 software.amazon.awssdk.services.s3.model.S3Exception.builder().statusCode(404).build());
-        when(storage.inspect("bucket", "original")).thenReturn(
-                new IMediaObjectStorage.StoredObjectInfo(120_000L, "image/jpeg", Map.of()));
-        when(storage.createPresignedGetUrl("bucket", "original")).thenReturn("original-fallback");
-
-        var result = service.createViewingFallback("a");
-
-        assertThat(result.viewUrl()).isEqualTo("original-fallback");
-        assertThat(result.fileSize()).isEqualTo(120_000L);
-        verify(storage).inspect("bucket", "derived/missing-preview.jpg");
-        verify(storage).inspect("bucket", "original");
+        assertThatThrownBy(() -> service.createViewingFallback("a"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("Bản xem trước chưa khả dụng");
+        verify(storage, never()).inspect("bucket", "original");
+        verify(storage, never()).createPresignedGetUrl(anyString(), anyString());
     }
 
     @Test void viewingRefreshDoesNotExposeOriginalWhileFirstDerivativeAttemptIsPending() {
@@ -240,13 +229,11 @@ class CustomerMediaServiceTest {
         verify(storage, never()).createPresignedDownloadUrl(anyString(), anyString(), anyString());
     }
 
-    @Test void viewingRefreshHandlesLegacyMissingSize() {
+    @Test void legacyMissingSizeDoesNotUnlockOriginalRecovery() {
         asset.setStorageProvider("S3"); asset.setFileSize(null);
         asset.setDerivativeStatus(com.ondemandmonitoring.media.enums.MediaDerivativeStatus.FAILED);
-        assertThat(service.createViewingFallback("a").fileSize()).isZero();
-        when(storage.inspect("bucket", "original")).thenReturn(
-                new IMediaObjectStorage.StoredObjectInfo(40_000_000L, "image/jpeg", java.util.Map.of()));
-        assertThat(service.createViewingFallback("a").fileSize()).isEqualTo(40_000_000L);
+        assertThatThrownBy(() -> service.createViewingFallback("a")).isInstanceOf(ApiException.class);
+        verifyNoInteractions(storage);
     }
 
     @Test void transientDerivativeStorageFailureDoesNotExposeOriginal() {
@@ -255,9 +242,41 @@ class CustomerMediaServiceTest {
         when(storage.inspect("bucket", "derived/preview.jpg")).thenThrow(
                 software.amazon.awssdk.services.s3.model.S3Exception.builder().statusCode(503).build());
         assertThatThrownBy(() -> service.createViewingFallback("a"))
-                .isInstanceOf(software.amazon.awssdk.services.s3.model.S3Exception.class);
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
         verify(storage, never()).inspect("bucket", "original");
         verify(storage, never()).createPresignedGetUrl(anyString(), anyString());
+    }
+
+    @Test void forbiddenPreviewStorageBecomesASafeServiceUnavailableError() {
+        when(derivatives.viewingDerivativeKeys(asset)).thenReturn(List.of("derived/preview.jpg"));
+        when(storage.inspect("bucket", "derived/preview.jpg")).thenThrow(
+                software.amazon.awssdk.services.s3.model.S3Exception.builder()
+                        .statusCode(403).message("private bucket details").build());
+        assertThatThrownBy(() -> service.createViewingFallback("a"))
+                .isInstanceOfSatisfying(ApiException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+                    assertThat(failure.getStatus().value()).isEqualTo(503);
+                    assertThat(failure.getMessage()).doesNotContain("private bucket details");
+                });
+        verify(storage, never()).createPresignedGetUrl(anyString(), anyString());
+        verify(storage, never()).inspect("bucket", "original");
+    }
+
+    @Test void networkAndSigningFailuresUseTheSameSafeError() {
+        when(derivatives.viewingDerivativeKeys(asset)).thenReturn(List.of("derived/preview.jpg"));
+        when(storage.inspect("bucket", "derived/preview.jpg")).thenThrow(
+                software.amazon.awssdk.core.exception.SdkClientException.create("private connection details"));
+        assertThatThrownBy(() -> service.createViewingFallback("a"))
+                .isInstanceOf(ApiException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
+        doReturn(new IMediaObjectStorage.StoredObjectInfo(100L, "image/jpeg", Map.of()))
+                .when(storage).inspect("bucket", "derived/preview.jpg");
+        when(storage.createPresignedGetUrl("bucket", "derived/preview.jpg")).thenThrow(
+                software.amazon.awssdk.core.exception.SdkClientException.create("private credentials details"));
+        assertThatThrownBy(() -> service.createViewingFallback("a"))
+                .isInstanceOf(ApiException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.MEDIA_STORAGE_UNAVAILABLE);
     }
 
     @Test void refreshStillRejectsReserveAndOtherCustomers() {

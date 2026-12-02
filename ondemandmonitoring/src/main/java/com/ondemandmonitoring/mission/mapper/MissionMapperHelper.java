@@ -13,6 +13,7 @@ import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentReposito
 import com.ondemandmonitoring.mission.repository.MissionPlanRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
 import com.ondemandmonitoring.order.domain.OrderDeliverable;
+import com.ondemandmonitoring.order.util.GeoReader;
 import com.ondemandmonitoring.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.mapstruct.Named;
@@ -72,6 +73,14 @@ public class MissionMapperHelper {
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
+    }
+
+    @Named("missionCoverageArea")
+    public Map<String, Object> getCoverageArea(Mission mission) {
+        if (mission == null || mission.getOrder() == null) {
+            return null;
+        }
+        return GeoReader.toCoverageArea(mission.getOrder().getTargetArea());
     }
 
     @Named("missionMediaType")
@@ -176,8 +185,13 @@ public class MissionMapperHelper {
         var assignments = mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING
                 ? allAssignments
                 : allAssignments.stream()
-                        .filter(assignment -> Boolean.TRUE.equals(assignment.getIsCurrent())
+                        .filter(assignment -> (Boolean.TRUE.equals(assignment.getIsCurrent())
                                 && assignment.getReleasedAt() == null)
+                                || ((mission.getCompletedAt() != null
+                                    || mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.COMPLETED)
+                                    && "MISSION_COMPLETE".equals(assignment.getReleaseReason()))
+                                || (mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.FAILED
+                                    && "MISSION_FAILED".equals(assignment.getReleaseReason())))
                         .sorted(Comparator.comparing(MissionDeviceAssignment::getCreatedAt,
                                 Comparator.nullsLast(Comparator.reverseOrder())))
                         .toList();
@@ -185,7 +199,8 @@ public class MissionMapperHelper {
                 .sorted(Comparator.comparing(MissionDeviceAssignment::getDeviceRole,
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .map(assignment -> missionDeviceAssignmentMapper.toResponse(assignment).toBuilder()
-                        .replacementCompleted(completedReplacementIds.contains(assignment.getId()))
+                        .replacementCompleted(assignment.getReplacementRequestedAt() == null
+                                && completedReplacementIds.contains(assignment.getId()))
                         .build())
                 .toList();
     }

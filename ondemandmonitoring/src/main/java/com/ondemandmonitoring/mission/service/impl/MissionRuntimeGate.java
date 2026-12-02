@@ -6,6 +6,11 @@ import com.ondemandmonitoring.mission.domain.Mission;
 /** Structural metadata gate; runtime callers must additionally verify Assignment/Execution integrity. */
 public final class MissionRuntimeGate {
     private MissionRuntimeGate() {}
+    /** Draft resource assignments do not publish a Mission to its crew. */
+    public static boolean isVisibleToStaff(Mission mission) {
+        return mission.getStatus() != com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING
+                && isStructurallyFinalized(mission);
+    }
     public static boolean isStructurallyFinalized(Mission mission) {
         return mission.getOrder() != null
                 && mission.getOrder().getExecutionPlan().getStatus()
@@ -22,15 +27,4 @@ public final class MissionRuntimeGate {
             throw new ApiException(com.ondemandmonitoring.common.exception.ErrorCode.MISSION_CANCELLATION_NOT_ALLOWED);
     }
 
-    public static void requireSessionAllowed(Mission mission) {
-        if (mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.CANCELLED
-                || mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.FAILED
-                || mission.getActualEndAt() != null
-                || mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.AWAITING_REVIEW
-                || mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_REVIEW
-                || mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.COMPLETED) {
-            throw new ApiException(com.ondemandmonitoring.common.exception.ErrorCode.MISSION_STATUS_INVALID,
-                    "Mission is already closed and cannot open a device session");
-        }
-    }
 }

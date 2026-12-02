@@ -1,7 +1,10 @@
 package com.ondemandmonitoring.mission.service.impl;
 
 import com.ondemandmonitoring.common.exception.*;
+import com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy;
+import com.ondemandmonitoring.ai.client.ChecklistImageVisionClient;
 import com.ondemandmonitoring.media.domain.*;
+import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
@@ -19,6 +22,7 @@ import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
     private final MissionRepository missions;
+    @Autowired private com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard inspectionMutation;
     private final MissionChecklistExecutionRepository executions;
     private final MissionChecklistEvidenceRepository evidence;
     private final MediaAssetRepository media;
@@ -40,7 +45,8 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
     private final MediaDerivativeService derivatives;
     private final com.ondemandmonitoring.order.repository.OrderRepository orders;
     private final com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private final ChecklistDeliverySuggestionPolicy deliverySuggestions;
+    @Autowired(required = false)
     private com.ondemandmonitoring.media.service.IMediaOrphanCleanupService orphanCleanup;
 
     /** Replace this execution's customer selection; unselected attachments remain staff reserve evidence. */
@@ -48,110 +54,294 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
     @Transactional
     public List<ChecklistEvidenceResponse> selectForCustomer(String missionId, String executionId,
             ChecklistCustomerSelectionRequest request) {
-        // Publication holds the same aggregate locks in this order.
-        String orderId = missions.findOrderIdByMissionId(missionId)
-                .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
+        if (request == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
+        return applyCustomerAllocation(missionId, new MissionCustomerAllocationRequest(List.of(
+                new MissionCustomerAllocationRequest.Selection(executionId, request.expectedVersion(), request.evidenceIds())), request.confirmSurplus()));
+    }
+
+    @Override
+    @Transactional
+    public List<ChecklistEvidenceResponse> applyCustomerAllocation(String missionId, MissionCustomerAllocationRequest request) {
+        // All selection writers and publication serialize on the same Order -> Mission locks.
+        String orderId=missions.findOrderIdByMissionId(missionId).orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
-        Mission mission = mission(missionId, true);
+        Mission mission=mission(missionId,true);
         if (!orderId.equals(mission.getOrder().getId())) throw new ApiException(ErrorCode.CONCURRENT_UPDATE);
-        if (!authorization.canSelectCustomerEvidence(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
-        boolean approvedCorrection = editableSelection(missionId);
-        if (request == null || request.expectedVersion() == null || request.expectedVersion() < 0
-                || request.evidenceIds() == null || request.evidenceIds().size() > 1000
-                || request.evidenceIds().stream().anyMatch(id -> id == null || id.isBlank()))
+        boolean approvedCorrection=requireEditableSelection(missionId);
+        if (request==null || request.selections()==null || request.selections().isEmpty() || request.selections().size()>500)
             throw new ApiException(ErrorCode.INVALID_REQUEST);
-        if (new HashSet<>(request.evidenceIds()).size() != request.evidenceIds().size())
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Duplicate evidence IDs are not allowed");
-        var locked = executions.findByIdForUpdate(executionId)
-                .orElseThrow(() -> new ApiException(ErrorCode.CHECKLIST_EXECUTION_NOT_FOUND));
-        // Reuse the same assignment/order integrity validation as attachment mutations.
-        MissionChecklistExecution execution = validateExecution(mission, locked);
-        version(execution, request.expectedVersion());
-        var applicable = active(missionId).stream()
-                .filter(link -> link.getDetachedAt() == null && executionId.equals(link.getMissionChecklistExecution().getId())).toList();
-        var requested = new HashSet<>(request.evidenceIds());
-        var selected = applicable.stream().filter(link -> requested.contains(link.getId())).toList();
-        if (selected.size() != requested.size())
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Evidence must be active and belong to this mission and execution");
+        Map<String, Set<String>> requested=new LinkedHashMap<>();
+        Map<String,MissionChecklistExecution> targets=new LinkedHashMap<>();
+        var all=active(missionId);
+        for (var next:request.selections()) {
+            if (next==null || next.executionId()==null || next.executionId().isBlank() || next.expectedVersion()==null || next.expectedVersion()<0
+                    || next.evidenceIds()==null || next.evidenceIds().size()>1000 || next.evidenceIds().stream().anyMatch(id -> id==null || id.isBlank())
+                    || new HashSet<>(next.evidenceIds()).size()!=next.evidenceIds().size() || requested.containsKey(next.executionId()))
+                throw new ApiException(ErrorCode.INVALID_REQUEST);
+            var execution=validateExecution(mission,executions.findByIdForUpdate(next.executionId()).orElseThrow(() -> new ApiException(ErrorCode.CHECKLIST_EXECUTION_NOT_FOUND)));
+            version(execution,next.expectedVersion()); requireCompliantSelection(execution);
+            var applicable=all.stream().filter(e -> execution.getId().equals(e.getMissionChecklistExecution().getId())).toList();
+            Set<String> ids=new HashSet<>(next.evidenceIds());
+            var selected=applicable.stream().filter(e -> ids.contains(e.getId())).toList();
+            if (selected.size()!=ids.size()) throw new ApiException(ErrorCode.INVALID_REQUEST,"Evidence must be active and belong to this mission and execution");
+            var item=execution.getOrderChecklistItem();
+            for (var link:selected.stream().sorted(Comparator.comparing(e -> e.getMediaAsset().getId())).toList()) {
+                var asset=media.findByIdForUpdate(link.getMediaAsset().getId()).orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
+                if (!eligibleForSelection(missionId,selectionType(item),asset)) throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE);
+            }
+            if (approvedCorrection && !evidenceRequirementsSatisfied(execution,selected,true))
+                throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,"An approved mission must retain a complete customer selection satisfying its saved evidence policy");
+            boolean surplus=item.getEvidencePolicyVersion()==3
+                    ? selected.stream().filter(e -> "IMAGE".equals(e.getMediaAsset().getType())).count()>item.getMinimumImageCount()
+                        || selected.stream().filter(e -> "VIDEO".equals(e.getMediaAsset().getType())).count()>item.getMinimumVideoCount()
+                    : selected.size()>item.getMinimumEvidenceCount();
+            if (surplus && !request.confirmSurplus()) throw new ApiException(ErrorCode.DELIVERY_SURPLUS_CONFIRMATION_REQUIRED);
+            requested.put(execution.getId(),ids); targets.put(execution.getId(),execution);
+        }
+        Set<String> unique=new HashSet<>();
+        for (var link:all) {
+            String executionId=link.getMissionChecklistExecution().getId();
+            boolean selected=requested.containsKey(executionId) ? requested.get(executionId).contains(link.getId()) : link.isSelectedForCustomer();
+            if (selected && !unique.add(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset())))
+                throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
+        }
+        // No entity is changed until every version, permission, quota and uniqueness check succeeds.
+        Instant now=Instant.now(); Set<String> changed=new HashSet<>();
+        for (var link:all) {
+            String executionId=link.getMissionChecklistExecution().getId();
+            if (!requested.containsKey(executionId)) continue;
+            boolean selected=requested.get(executionId).contains(link.getId());
+            if (selected==link.isSelectedForCustomer()) continue;
+            link.setSelectedForCustomer(selected); link.setSelectedBy(selected?currentUser.getCurrentUserId():null);
+            link.setSelectedAt(selected?now:null); changed.add(executionId);
+        }
+        if (!changed.isEmpty()) {
+            evidence.saveAllAndFlush(all);
+            changed.stream().sorted().forEach(id -> touch(targets.get(id),false));
+        }
+        return all.stream().filter(e -> requested.containsKey(e.getMissionChecklistExecution().getId())).map(this::toResponse).toList();
+    }
+
+    @Override
+    public MissionCustomerAllocationResponse getCustomerAllocation(String missionId) {
+        var mission=mission(missionId,false); requireEditableSelection(missionId);
+        var rows=executions.findOrderedByMissionId(missionId);
+        if (rows.isEmpty()) throw new ApiException(ErrorCode.CHECKLIST_NOT_READY);
+        rows.forEach(row -> { validateExecution(mission,row); requireCompliantSelection(row); });
+        var links=active(missionId);
+        Map<String,List<MissionChecklistEvidence>> candidates=new LinkedHashMap<>();
+        Map<String,List<DeliveryMediaQuantityPolicy.File>> bundles=new LinkedHashMap<>();
+        for (var row:rows) {
+            var eligible=links.stream().filter(e -> row.getId().equals(e.getMissionChecklistExecution().getId())
+                    && eligibleForSelection(missionId,selectionType(row.getOrderChecklistItem()),e.getMediaAsset()))
+                    .sorted(Comparator.comparing(MissionChecklistEvidence::isSelectedForCustomer).reversed().thenComparing(MissionChecklistEvidence::getId)).toList();
+            candidates.put(row.getId(),eligible);
+            bundles.put(row.getOrderChecklistItemId(),eligible.stream().map(e -> DeliveryMediaQuantityPolicy.file(e.getMediaAsset())).toList());
+        }
+        var context=new DeliveryMediaQuantityPolicy.Context(rows.stream().map(e -> DeliveryMediaQuantityPolicy.requirement(e.getOrderChecklistItem())).toList(),Map.of(),0,0);
+        var allocated=DeliveryMediaQuantityPolicy.allocate(context,bundles);
+        var selections=rows.stream().map(row -> new MissionCustomerAllocationRequest.Selection(row.getId(),row.getVersion(),
+                allocated.get(row.getOrderChecklistItemId()).stream().map(file -> candidates.get(row.getId()).stream()
+                        .filter(e -> DeliveryMediaQuantityPolicy.contentKey(e.getMediaAsset()).equals(file.key())).findFirst().orElseThrow().getId()).toList())).toList();
+        return new MissionCustomerAllocationResponse(selections,DeliveryMediaQuantityPolicy.evaluate(context,allocated));
+    }
+
+    @Override
+    public ChecklistDeliverySuggestionResponse getDeliverySuggestion(String missionId, String executionId) {
+        Mission mission = mission(missionId, false);
+        requireEditableSelection(missionId);
+        var execution = execution(mission, executionId);
+        requireCompliantSelection(execution);
         var item = execution.getOrderChecklistItem();
-        var type = item.getEvidencePolicyVersion() == 1 ? RequiredEvidenceType.IMAGE_OR_VIDEO : item.getRequiredEvidenceType();
-        // Lock media in stable order before validating its current approval and storage state.
-        for (var link : selected.stream().sorted(Comparator.comparing(e -> e.getMediaAsset().getId())).toList()) {
-            var asset = media.findByIdForUpdate(link.getMediaAsset().getId())
-                    .orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
-            if (!missionId.equals(asset.getMissionId()) || !policy.mediaTypeMatches(type, asset.getType())
-                    || policy.ineligibilityReason(asset, true) != null)
-                throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE,
-                        "Only validated, approved evidence of the saved checklist type can be selected");
-        }
-        if (approvedCorrection && !evidenceRequirementsSatisfied(execution, selected, true))
+        var type = selectionType(item);
+        var applicable = activeForExecution(missionId, executionId);
+        var images = applicable.stream()
+                .filter(link -> "IMAGE".equals(link.getMediaAsset().getType()))
+                .filter(link -> eligibleForSelection(missionId, type, link.getMediaAsset()))
+                .toList();
+        Set<String> occupied=active(missionId).stream().filter(e -> e.isSelectedForCustomer() && !executionId.equals(e.getMissionChecklistExecution().getId()))
+                .map(e -> DeliveryMediaQuantityPolicy.contentKey(e.getMediaAsset())).collect(java.util.stream.Collectors.toSet());
+        images=images.stream().filter(e -> !occupied.contains(DeliveryMediaQuantityPolicy.contentKey(e.getMediaAsset()))).toList();
+        var suggestion = deliverySuggestions.suggest(execution, images, requiredSuggestionImages(execution, type, applicable));
+        return suggestion.withContentAssessmentAvailable(
+                !ChecklistImageRubrics.forChecklist(item).isEmpty()
+                && images.stream().map(MissionChecklistEvidence::getMediaAsset).anyMatch(ChecklistEvidenceServiceImpl::hasAssessmentPreview));
+    }
+
+    @Override
+    public ChecklistImageAssessmentTarget resolveContentAssessment(String missionId, String executionId,
+            String evidenceId, ChecklistImageContentAssessmentRequest request) {
+        var mission = mission(missionId, false);
+        requireEditableSelection(missionId);
+        var execution = execution(mission, executionId);
+        version(execution, request.expectedVersion());
+        requireCompliantSelection(execution);
+        var link = evidence.findById(evidenceId)
+                .filter(candidate -> candidate.getDetachedAt() == null && missionId.equals(candidate.getMissionId())
+                        && executionId.equals(candidate.getMissionChecklistExecution().getId()))
+                .orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
+
+        var item = execution.getOrderChecklistItem();
+        var asset = link.getMediaAsset();
+        if (!"IMAGE".equals(asset.getType()) || !eligibleForSelection(missionId, selectionType(item), asset))
+            throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE);
+        var criteria = ChecklistImageRubrics.forChecklist(item);
+        if (!ChecklistImageRubrics.enabled(item))
+            throw new ApiException(ErrorCode.CHECKLIST_IMAGE_ASSESSMENT_DISABLED);
+        if (criteria.isEmpty())
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "This checklist does not have a visual assessment rubric");
+        if (!hasAssessmentPreview(asset))
+            throw new ApiException(ErrorCode.MEDIA_DERIVATIVE_UNAVAILABLE);
+        return new ChecklistImageAssessmentTarget(execution.getVersion(), link.getId(), asset.getS3Bucket(),
+                asset.getPreviewKey(), criteria, assessmentContext(item));
+    }
+
+    private static ChecklistImageVisionClient.ChecklistContext assessmentContext(OrderChecklistItem item) {
+        var outputs = item.getExpectedOutputsSnapshot();
+        return new ChecklistImageVisionClient.ChecklistContext(
+                item.getContent(), item.getDescriptionSnapshot(), outputs == null ? List.of() : List.copyOf(outputs));
+    }
+
+    private static boolean hasAssessmentPreview(MediaAsset asset) {
+        String preview = asset.getPreviewKey();
+        Long size = asset.getPreviewSizeBytes();
+        return asset.getDerivativeStatus() == MediaDerivativeStatus.READY
+                && asset.getS3Bucket() != null && !asset.getS3Bucket().isBlank()
+                && preview != null && !preview.isBlank() && !preview.equals(asset.getS3Key())
+                && (size == null || size > 0 && size <= ChecklistImageVisionClient.MAX_JPEG_BYTES);
+    }
+
+    private int requiredSuggestionImages(MissionChecklistExecution execution, RequiredEvidenceType type,
+            List<MissionChecklistEvidence> applicable) {
+        var item = execution.getOrderChecklistItem();
+        if (!policy.mediaTypeMatches(type, "IMAGE")) return 0;
+        if (item.getEvidencePolicyVersion() == 3) return Math.max(0, item.getMinimumImageCount());
+        int savedMinimum = item.getMinimumEvidenceCount();
+        int minimum = switch (item.getEvidencePolicyVersion()) {
+            case 1 -> savedMinimum == 1 ? 1 : 0;
+            case 2 -> savedMinimum >= 1 && savedMinimum <= 50 ? savedMinimum : 0;
+            default -> 0;
+        };
+        if (minimum == 0 || type == RequiredEvidenceType.IMAGE) return minimum;
+        int selectedVideos = policy.eligibleDistinctCount(
+                applicable.stream().filter(MissionChecklistEvidence::isSelectedForCustomer).toList(),
+                execution.getId(), RequiredEvidenceType.VIDEO, true);
+        return Math.max(type == RequiredEvidenceType.IMAGE_AND_VIDEO ? 1 : 0, minimum - selectedVideos);
+    }
+
+    private List<MissionChecklistEvidence> activeForExecution(String missionId, String executionId) {
+        return active(missionId).stream()
+                .filter(link -> link.getDetachedAt() == null && executionId.equals(link.getMissionChecklistExecution().getId()))
+                .toList();
+    }
+
+    private static RequiredEvidenceType selectionType(OrderChecklistItem item) {
+        return item.getEvidencePolicyVersion() == 1 ? RequiredEvidenceType.IMAGE_OR_VIDEO : item.getRequiredEvidenceType();
+    }
+
+    private boolean eligibleForSelection(String missionId, RequiredEvidenceType type, MediaAsset asset) {
+        return missionId.equals(asset.getMissionId())
+                && policy.mediaTypeMatches(type, asset.getType()) && policy.ineligibilityReason(asset, true) == null;
+    }
+
+    private static void requireCompliantSelection(MissionChecklistExecution execution) {
+        if (execution.getAssessmentStatus() != ChecklistAssessmentStatus.COMPLIANT)
             throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
-                    "An approved mission must retain a complete customer selection satisfying its saved evidence policy");
-        // Surplus uses actual selected rows; identical content cannot evade confirmation or inflate minima.
-        boolean surplus;
-        if (item.getEvidencePolicyVersion() == 3) {
-            long images = selected.stream().filter(e -> "IMAGE".equals(e.getMediaAsset().getType())).count();
-            long videos = selected.stream().filter(e -> "VIDEO".equals(e.getMediaAsset().getType())).count();
-            surplus = images > item.getMinimumImageCount() || videos > item.getMinimumVideoCount();
-        } else surplus = selected.size() > item.getMinimumEvidenceCount();
-        if (surplus && !request.confirmSurplus()) throw new ApiException(ErrorCode.DELIVERY_SURPLUS_CONFIRMATION_REQUIRED);
-        boolean changed = false;
-        Instant now = Instant.now();
-        for (var link : applicable) {
-            boolean next = requested.contains(link.getId());
-            if (next == link.isSelectedForCustomer()) continue;
-            link.setSelectedForCustomer(next);
-            link.setSelectedBy(next ? currentUser.getCurrentUserId() : null);
-            link.setSelectedAt(next ? now : null);
-            changed = true;
-        }
-        if (changed) {
-            evidence.saveAllAndFlush(applicable);
-            touch(execution, false);
-        }
-        return applicable.stream().map(this::toResponse).toList();
+                    "Only a compliant checklist can select evidence for Customer delivery");
     }
 
     @Override
     @Transactional
     public List<ChecklistEvidenceResponse> attach(String missionId, BatchChecklistEvidenceRequest request) {
+        Mission mission = requireAttachPermission(missionId);
+        if (request == null || request.mediaId() == null || request.mediaId().isBlank()
+                || request.targets() == null || request.targets().size() != 1)
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+        var target = request.targets().getFirst();
+        if (target == null || invalidExecution(target.executionId(), target.expectedVersion()))
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+
+        var asset = attachableMedia(missionId, request.mediaId());
+        var execution = editableExecution(mission, target.executionId());
+        requireMatchingType(execution, asset);
+        var existing = evidence.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull(missionId, asset.getId());
+        if (!existing.isEmpty()) {
+            var sameTarget = existing.stream()
+                    .filter(link -> execution.getId().equals(link.getMissionChecklistExecution().getId()))
+                    .findFirst().orElseThrow(() -> new ApiException(ErrorCode.EVIDENCE_ALREADY_ATTACHED));
+            return List.of(toResponse(sameTarget));
+        }
+        version(execution, target.expectedVersion());
+        if (orphanCleanup != null) orphanCleanup.cancel(asset.getId());
+        return List.of(toResponse(attachLink(execution, asset, trimmed(request.note()))));
+    }
+
+    @Override
+    @Transactional
+    public void transfer(String missionId, TransferChecklistEvidenceRequest request) {
+        Mission mission = requireAttachPermission(missionId);
+        if (!authorization.canDetachChecklistEvidence(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
+        if (request == null || request.mediaId() == null || request.mediaId().isBlank()
+                || invalidExecution(request.sourceExecutionId(), request.sourceExpectedVersion())
+                || invalidExecution(request.targetExecutionId(), request.targetExpectedVersion())
+                || request.sourceExecutionId().equals(request.targetExecutionId()))
+            throw new ApiException(ErrorCode.INVALID_REQUEST);
+
+        var asset = attachableMedia(missionId, request.mediaId());
+        var source = editableExecution(mission, request.sourceExecutionId());
+        var target = editableExecution(mission, request.targetExecutionId());
+        version(source, request.sourceExpectedVersion());
+        version(target, request.targetExpectedVersion());
+        requireMatchingType(target, asset);
+        var owners = evidence.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull(missionId, asset.getId());
+        if (owners.size() > 1) throw new ApiException(ErrorCode.EVIDENCE_ALREADY_ATTACHED);
+        var link = owners.stream().filter(e -> source.getId().equals(e.getMissionChecklistExecution().getId())).findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.EVIDENCE_NOT_FOUND));
+        detachLink(source, link, "Transferred to " + target.getId());
+        attachLink(target, asset, null);
+    }
+
+    private boolean invalidExecution(String id, Long expectedVersion) {
+        return id == null || id.isBlank() || expectedVersion == null || expectedVersion < 0;
+    }
+
+    private Mission requireAttachPermission(String missionId) {
         Mission mission = mission(missionId, true);
         if (!authorization.canViewMission(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
         editable(missionId);
         if (!authorization.canAttachChecklistEvidence(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
-        if (request == null || request.mediaId() == null || request.mediaId().isBlank() || request.targets() == null
-                || request.targets().isEmpty() || request.targets().size() > 100
-                || request.targets().stream().anyMatch(t -> t == null || t.executionId() == null || t.executionId().isBlank()
-                        || t.expectedVersion() == null || t.expectedVersion() < 0))
-            throw new ApiException(ErrorCode.INVALID_REQUEST);
-        MediaAsset asset = media.findByIdForUpdate(request.mediaId()).orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
+        return mission;
+    }
+
+    private MissionChecklistExecution editableExecution(Mission mission, String id) {
+        var execution = execution(mission, id);
+        inspectionMutation.requireDossierEditable(mission.getId(), id);
+        return execution;
+    }
+
+    private MediaAsset attachableMedia(String missionId, String id) {
+        var asset = media.findByIdForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
         if (!missionId.equals(asset.getMissionId())) throw new ApiException(ErrorCode.ACCESS_DENIED);
         if (!policy.attachable(asset)) throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE, policy.ineligibilityReason(asset, false));
-        if (orphanCleanup != null) orphanCleanup.cancel(asset.getId());
-        var response = new ArrayList<ChecklistEvidenceResponse>();
-        var seen = new HashSet<String>();
-        // Mission lock serializes all same-mission commands; the SQL partial index remains the final boundary.
-        for (var target : request.targets().stream().sorted(Comparator.comparing(BatchChecklistEvidenceRequest.Target::executionId)).toList()) {
-            if (!seen.add(target.executionId())) throw new ApiException(ErrorCode.INVALID_REQUEST, "Duplicate execution target");
-            MissionChecklistExecution execution = execution(mission, target.executionId());
-            var requiredType = execution.getOrderChecklistItem().getEvidencePolicyVersion() == 1
-                    ? RequiredEvidenceType.IMAGE_OR_VIDEO : execution.getOrderChecklistItem().getRequiredEvidenceType();
-            if (!policy.mediaTypeMatches(requiredType, asset.getType())) {
-                throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE,
-                        "Checklist item '" + execution.getOrderChecklistItem().getContent() + "' requires " + requiredType
-                                + " evidence; media type " + asset.getType() + " does not qualify");
-            }
-            var existing = evidence.findByMissionChecklistExecution_IdAndMediaAsset_IdAndDetachedAtIsNull(execution.getId(), asset.getId());
-            if (existing.isPresent()) { response.add(toResponse(existing.get())); continue; }
-            version(execution, target.expectedVersion());
-            var link = new MissionChecklistEvidence();
-            link.setMissionId(missionId); link.setMissionChecklistExecution(execution); link.setMediaAsset(asset);
-            link.setAttachedBy(currentUser.getCurrentUserId()); link.setAttachedAt(Instant.now());
-            link.setNote(trimmed(request.note()));
-            response.add(toResponse(evidence.saveAndFlush(link)));
-            touch(execution);
-        }
-        return response;
+        return asset;
+    }
+
+    private void requireMatchingType(MissionChecklistExecution execution, MediaAsset asset) {
+        var item = execution.getOrderChecklistItem();
+        var requiredType = item.getEvidencePolicyVersion() == 1 ? RequiredEvidenceType.IMAGE_OR_VIDEO : item.getRequiredEvidenceType();
+        if (!policy.mediaTypeMatches(requiredType, asset.getType()))
+            throw new ApiException(ErrorCode.EVIDENCE_NOT_ELIGIBLE, "Checklist item '" + item.getContent() + "' requires "
+                    + requiredType + " evidence; media type " + asset.getType() + " does not qualify");
+    }
+
+    private MissionChecklistEvidence attachLink(MissionChecklistExecution execution, MediaAsset asset, String note) {
+        var link = new MissionChecklistEvidence();
+        link.setMissionId(execution.getMissionId()); link.setMissionChecklistExecution(execution); link.setMediaAsset(asset);
+        link.setAttachedBy(currentUser.getCurrentUserId()); link.setAttachedAt(Instant.now());
+        link.setNote(note);
+        var saved = evidence.saveAndFlush(link);
+        touch(execution);
+        return saved;
     }
 
     @Override
@@ -161,15 +351,20 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
         if (!authorization.canViewMission(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
         if (!authorization.canDetachChecklistEvidence(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
         MissionChecklistExecution execution = execution(mission, executionId);
+        inspectionMutation.requireDossierEditable(missionId,executionId);
         var link = evidence.findById(evidenceId).orElseThrow(() -> new ApiException(ErrorCode.EVIDENCE_NOT_FOUND));
         if (!missionId.equals(link.getMissionId()) || !executionId.equals(link.getMissionChecklistExecution().getId()))
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         media.findByIdForUpdate(link.getMediaAsset().getId()).orElseThrow(() -> new ApiException(ErrorCode.MEDIA_NOT_FOUND));
         if (link.getDetachedAt() != null) return;
         version(execution, expectedVersion);
-        link.setDetachedBy(currentUser.getCurrentUserId()); link.setDetachedAt(Instant.now());
-        link.setDetachReason(trimmed(reason)); evidence.saveAndFlush(link); touch(execution);
+        detachLink(execution, link, trimmed(reason));
         if (orphanCleanup != null) orphanCleanup.request(link.getMediaAsset().getId());
+    }
+
+    private void detachLink(MissionChecklistExecution execution, MissionChecklistEvidence link, String reason) {
+        link.setDetachedBy(currentUser.getCurrentUserId()); link.setDetachedAt(Instant.now());
+        link.setDetachReason(reason); evidence.saveAndFlush(link); touch(execution);
     }
 
     @Override
@@ -351,6 +546,7 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
 
     private ChecklistEvidenceResponse toResponse(MissionChecklistEvidence link) {
         var response = mapper.toResponse(link); var asset = link.getMediaAsset();
+        response.setDeliveryIdentity(DeliveryMediaQuantityPolicy.contentKey(asset));
         var item = link.getMissionChecklistExecution().getOrderChecklistItem();
         RequiredEvidenceType requiredType = item.getEvidencePolicyVersion() == 1
                 ? RequiredEvidenceType.IMAGE_OR_VIDEO : item.getRequiredEvidenceType();
@@ -388,7 +584,8 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID);
         return execution;
     }
-    private boolean editableSelection(String missionId) {
+    private boolean requireEditableSelection(String missionId) {
+        if (!authorization.canSelectCustomerEvidence(missionId)) throw new ApiException(ErrorCode.ACCESS_DENIED);
         if (publishedEvidence.existsByMediaAsset_Mission_Id(missionId))
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_LOCKED, "Published customer evidence cannot be changed");
         var result = results.findByMissionId(missionId);

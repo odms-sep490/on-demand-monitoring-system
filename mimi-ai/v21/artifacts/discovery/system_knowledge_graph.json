@@ -1,0 +1,257 @@
+{
+  "discoveredAt": "2026-11-30T16:42:31Z",
+  "elapsedSeconds": 1.594,
+  "summary": {
+    "workflowSteps": 6,
+    "discoveredFields": 32,
+    "requiredFields": 16,
+    "optionalFields": 16,
+    "discoveredTools": 77,
+    "backendEndpoints": 445,
+    "frontendRoutes": 0,
+    "v21Skills": 16
+  },
+  "frontendRoutes": [],
+  "backendEndpointsSample": [
+    {
+      "method": "POST",
+      "path": "/api/manager/missions/{missionId}/ai/resource-estimate",
+      "controller": "AiResourceEstimateController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/overview",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/models",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/ai-ops/models/{code}/toggle",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/ai-ops/models/{code}/config",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/models/{code}/probe",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/services",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/traces",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/traces/{traceId}",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/evaluations",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/evaluations/sync",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/evaluations/cases",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/evaluations/history",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/evaluations/jobs",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/evaluations/jobs",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/evaluations/jobs/{id}/cancel",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/security",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/incidents",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/incidents",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/ai-ops/incidents/{id}/resolve",
+      "controller": "AiOperationsController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/supervisor/evaluations",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/supervisor/calibrations",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/supervisor/calibrations/run",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/prompts",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/prompts/experiments/{id}/approve",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/ai-ops/prompts/experiments/{id}/rollback",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/ai-ops/evaluations/export",
+      "controller": "AiSupervisorController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/register",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/verify-otp",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/resend-otp",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/first-login/change-password",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/social/sync",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/social/link-local",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/refresh",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/logout",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/csrf",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/forgot-password",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/reset-password",
+      "controller": "AuthController.java",
+      "stack": "spring_boot"
+    },
+    {
+      "method": "GET",
+      "path": "/api/customer/ai/change-analyses/{id}",
+      "controller": "ChangeAnalysisController.java",
+      "stack": "spring_boot"
+    }
+  ]
+}

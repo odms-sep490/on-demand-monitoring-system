@@ -20,13 +20,16 @@ public class ExecutionPlanCoverageService {
         var byMission = new HashMap<String, Mission>();
         missions.forEach(m -> byMission.put(m.getId(), m));
         var counts = new LinkedHashMap<String, Integer>();
-        items.forEach(item -> counts.put(item.getId(), 0));
+        items.stream().filter(com.ondemandmonitoring.order.domain.ChecklistReviewPolicy::executable)
+                .forEach(item -> counts.put(item.getId(), 0));
         var pairs = new HashSet<List<String>>();
         for (var assignment : assignments) {
             if (assignment.getRemovedAt() != null) continue;
             var mission = byMission.get(assignment.getMissionId());
-            if (!ChecklistAssignmentIntegrity.matches(mission, assignment)
-                    || !counts.containsKey(assignment.getOrderChecklistItemId()))
+            if (!ChecklistAssignmentIntegrity.matches(mission, assignment))
+                throw new ApiException(ErrorCode.CHECKLIST_ASSIGNMENT_CROSS_ORDER);
+            com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.requireExecutable(assignment.getOrderChecklistItem());
+            if (!counts.containsKey(assignment.getOrderChecklistItemId()))
                 throw new ApiException(ErrorCode.CHECKLIST_ASSIGNMENT_CROSS_ORDER);
             if (!pairs.add(List.of(mission.getId(), assignment.getOrderChecklistItemId())))
                 throw new ApiException(ErrorCode.CHECKLIST_ASSIGNMENT_DUPLICATE);
@@ -38,6 +41,6 @@ public class ExecutionPlanCoverageService {
         }
         var missing = counts.entrySet().stream().filter(e -> e.getValue() == 0).map(Map.Entry::getKey).toList();
         int repeated = (int) counts.values().stream().filter(count -> count > 1).count();
-        return new Coverage(items.size(), items.size() - missing.size(), missing.size(), repeated, missing.isEmpty(), missing);
+        return new Coverage(counts.size(), counts.size() - missing.size(), missing.size(), repeated, missing.isEmpty(), missing);
     }
 }

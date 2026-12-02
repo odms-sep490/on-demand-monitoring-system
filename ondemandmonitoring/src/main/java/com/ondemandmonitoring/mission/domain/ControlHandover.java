@@ -16,9 +16,9 @@ import java.time.Instant;
 @FieldDefaults(level = AccessLevel.PRIVATE)
 public class ControlHandover extends BaseEntity {
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "device_connection_id", nullable = false)
-    DeviceConnection deviceConnection;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "mission_device_assignment_id")
+    MissionDeviceAssignment missionDeviceAssignment;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "staff_assignment_id", nullable = false)

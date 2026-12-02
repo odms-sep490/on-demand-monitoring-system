@@ -1,0 +1,34 @@
+{
+  "generatedAt": "2026-11-30T16:31:44Z",
+  "elapsedSeconds": 1.26,
+  "runtimeSkillsCount": 16,
+  "textDataset": {
+    "total": 40000,
+    "byCategory": {
+      "field_correction": 5000,
+      "cross_step_navigation": 5000,
+      "negation": 3000,
+      "ambiguous_commands": 3000,
+      "context_switching": 3000,
+      "multi_field_updates": 3000,
+      "undo_redo": 2000,
+      "description_editing": 2000,
+      "map_correction": 2000,
+      "date_time_correction": 2000,
+      "provider_failure": 2000,
+      "interruption": 2000,
+      "manual_ui_sync": 2000,
+      "long_conversation": 2000,
+      "adversarial_hard_negatives": 2000
+    },
+    "splits": {
+      "train": 31949,
+      "val": 4005,
+      "test": 4046
+    }
+  },
+  "audioDataset": {
+    "audioManifestCases": 3000,
+    "localWavFixtures": 30
+  }
+}

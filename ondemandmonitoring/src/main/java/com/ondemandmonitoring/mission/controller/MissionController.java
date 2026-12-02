@@ -231,6 +231,15 @@ public class MissionController {
         return ResponseEntity.ok(ApiResponse.ok("Đã gửi yêu cầu đổi thiết bị", response));
     }
 
+    @DeleteMapping("/{id}/device-replacement-requests/{assignmentId}")
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public ResponseEntity<ApiResponse<MissionResponse>> cancelDeviceReplacementRequest(
+            @PathVariable String id,
+            @PathVariable String assignmentId) {
+        MissionResponse response = missionService.cancelDeviceReplacementRequest(id, assignmentId);
+        return ResponseEntity.ok(ApiResponse.ok("Đã hủy yêu cầu đổi thiết bị", response));
+    }
+
     @PostMapping("/{id}/staff-assignments")
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
     public ResponseEntity<ApiResponse<MissionResponse>> assignStaff(
@@ -295,7 +304,7 @@ public class MissionController {
     /**
      * PATCH /api/missions/{id}/accept
      * Staff confirms they accept the mission.
-     * Staff accepts the assigned mission after final payment, while it is PENDING_CONFIRMATION.
+     * Staff accepts the assigned mission once the Deposit and Mission payment allocations are ready.
      */
     @PatchMapping("/{id}/accept")
     @PreAuthorize("@missionAuthorizationService.canRespondToMission(#id)")
@@ -358,49 +367,11 @@ public class MissionController {
         return ResponseEntity.ok(ApiResponse.ok("Mission đã bị từ chối, hệ thống sẽ phân công lại", response));
     }
 
-    /**
-     * POST /api/missions/{id}/connect
-     * Confirm telemetry link with GCS app (powerOnAndPairWithGCSApp).
-     */
-    @PostMapping("/{id}/connect")
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#id)")
-    public ResponseEntity<ApiResponse<MissionResponse>> connectGcs(@PathVariable String id) {
-        MissionResponse response = missionService.connectGcs(id);
-        return ResponseEntity.ok(ApiResponse.ok("Telemetry link with GCS confirmed (CONNECTED)", response));
-    }
-
     @GetMapping("/{id}/telemetry-readiness")
     @PreAuthorize("@missionAuthorizationService.canViewMission(#id)")
     public ResponseEntity<ApiResponse<MissionTelemetryReadinessResponse>> getTelemetryReadiness(
             @PathVariable String id) {
         return ResponseEntity.ok(ApiResponse.ok(missionService.getTelemetryReadiness(id)));
-    }
-
-    /**
-     * POST /api/missions/{id}/disconnect
-     * Normal or explicit disconnection from GCS app.
-     */
-    @PostMapping("/{id}/disconnect")
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#id)")
-    public ResponseEntity<ApiResponse<MissionResponse>> disconnectGcs(
-            @PathVariable String id,
-            @RequestParam(required = false, defaultValue = "NORMAL") String reason) {
-        MissionResponse response = missionService.disconnectGcs(id, reason);
-        return ResponseEntity.ok(ApiResponse.ok("GCS session disconnected (DISCONNECTED)", response));
-    }
-
-    /**
-     * POST /api/missions/{id}/gcs-lost
-     * Report GCS telemetry signal loss (LOST), triggering automatic
-     * Return-To-Launch (RTL).
-     */
-    @PostMapping("/{id}/gcs-lost")
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#id)")
-    public ResponseEntity<ApiResponse<MissionResponse>> reportGcsLost(
-            @PathVariable String id,
-            @RequestParam(required = false, defaultValue = "SIGNAL_LOSS") String reason) {
-        MissionResponse response = missionService.handleGcsSessionLost(id, reason);
-        return ResponseEntity.ok(ApiResponse.ok("GCS signal LOST – Return-To-Launch (RTL) triggered", response));
     }
 
     @PostMapping("/{id}/pre-device-check")
@@ -469,6 +440,12 @@ public class MissionController {
     }
 
     /** POST /api/missions/{id}/return – device heads back, RETURNING */
+    @PostMapping("/{id}/open-cockpit")
+    @PreAuthorize("@missionAuthorizationService.canControlFlight(#id)")
+    public ResponseEntity<ApiResponse<MissionResponse>> openCockpit(@PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok("Cockpit usage started", missionService.openCockpit(id)));
+    }
+
     @PostMapping("/{id}/return")
     @PreAuthorize("@missionAuthorizationService.canControlFlight(#id)")
     public ResponseEntity<ApiResponse<MissionResponse>> markReturning(@PathVariable String id) {
@@ -546,7 +523,7 @@ public class MissionController {
             @RequestParam String deviceId,
             @Valid @RequestBody PostFlightStatusRequest request) {
         MissionResponse response = missionService.recordPostFlightInspection(
-                id,
+                id, deviceId,
                 request.getNewDeviceStatus(),
                 request.getNotes(),
                 request.getInspectionResults(),

@@ -1,0 +1,48 @@
+{
+  "optimizedAt": "2026-11-30T17:00:07Z",
+  "gepaPackageInstalled": true,
+  "maxIterations": 3,
+  "tokenBudget": 20000,
+  "costBudgetUsd": 0.5,
+  "estimatedLlmCostUsd": 0.0,
+  "baselineVersion": "v21.0-baseline",
+  "baselineMetrics": {
+    "clauseCoverage": "0/6",
+    "heldOutScorePct": 60.0,
+    "criticalRegressions": 0,
+    "unauthorizedSubmissions": 0,
+    "wrongFieldMutations": 0
+  },
+  "bestVersion": "v21.2-backtrack-geo-validation",
+  "bestHeldOutScorePct": 100.0,
+  "rollbackVersion": "v21.0-baseline",
+  "autoDeployedToProduction": false,
+  "iterations": [
+    {
+      "iteration": 1,
+      "version": "v21.1-safety-and-negation",
+      "metrics": {
+        "clauseCoverage": "3/6",
+        "heldOutScorePct": 80.0,
+        "criticalRegressions": 0,
+        "unauthorizedSubmissions": 0,
+        "wrongFieldMutations": 0
+      },
+      "promotionGatePassed": true,
+      "promoted": true
+    },
+    {
+      "iteration": 2,
+      "version": "v21.2-backtrack-geo-validation",
+      "metrics": {
+        "clauseCoverage": "6/6",
+        "heldOutScorePct": 100.0,
+        "criticalRegressions": 0,
+        "unauthorizedSubmissions": 0,
+        "wrongFieldMutations": 0
+      },
+      "promotionGatePassed": true,
+      "promoted": true
+    }
+  ]
+}

@@ -10,9 +10,12 @@ import com.ondemandmonitoring.common.api.PageResponse;
 import com.ondemandmonitoring.common.exception.*;
 import static com.ondemandmonitoring.checklist.util.ChecklistContentNormalizer.content;
 import static com.ondemandmonitoring.checklist.util.ChecklistContentNormalizer.canonicalize;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -22,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ChecklistServiceImpl implements IChecklistService {
+    private static final int MAX_IMAGE_ASSESSMENT_CRITERIA = 8;
+    private static final int MAX_IMAGE_ASSESSMENT_CRITERION_LENGTH = 300;
     private static final Set<String> SORT_FIELDS = Set.of("id", "content", "isActive", "createdAt", "updatedAt");
     private final ChecklistDefinitionRepository repository;
     private final ChecklistMapper mapper;
@@ -31,32 +36,46 @@ public class ChecklistServiceImpl implements IChecklistService {
     private com.ondemandmonitoring.checklist.service.ChecklistAuditService audit;
     private com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository serviceUsage;
     private com.ondemandmonitoring.order.repository.OrderChecklistItemRepository orderUsage;
+    private com.ondemandmonitoring.checklist.service.IChecklistDeviceRequirementService deviceRequirements;
 
     /** Optional collaborators: change history and the "used by" counts. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setAudit(com.ondemandmonitoring.checklist.service.ChecklistAuditService audit) {
         this.audit = audit;
     }
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setUsage(com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository serviceUsage,
             com.ondemandmonitoring.order.repository.OrderChecklistItemRepository orderUsage) {
         this.serviceUsage = serviceUsage;
         this.orderUsage = orderUsage;
     }
 
+    @Autowired(required = false)
+    public void setDeviceRequirements(
+            com.ondemandmonitoring.checklist.service.IChecklistDeviceRequirementService deviceRequirements) {
+        this.deviceRequirements = deviceRequirements;
+    }
+
     /** Adds the "used by" counts to a page of responses with two grouped queries. */
     private java.util.List<ChecklistResponse> withUsage(java.util.List<ChecklistResponse> responses) {
-        if (responses.isEmpty() || serviceUsage == null || orderUsage == null) return responses;
+        if (responses.isEmpty()) return responses;
         var ids = responses.stream().map(ChecklistResponse::getId).toList();
-        var services = new java.util.HashMap<String, Long>();
-        serviceUsage.countByChecklistIds(ids).forEach(row -> services.put(row.getChecklistId(), row.getTotal()));
-        var orders = new java.util.HashMap<String, Long>();
-        orderUsage.countBySourceChecklistIds(ids).forEach(row -> orders.put(row.getChecklistId(), row.getTotal()));
-        responses.forEach(response -> {
-            response.setUsedByServiceCount(services.getOrDefault(response.getId(), 0L));
-            response.setUsedByOrderCount(orders.getOrDefault(response.getId(), 0L));
-        });
+        if (serviceUsage != null && orderUsage != null) {
+            var services = new java.util.HashMap<String, Long>();
+            serviceUsage.countByChecklistIds(ids).forEach(row -> services.put(row.getChecklistId(), row.getTotal()));
+            var orders = new java.util.HashMap<String, Long>();
+            orderUsage.countBySourceChecklistIds(ids).forEach(row -> orders.put(row.getChecklistId(), row.getTotal()));
+            responses.forEach(response -> {
+                response.setUsedByServiceCount(services.getOrDefault(response.getId(), 0L));
+                response.setUsedByOrderCount(orders.getOrDefault(response.getId(), 0L));
+            });
+        }
+        if (deviceRequirements != null) {
+            var types = deviceRequirements.findDeviceTypesByChecklistIds(ids);
+            responses.forEach(response -> response.setDeviceTypes(
+                    types.getOrDefault(response.getId(), java.util.List.of())));
+        }
         return responses;
     }
 
@@ -66,7 +85,7 @@ public class ChecklistServiceImpl implements IChecklistService {
     }
 
     /** Optional collaborator: keeps the stored service default price current. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Autowired(required = false)
     public void setDefaultPrices(com.ondemandmonitoring.pricing.service.ServiceDefaultPriceService defaultPrices) {
         this.defaultPrices = defaultPrices;
     }
@@ -82,10 +101,11 @@ public class ChecklistServiceImpl implements IChecklistService {
         ChecklistDefinition entity = mapper.toEntity(request);
         entity.setContent(content);
         entity.setNormalizedContent(normalized);
-        entity.setDifficulty(request.getDifficulty() == null
-                ? com.ondemandmonitoring.pricing.enums.ChecklistDifficulty.BASIC : request.getDifficulty());
         applyPricing(entity, request, true);
         applyGuidance(entity, request);
+        applyImageAssessmentCriteria(entity, request.getImageAssessmentCriteria());
+        if (request.getImageAssessmentEnabled() != null)
+            entity.setImageAssessmentEnabled(request.getImageAssessmentEnabled());
         var created = repository.saveAndFlush(entity);
         if (audit != null) audit.record(com.ondemandmonitoring.checklist.enums.ChecklistConfigAuditAction.CHECKLIST_CREATED,
                 created, null, java.util.Map.of(), audit.snapshot(created));
@@ -136,9 +156,11 @@ public class ChecklistServiceImpl implements IChecklistService {
         var before = audit == null ? null : audit.snapshot(entity);
         entity.setContent(content);
         entity.setNormalizedContent(normalized);
-        if (request.getDifficulty() != null) entity.setDifficulty(request.getDifficulty());
         applyPricing(entity, request, false);
         applyGuidance(entity, request);
+        applyImageAssessmentCriteria(entity, request.getImageAssessmentCriteria());
+        if (request.getImageAssessmentEnabled() != null)
+            entity.setImageAssessmentEnabled(request.getImageAssessmentEnabled());
         var saved = repository.saveAndFlush(entity);
         if (audit != null) audit.record(com.ondemandmonitoring.checklist.enums.ChecklistConfigAuditAction.CHECKLIST_UPDATED,
                 saved, null, before, audit.snapshot(saved));
@@ -174,6 +196,33 @@ public class ChecklistServiceImpl implements IChecklistService {
         if (request.getExpectedOutputs() != null) entity.setExpectedOutputs(cleanList(request.getExpectedOutputs()));
     }
 
+    private static void applyImageAssessmentCriteria(ChecklistDefinition entity, List<String> criteria) {
+        if (criteria == null) return;
+        if (criteria.size() > MAX_IMAGE_ASSESSMENT_CRITERIA) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "imageAssessmentCriteria must contain at most 8 criteria");
+        }
+
+        var normalized = new ArrayList<String>(criteria.size());
+        for (String criterion : criteria) {
+            if (criterion == null || criterion.isBlank()) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "imageAssessmentCriteria must not contain blank criteria");
+            }
+            String instruction = criterion.strip();
+            if (instruction.chars().anyMatch(Character::isISOControl)) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR,
+                        "Image assessment criteria must not contain control characters");
+            }
+            if (instruction.length() > MAX_IMAGE_ASSESSMENT_CRITERION_LENGTH) {
+                throw new ApiException(ErrorCode.VALIDATION_ERROR, "Each image assessment criterion must contain at most 300 characters");
+            }
+            normalized.add(instruction);
+        }
+
+        if (!normalized.equals(entity.getImageAssessmentCriteria())) {
+            entity.setImageAssessmentCriteria(List.copyOf(normalized));
+        }
+    }
+
     private static java.util.List<String> cleanList(java.util.List<String> values) {
         var cleaned = values.stream().filter(java.util.Objects::nonNull).map(String::trim)
                 .filter(value -> !value.isEmpty()).toList();
@@ -187,22 +236,10 @@ public class ChecklistServiceImpl implements IChecklistService {
                 throw new ApiException(ErrorCode.VALIDATION_ERROR, "basePrice must be a non-negative whole amount");
             entity.setBasePrice(request.getBasePrice().setScale(0));
         } else if (create) entity.setBasePrice(java.math.BigDecimal.ZERO);
+        if (request.getStandardAreaM2() != null) entity.setStandardAreaM2(request.getStandardAreaM2());
         if (request.getIncludedImageCount() != null) entity.setIncludedImageCount(request.getIncludedImageCount());
         if (request.getIncludedVideoCount() != null) entity.setIncludedVideoCount(request.getIncludedVideoCount());
         if (request.getStandardVideoDurationSeconds() != null) entity.setStandardVideoDurationSeconds(request.getStandardVideoDurationSeconds());
-        if (request.getPricingProfile() != null) {
-            String profile = request.getPricingProfile().trim();
-            entity.setPricingProfile(profile.isEmpty() ? null : profile.toUpperCase(Locale.ROOT));
-        }
-        if (request.getAreaPricingEnabled() != null) entity.setAreaPricingEnabled(request.getAreaPricingEnabled());
-        if (request.getLengthPricingEnabled() != null) entity.setLengthPricingEnabled(request.getLengthPricingEnabled());
-        if (request.getAltitudePricingEnabled() != null) entity.setAltitudePricingEnabled(request.getAltitudePricingEnabled());
-        if (request.getIncludedAreaHa() != null) entity.setIncludedAreaHa(request.getIncludedAreaHa());
-        else if (create) entity.setIncludedAreaHa(java.math.BigDecimal.ZERO);
-        if (request.getIncludedLengthKm() != null) entity.setIncludedLengthKm(request.getIncludedLengthKm());
-        else if (create) entity.setIncludedLengthKm(java.math.BigDecimal.ZERO);
-        if (request.getIncludedAltitudeM() != null) entity.setIncludedAltitudeM(request.getIncludedAltitudeM());
-        else if (create) entity.setIncludedAltitudeM(java.math.BigDecimal.ZERO);
     }
 
     private ChecklistDefinition locked(String id) {

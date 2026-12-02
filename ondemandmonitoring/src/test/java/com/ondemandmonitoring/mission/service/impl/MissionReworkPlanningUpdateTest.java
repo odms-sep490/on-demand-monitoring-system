@@ -69,8 +69,10 @@ class MissionReworkPlanningUpdateTest {
         when(missions.save(mission)).thenReturn(mission);
     }
 
-    @Test
-    void editsReworkScheduleThroughTheSharedCommandWithoutChangingOriginalPreferences() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = OrderStatus.class, names = {"IN_PROGRESS", "COMPLETED"})
+    void editsReworkScheduleThroughTheSharedCommandWithoutChangingOriginalPreferences(OrderStatus status) {
+        order.setOrderStatus(status);
         var request = schedule();
         service.updateMission("mission", request);
         assertThat(mission.getScheduledStartAt()).isEqualTo(request.getScheduledStartAt());
@@ -102,6 +104,16 @@ class MissionReworkPlanningUpdateTest {
         assertThatThrownBy(() -> service.updateMission("mission", schedule()))
                 .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
         verifyNoInteractions(resources);
+    }
+
+    @Test void editingADraftCannotBypassPermitLeadTime() {
+        var request = schedule();
+        request.setScheduledStartAt(Instant.now().plusSeconds(6 * 86400));
+        request.setScheduledEndAt(request.getScheduledStartAt().plusSeconds(3600));
+        assertThatThrownBy(() -> service.updateMission("mission", request))
+            .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
+        verifyNoInteractions(resources);
+        verify(missions, never()).save(any());
     }
 
     private MissionUpdateRequest schedule() {

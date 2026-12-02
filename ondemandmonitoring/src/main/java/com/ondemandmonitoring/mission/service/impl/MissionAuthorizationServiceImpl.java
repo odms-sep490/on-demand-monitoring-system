@@ -48,6 +48,9 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     @Autowired
     private PersistedPostDeviceCheckRepository postDeviceChecks;
 
+    @Autowired
+    private EvidenceHandoffPolicy evidenceHandoff;
+
     @Override
     public boolean canAttachChecklistEvidence(String missionId) {
         return findRuntimeMissionById(missionId).filter(this::reportingStage)
@@ -79,6 +82,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
         if (canManageMissions()) return true;
         User user = currentUser.getCurrentUser();
         if (!hasRole(user, RoleCode.STAFF)) return false;
+        if (!MissionRuntimeGate.isVisibleToStaff(mission.get())) return false;
         if (!ownAssignments(mission.get().getId(), user).isEmpty()) return true;
         return assignments.existsByMissionIdAndStaffId(mission.get().getId(), user.getId());
     }
@@ -132,10 +136,9 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
                                     mission.getId(), "CONFIRMED")
                             .isPresent();
                     return inspector && mainDeviceReady && controlHandedOver
-                            && acceptedRoles.containsAll(Set.of(MissionStaffRole.PILOT,
-                                    MissionStaffRole.OPERATOR, MissionStaffRole.MAINTAINER,
-                                    MissionStaffRole.INSPECTOR))
-                            && crew.stream().allMatch(entry ->
+                            && acceptedRoles.containsAll(MissionService.REQUIRED_CREW_ROLES)
+                            // TECHNICAL is maintenance staff, not flight crew: it never gates a mission.
+                            && crew.stream().filter(entry -> MissionService.REQUIRED_CREW_ROLES.contains(entry.getAssignedRole())).allMatch(entry ->
                                     entry.getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED);
                 }).orElse(false);
     }
@@ -181,7 +184,9 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     }
 
     private boolean normalOperationAllowed(String missionId) {
-        return findRuntimeMissionById(missionId).isPresent();
+        return findRuntimeMissionById(missionId)
+                .filter(mission -> mission.getActualEndAt() == null && mission.getCompletedAt() == null)
+                .isPresent();
     }
 
     @Override
@@ -203,7 +208,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     }
 
     private boolean reportEditable(Mission mission) {
-        return results.findByMissionId(mission.getId()).map(result ->
+        return evidenceHandoff.editable(mission.getId()) && results.findByMissionId(mission.getId()).map(result ->
                 result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED
                         && result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL)
                 .orElse(true);
@@ -239,6 +244,16 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
 
     @Override
     public boolean canAssessMonitoringChecklist(String missionId) {
+        return canRequestInspectionCorrection(missionId) && evidenceHandoff.reviewable(missionId);
+    }
+
+    @Override
+    public boolean canRequestInspectionCorrection(String missionId) {
+        return canAccessMissionInspection(missionId);
+    }
+
+    @Override
+    public boolean canAccessMissionInspection(String missionId) {
         User user = currentUser.getCurrentUser();
         if (!hasRole(user, RoleCode.STAFF)) return false;
         return findRuntimeMissionById(missionId)
@@ -323,6 +338,16 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     }
 
     @Override
+    public boolean canReviewImageQuality(String missionId) {
+        return findMissionById(missionId)
+                .filter(mission -> results.findByMissionId(mission.getId())
+                        .map(result -> result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED
+                                || !result.isInspectorConfirmed()).orElse(true))
+                .filter(mission -> canManageMissions() || canReviewMissionMedia(mission.getId()))
+                .isPresent();
+    }
+
+    @Override
     public boolean canCompleteMission(String missionId) {
         return findRuntimeMissionById(missionId)
                 .filter(mission -> mission.getStatus() == MissionStatus.IN_PROGRESS
@@ -365,6 +390,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
         // The inspector owns the final acceptance package. Pilot/operator finish the flight
         // and upload data; the inspector reviews and confirms the final customer package.
         return findRuntimeMissionById(missionId)
+                .filter(mission -> evidenceHandoff.reviewable(missionId))
                 .filter(mission -> (mission.getStatus() == MissionStatus.IN_PROGRESS
                             && mission.getCompletedAt() != null)
                         || mission.getStatus() == MissionStatus.COMPLETED)
@@ -375,7 +401,7 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     private boolean canPerform(String missionId, MissionStaffRole task) {
         User user = currentUser.getCurrentUser();
         if (!hasRole(user, RoleCode.STAFF)) return false;
-        return findRuntimeMissionById(missionId).filter(mission -> mission.getStatus() != MissionStatus.PENDING_PAYMENT)
+        return findRuntimeMissionById(missionId)
                 .filter(mission -> !TERMINAL_STATUSES.contains(mission.getStatus()))
                 .map(mission -> {
                     List<MissionStaffAssignment> crew = assignments.findAllByMissionIdAndIsCurrentTrue(mission.getId());

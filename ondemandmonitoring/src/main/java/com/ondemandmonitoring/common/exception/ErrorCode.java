@@ -10,6 +10,20 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public enum ErrorCode {
+    INSPECTION_CORRECTION_PENDING("Complete inspection corrections before publishing the result", HttpStatus.CONFLICT),
+    INSPECTION_CORRECTION_STATE_CONFLICT("Inspection correction state changed", HttpStatus.CONFLICT),
+    CONTRACT_NOT_FOUND("Contract not found", HttpStatus.NOT_FOUND),
+    CONTRACT_STATE_CONFLICT("Contract action is not allowed in the current state", HttpStatus.CONFLICT),
+    CONTRACT_SUBMISSION_REPLACED("This signed copy was replaced; refresh the latest submission", HttpStatus.CONFLICT),
+    CONTRACT_VERSION_CONFLICT("Contract was changed; refresh before continuing", HttpStatus.CONFLICT),
+    CONTRACT_NOT_CONFIRMED("The manager must confirm the contract before you can pay the deposit", HttpStatus.CONFLICT),
+    CONTRACT_FILE_INVALID("Upload a valid, unencrypted PDF of at most 10 MB and 500 pages", HttpStatus.BAD_REQUEST),
+    CONTRACT_CANCELLATION_PENDING_PAYMENT("Reconcile pending payments before cancelling", HttpStatus.CONFLICT),
+    CONTRACT_FINANCIAL_REVIEW_REQUIRED("Payment records require review before this decision", HttpStatus.CONFLICT),
+    CONTRACT_CANCELLATION_MISSION_EXISTS("Use operational cancellation after Mission planning", HttpStatus.CONFLICT),
+    CONTRACT_LIABILITY_BASIS_REQUIRED("Explicit customer liability and a cancellation basis are required", HttpStatus.BAD_REQUEST),
+    CONTRACT_STORAGE_UNAVAILABLE("Contract document is not available in private storage", HttpStatus.SERVICE_UNAVAILABLE),
+
 
     INVALID_REQUEST("Yêu cầu không hợp lệ", HttpStatus.BAD_REQUEST),
     VALIDATION_ERROR("Dữ liệu không hợp lệ", HttpStatus.BAD_REQUEST),
@@ -42,10 +56,28 @@ public enum ErrorCode {
     INTERNAL_SERVER_ERROR("Lỗi hệ thống", HttpStatus.INTERNAL_SERVER_ERROR),
 
     /**
+     * Device check criteria (admin) Error Code
+     */
+    DEVICE_CHECK_CRITERION_NOT_FOUND("Không tìm thấy tiêu chí kiểm tra thiết bị", HttpStatus.NOT_FOUND),
+    DEVICE_CHECK_LAST_ACTIVE_CRITERION("Mỗi loại kiểm tra phải còn ít nhất một tiêu chí đang bật", HttpStatus.CONFLICT),
+
+    /**
+     * Operator busy schedule Error Code
+     */
+    BUSY_SCHEDULE_NOT_FOUND("Không tìm thấy lịch bận", HttpStatus.NOT_FOUND),
+    BUSY_SCHEDULE_WEEKLY_LIMIT_EXCEEDED("Chỉ được đăng ký tối đa 4 buổi bận mỗi tuần (Thứ 2 - Chủ nhật)", HttpStatus.CONFLICT),
+    BUSY_SCHEDULE_DUPLICATE("Buổi này đã được đăng ký bận", HttpStatus.CONFLICT),
+    BUSY_SCHEDULE_MISSION_CONFLICT("Buổi này trùng với nhiệm vụ đã được phân công", HttpStatus.CONFLICT),
+    STAFF_BUSY_IN_SLOT("Nhân viên đã đăng ký bận trong khung giờ này", HttpStatus.CONFLICT),
+    BUSY_SCHEDULE_PAST_DATE("Không thể đăng ký hoặc thay đổi lịch bận trong quá khứ", HttpStatus.BAD_REQUEST),
+
+    /**
      * Mission Error Code
      *
      */
     MISSION_NOT_FOUND("Mission not found", HttpStatus.NOT_FOUND),
+    MISSION_TEMPLATE_NOT_FOUND("Mission template not found", HttpStatus.NOT_FOUND),
+    MISSION_TEMPLATE_CHECKLIST_OVERLAP("Checklist already belongs to another mission template", HttpStatus.CONFLICT),
     EXECUTION_PLAN_REVISION_CONFLICT("Execution plan changed; refresh and retry", HttpStatus.CONFLICT),
     EXECUTION_PLAN_NOT_DRAFT("Execution plan must be DRAFT", HttpStatus.CONFLICT),
     EXECUTION_PLAN_NOT_FINALIZED("Execution plan must be FINALIZED", HttpStatus.CONFLICT),
@@ -53,6 +85,7 @@ public enum ErrorCode {
     MISSION_CANCELLATION_NOT_ALLOWED("Mission cancellation is not allowed", HttpStatus.CONFLICT),
     RESOURCE_TIME_CONFLICT("Resource is reserved during the requested interval", HttpStatus.CONFLICT),
     MISSION_RESULT_ALREADY_APPROVED("Accepted Mission history cannot be cancelled or replaced", HttpStatus.CONFLICT),
+    MISSION_PERMIT_LEAD_TIME_REQUIRED("Lịch bay bổ sung hoặc thực hiện lại phải cách thời điểm chốt kế hoạch ít nhất 7 ngày để xin giấy phép bay", HttpStatus.BAD_REQUEST),
     MISSION_PLANNING_ONLY("Planning Mission cannot enter runtime before finalize/materialization cutover", HttpStatus.CONFLICT),
     CHECKLIST_ASSIGNMENT_CROSS_ORDER("Checklist assignment must belong to the same Mission and Order", HttpStatus.CONFLICT),
     CHECKLIST_ASSIGNMENT_DUPLICATE("Checklist selection contains duplicate items", HttpStatus.CONFLICT),
@@ -67,15 +100,21 @@ public enum ErrorCode {
     CHECKLIST_EXECUTION_LOCKED("Checklist is locked for result review", HttpStatus.CONFLICT),
     CHECKLIST_EXECUTION_INTEGRITY_INVALID("Checklist execution does not match the order snapshot", HttpStatus.CONFLICT),
     CHECKLIST_NOT_READY("Monitoring checklist is not ready for result submission", HttpStatus.CONFLICT),
+    EVIDENCE_ALREADY_ATTACHED("Media is already attached to another checklist execution", HttpStatus.CONFLICT),
     EVIDENCE_NOT_FOUND("Checklist evidence not found", HttpStatus.NOT_FOUND),
     EVIDENCE_NOT_ELIGIBLE("Media is not eligible for checklist evidence", HttpStatus.CONFLICT),
     MEDIA_EVIDENCE_PROTECTED("Media is retained by checklist evidence history", HttpStatus.CONFLICT),
     MEDIA_UPLOAD_FAILED("File upload failed after 3 attempts", HttpStatus.BAD_GATEWAY),
     MEDIA_NOT_FOUND("Media not found", HttpStatus.NOT_FOUND),
+    MEDIA_REMOVED("Lần tải trước của tệp này đã được gỡ. Hãy chọn lại tệp để bắt đầu lần tải mới.", HttpStatus.CONFLICT),
+    MEDIA_DERIVATIVE_UNAVAILABLE("Bản xem trước chưa khả dụng. Vui lòng thử lại sau.", HttpStatus.CONFLICT),
+    MEDIA_STORAGE_UNAVAILABLE("Hiện không thể truy cập kho lưu trữ ảnh/video. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.", HttpStatus.SERVICE_UNAVAILABLE),
     MEDIA_DERIVATIVE_PROCESSING("Bản xem trước đang được xử lý. Vui lòng thử lại sau.", HttpStatus.CONFLICT),
     MEDIA_DUPLICATE_CONTENT("File này đã được tải lên cho Mission. Hãy gắn media đã có thay vì tải lại.", HttpStatus.CONFLICT),
     MEDIA_CAPTURE_TOO_OLD("Thời điểm chụp quá cũ so với thời gian thực hiện Mission.", HttpStatus.BAD_REQUEST),
-    ORDER_MEDIA_QUANTITY_NOT_MET("Số ảnh/video đã giao ít hơn đơn đặt; cần nhập lý do để duyệt.", HttpStatus.CONFLICT),
+    EVIDENCE_MEDIA_QUANTITY_NOT_MET("Chưa đủ ảnh/video riêng biệt cho nhiệm vụ. Hãy chụp/quay và gắn bổ sung vào checklist còn thiếu trước khi hoàn tất.", HttpStatus.CONFLICT),
+    ORDER_MEDIA_QUANTITY_NOT_MET("Chưa đủ ảnh/video riêng biệt theo định mức checklist và đơn hàng. Hãy bổ sung tệp trước khi gửi.", HttpStatus.CONFLICT),
+    CUSTOMER_MEDIA_ALREADY_SELECTED("Tệp đã được chọn bàn giao. Mỗi tệp chỉ được chọn một lần; hãy chuyển lựa chọn hoặc phân bổ lại.", HttpStatus.CONFLICT),
     DELIVERY_SURPLUS_CONFIRMATION_REQUIRED("Confirm the selected bundle that exceeds the checklist minimum", HttpStatus.CONFLICT),
     RESULT_RETENTION_EXPIRED("Kết quả đã hết thời hạn lưu trữ.", HttpStatus.GONE),
     MEDIA_UPLOAD_NOT_ALLOWED("Media upload is not allowed", HttpStatus.CONFLICT),
@@ -87,12 +126,15 @@ public enum ErrorCode {
     /**
      * Service & DeliverableType Error Codes
      */
+    SERVICE_IN_USE("Dịch vụ đã có đơn hàng hoặc dữ liệu liên quan nên không thể xóa. Bạn có thể tạm ngừng kích hoạt dịch vụ thay thế.", HttpStatus.CONFLICT),
     SERVICE_NOT_FOUND("Service not found", HttpStatus.NOT_FOUND),
     ORDER_CHECKLIST_LOCKED("Order checklist snapshot is immutable", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_EDIT_LOCKED("Order checklist can no longer be edited", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_REVISION_CONFLICT("Order checklist was modified by another request. Reload and retry.", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_REQUIRED_MISSING("A required service checklist cannot be removed from the order", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_TEMPLATE_CHANGED("Service checklist changed; refresh requirements and retry", HttpStatus.CONFLICT),
+    CHECKLIST_DUPLICATE_TARGET_INVALID("Choose an accepted original checklist in the same order revision", HttpStatus.CONFLICT),
+    CHECKLIST_DUPLICATE_ORIGINAL_REFERENCED("Reclassify duplicate requests before excluding their original", HttpStatus.CONFLICT),
     ORDER_CHECKLIST_REVIEW_INVALID("Order checklist review is incomplete or invalid", HttpStatus.CONFLICT),
     ORDER_REVIEW_INCOMPLETE("Order does not meet the approval criteria", HttpStatus.CONFLICT),
     QUOTE_NOT_FOUND("Quote not found", HttpStatus.NOT_FOUND),
@@ -128,7 +170,7 @@ public enum ErrorCode {
     PAYMENT_AMOUNT_MISMATCH("Payment amount does not match the expected amount", HttpStatus.CONFLICT),
     PAYMENT_WEBHOOK_INVALID("Invalid payment webhook signature", HttpStatus.UNAUTHORIZED),
     PAYMENT_PROVIDER_ERROR("Payment provider is unavailable", HttpStatus.BAD_GATEWAY),
-    FINAL_PAYMENT_NOT_ALLOWED("Final payment is available after mission completion", HttpStatus.CONFLICT),
+    MISSION_PAYMENT_REQUIRED("A Mission payment allocation and paid Deposit are required", HttpStatus.PAYMENT_REQUIRED),
     MISSION_NOT_COMPLETED("Mission must be completed", HttpStatus.CONFLICT),
     DELIVERY_NOT_READY("Delivery is not ready", HttpStatus.CONFLICT),
     RESULT_NOT_READY_FOR_REVIEW("Result is not ready for customer review", HttpStatus.CONFLICT),
@@ -139,7 +181,6 @@ public enum ErrorCode {
     RESULT_REVISION_ALREADY_SUBMITTED("A revision request has already been submitted for this result round", HttpStatus.CONFLICT),
     IDEMPOTENCY_KEY_REUSED("The request key was already used with a different payload", HttpStatus.CONFLICT),
     RESULT_REVIEW_ITEM_INVALID("A selected checklist or evidence item is not part of this published result", HttpStatus.BAD_REQUEST),
-    FINAL_PAYMENT_REQUIRED("Final payment is required", HttpStatus.PAYMENT_REQUIRED),
     INVOICE_NOT_PAID("Invoice has not been paid", HttpStatus.PAYMENT_REQUIRED),
     DELIVERABLE_NOT_RELEASED("Original deliverables have not been released", HttpStatus.FORBIDDEN),
     MEDIA_ACCESS_DENIED("Media access is denied", HttpStatus.FORBIDDEN),
@@ -149,6 +190,8 @@ public enum ErrorCode {
     CHECKLIST_NOT_FOUND("Checklist not found", HttpStatus.NOT_FOUND),
     CHECKLIST_ALREADY_EXISTS("Checklist content already exists", HttpStatus.CONFLICT),
     CHECKLIST_INACTIVE("Checklist is inactive", HttpStatus.CONFLICT),
+    CHECKLIST_DEVICE_TYPE_ALREADY_EXISTS("Device type is already associated with this checklist", HttpStatus.CONFLICT),
+    CHECKLIST_DEVICE_TYPE_NOT_FOUND("Checklist device type association not found", HttpStatus.NOT_FOUND),
     SERVICE_CHECKLIST_NOT_FOUND("Service checklist assignment not found", HttpStatus.NOT_FOUND),
     SERVICE_CHECKLIST_ALREADY_EXISTS("Checklist is already assigned to this service", HttpStatus.CONFLICT),
     SERVICE_IMAGE_STORAGE_ERROR("Unable to store service illustration", HttpStatus.BAD_GATEWAY),
@@ -164,11 +207,16 @@ public enum ErrorCode {
     DEVICE_NOT_FOUND("Device not found", HttpStatus.NOT_FOUND),
     DEVICE_SERIAL_NUMBER_EXISTS("Device serial number already exists", HttpStatus.CONFLICT),
     DEVICE_IMAGE_STORAGE_ERROR("Unable to store device image", HttpStatus.BAD_GATEWAY),
+    AI_PROVIDER_UNAVAILABLE("AI provider is unavailable", HttpStatus.BAD_GATEWAY),
+    AI_RESPONSE_INVALID("AI provider returned an unreadable response", HttpStatus.BAD_GATEWAY),
+    CHECKLIST_IMAGE_ASSESSMENT_DISABLED("AI image assessment is disabled", HttpStatus.CONFLICT),
     /**
      * Support Ticket Error Codes
      */
     SUPPORT_TICKET_NOT_FOUND("Support ticket not found with specified ID", HttpStatus.NOT_FOUND),
-    DEVICE_NOT_AVAILABLE("Device is not available", HttpStatus.CONFLICT);
+    DEVICE_NOT_AVAILABLE("Device is not available", HttpStatus.CONFLICT),
+    ORDER_FEEDBACK_NOT_ELIGIBLE("Đơn hàng chưa được nghiệm thu nên chưa thể đánh giá", HttpStatus.CONFLICT),
+    ORDER_FEEDBACK_ALREADY_SUBMITTED("Đơn hàng này đã được đánh giá", HttpStatus.CONFLICT);
 
     String message;
     HttpStatus status;

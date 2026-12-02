@@ -10,6 +10,8 @@ import org.mapstruct.Mapping;
 @Mapper(componentModel = "spring", uses = {MissionMapperHelper.class, MissionPlanMapper.class})
 public interface MissionMapper {
 
+    @Mapping(source = "inspectionCorrection.id", target = "inspectionCorrectionId")
+    @Mapping(source = "inspectionCorrection.mission.id", target = "inspectionSourceMissionId")
     @Mapping(source = "order.id", target = "orderId")
     @Mapping(source = "replacesMissionId", target = "replacesMissionId")
     @Mapping(source = "order.orderCode", target = "orderCode")
@@ -27,6 +29,8 @@ public interface MissionMapper {
     @Mapping(source = "order.address", target = "address")
     @Mapping(source = "order.altitudeM", target = "altitudeM")
     @Mapping(source = "order.rejectReason", target = "rejectionReason")
+    @Mapping(source = "flightPermit.reusedFromMissionId", target = "flightPermitReusedFromMissionId")
+    @Mapping(source = "flightPermit.replacementRequired", target = "flightPermitReplacementRequired")
     @Mapping(source = "flightPermit.status", target = "flightPermitStatus", defaultValue = "PENDING")
     @Mapping(source = "flightPermit.updatedAt", target = "flightPermitUpdatedAt")
     @Mapping(source = "flightPermit.note", target = "flightPermitNote")
@@ -38,6 +42,7 @@ public interface MissionMapper {
     @Mapping(source = ".", target = "latitude", qualifiedByName = "missionLatitude")
     @Mapping(source = ".", target = "longitude", qualifiedByName = "missionLongitude")
     @Mapping(source = ".", target = "radiusM", qualifiedByName = "missionRadiusM")
+    @Mapping(source = ".", target = "coverageArea", qualifiedByName = "missionCoverageArea")
     @Mapping(source = ".", target = "mediaType", qualifiedByName = "missionMediaType")
     @Mapping(source = ".", target = "mediaSummary", qualifiedByName = "missionMediaSummary")
     // One method-local lookup supplies all resource fields; no application cache.
@@ -55,6 +60,9 @@ public interface MissionMapper {
     @Mapping(source = ".", target = "staffAssignments", qualifiedByName = "missionStaffAssignments")
     @Mapping(source = ".", target = "deviceAssignments", qualifiedByName = "missionDeviceAssignments")
     @Mapping(source = ".", target = "plan", qualifiedByName = "missionPlan")
+    @Mapping(target = "controlHandoverAt", ignore = true)
+    @Mapping(source = "cockpitUsageStartedAt", target = "cockpitUsageStartedAt")
+    @Mapping(source = "cockpitUsageEndedAt", target = "cockpitUsageEndedAt")
     MissionResponse toResponse(Mission mission);
 
     @Mapping(target = "estimatedRemainingBatteryPercent", source = ".", qualifiedByName = "planRemainingBattery")

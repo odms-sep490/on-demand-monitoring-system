@@ -1,0 +1,28 @@
+{
+  "cityCurrent": "Thành phố Hồ Chí Minh",
+  "cityAliases": ["tphcm", "tp hcm", "tp.hcm", "hcm", "ho chi minh", "thanh pho ho chi minh", "sai gon", "sg"],
+  "legacyDistricts": [
+    { "code": "Q1", "officialName": "Quận 1", "aliases": ["q1", "q.1", "quan 1", "quan mot"], "bbox": [106.682, 10.758, 106.712, 10.793] },
+    { "code": "Q3", "officialName": "Quận 3", "aliases": ["q3", "q.3", "quan 3", "quan ba"], "bbox": [106.670, 10.764, 106.697, 10.794] },
+    { "code": "Q4", "officialName": "Quận 4", "aliases": ["q4", "q.4", "quan 4", "quan bon", "quan tu"], "bbox": [106.691, 10.749, 106.718, 10.769] },
+    { "code": "Q5", "officialName": "Quận 5", "aliases": ["q5", "q.5", "quan 5", "quan nam"], "bbox": [106.653, 10.746, 106.686, 10.765] },
+    { "code": "Q6", "officialName": "Quận 6", "aliases": ["q6", "q.6", "quan 6", "quan sau"], "bbox": [106.618, 10.733, 106.657, 10.760] },
+    { "code": "Q7", "officialName": "Quận 7", "aliases": ["q7", "q.7", "quan 7", "quan bay"], "bbox": [106.692, 10.707, 106.757, 10.761] },
+    { "code": "Q8", "officialName": "Quận 8", "aliases": ["q8", "q.8", "quan 8", "quan tam"], "bbox": [106.605, 10.706, 106.696, 10.752] },
+    { "code": "Q10", "officialName": "Quận 10", "aliases": ["q10", "q.10", "quan 10", "quan muoi"], "bbox": [106.655, 10.762, 106.681, 10.783] },
+    { "code": "Q11", "officialName": "Quận 11", "aliases": ["q11", "q.11", "quan 11", "quan muoi mot"], "bbox": [106.634, 10.754, 106.663, 10.778] },
+    { "code": "Q12", "officialName": "Quận 12", "aliases": ["q12", "q.12", "quan 12", "quan muoi hai", "q muoi hai"], "bbox": [106.607, 10.822, 106.717, 10.903] },
+    { "code": "BINH_THANH", "officialName": "Quận Bình Thạnh", "aliases": ["binh thanh", "quan binh thanh", "q binh thanh", "q.binh thanh"], "bbox": [106.685, 10.785, 106.737, 10.834] },
+    { "code": "GO_VAP", "officialName": "Quận Gò Vấp", "aliases": ["go vap", "quan go vap", "q go vap", "q.go vap"], "bbox": [106.636, 10.811, 106.701, 10.861] },
+    { "code": "PHU_NHUAN", "officialName": "Quận Phú Nhuận", "aliases": ["phu nhuan", "quan phu nhuan", "q phu nhuan"], "bbox": [106.668, 10.787, 106.696, 10.812] },
+    { "code": "TAN_BINH", "officialName": "Quận Tân Bình", "aliases": ["tan binh", "quan tan binh", "q tan binh"], "bbox": [106.629, 10.779, 106.678, 10.834] },
+    { "code": "TAN_PHU", "officialName": "Quận Tân Phú", "aliases": ["tan phu", "quan tan phu", "q tan phu"], "bbox": [106.605, 10.760, 106.649, 10.815] },
+    { "code": "BINH_TAN", "officialName": "Quận Bình Tân", "aliases": ["binh tan", "quan binh tan", "q binh tan"], "bbox": [106.565, 10.715, 106.634, 10.822] },
+    { "code": "THU_DUC", "officialName": "Thành phố Thủ Đức", "aliases": ["thu duc", "tp thu duc", "thanh pho thu duc", "quan 2", "q2", "q.2", "quan 9", "q9", "q.9", "quan thu duc", "lang dai hoc", "khu cong nghe cao"], "bbox": [106.707, 10.742, 106.854, 10.903] },
+    { "code": "BINH_CHANH", "officialName": "Huyện Bình Chánh", "aliases": ["binh chanh", "huyen binh chanh"], "bbox": [106.456, 10.618, 106.706, 10.858] },
+    { "code": "HOC_MON", "officialName": "Huyện Hóc Môn", "aliases": ["hoc mon", "huyen hoc mon"], "bbox": [106.519, 10.833, 106.652, 10.946] },
+    { "code": "CU_CHI", "officialName": "Huyện Củ Chi", "aliases": ["cu chi", "huyen cu chi"], "bbox": [106.356, 10.916, 106.663, 11.160] },
+    { "code": "NHA_BE", "officialName": "Huyện Nhà Bè", "aliases": ["nha be", "huyen nha be"], "bbox": [106.688, 10.598, 106.784, 10.728] },
+    { "code": "CAN_GIO", "officialName": "Huyện Cần Giờ", "aliases": ["can gio", "huyen can gio"], "bbox": [106.742, 10.365, 107.015, 10.678] }
+  ]
+}

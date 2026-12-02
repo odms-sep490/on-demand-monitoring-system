@@ -1,14 +1,25 @@
 package com.ondemandmonitoring.mission.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ondemandmonitoring.ai.client.ChecklistImageVisionClient;
+import com.ondemandmonitoring.ai.config.ChecklistVisionProperties;
+import com.ondemandmonitoring.ai.config.OpenRouterProperties;
+import com.ondemandmonitoring.checklist.config.ChecklistDefaults;
+import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.common.exception.*;
+import com.ondemandmonitoring.imagequality.DeliveryImageQualityReader;
+import com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.Signal;
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.*;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
 import com.ondemandmonitoring.mission.domain.*;
+import com.ondemandmonitoring.mission.controller.ChecklistEvidenceController;
 import com.ondemandmonitoring.mission.dto.request.*;
 import com.ondemandmonitoring.mission.dto.response.ChecklistExecutionResponse;
 import com.ondemandmonitoring.mission.enums.*;
+import com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard;
+import com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy;
 import com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper;
 import com.ondemandmonitoring.mission.repository.*;
 import com.ondemandmonitoring.mission.service.impl.*;
@@ -19,10 +30,16 @@ import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class ChecklistCustomerSelectionServiceTest {
     final com.ondemandmonitoring.order.repository.OrderRepository orders = mock(com.ondemandmonitoring.order.repository.OrderRepository.class);
@@ -33,10 +50,22 @@ class ChecklistCustomerSelectionServiceTest {
     final MediaAssetRepository media = mock(MediaAssetRepository.class);
     final MissionResultRepository results = mock(MissionResultRepository.class);
     final IMissionAuthorizationService auth = mock(IMissionAuthorizationService.class);
+    final DeliveryImageQualityReader quality = mock(DeliveryImageQualityReader.class);
     final AuthenticatedUserResolver actor = mock(AuthenticatedUserResolver.class);
-    final ChecklistEvidenceServiceImpl service = new ChecklistEvidenceServiceImpl(missions, executions, evidence, media,
-            results, auth, actor, new ChecklistEvidencePolicy(),
-            org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class), mock(IMediaObjectStorage.class), orders, publishedEvidence);
+    final ChecklistEvidenceServiceImpl service = new ChecklistEvidenceServiceImpl(missions,
+                executions,
+                evidence,
+                media,
+                results,
+                auth,
+                actor,
+                new ChecklistEvidencePolicy(),
+                org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class),
+                mock(IMediaObjectStorage.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                orders,
+                publishedEvidence,
+                new ChecklistDeliverySuggestionPolicy(quality));
     final List<MissionChecklistEvidence> links = new ArrayList<>();
     Mission mission;
     MissionChecklistExecution execution;
@@ -55,7 +84,9 @@ class ChecklistCustomerSelectionServiceTest {
         execution.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT); execution.setAssessmentNote("Reviewed");
         execution.setAssessedBy("inspector"); execution.setAssessedAt(Instant.now());
         ScopeTestFixture.link(execution, mission);
+        ReflectionTestUtils.setField(service, "inspectionMutation", mock(InspectionCorrectionMutationGuard.class));
         when(missions.findOrderIdByMissionId("m")).thenReturn(Optional.of("o"));
+        when(missions.findById("m")).thenReturn(Optional.of(mission));
         when(orders.findByIdForUpdate("o")).thenReturn(Optional.of(order));
         when(missions.findByIdForUpdate("m")).thenReturn(Optional.of(mission));
         when(executions.findByIdForUpdate("e")).thenReturn(Optional.of(execution));
@@ -85,6 +116,200 @@ class ChecklistCustomerSelectionServiceTest {
     }
     void error(ErrorCode code, Runnable action) { assertEquals(code, assertThrows(ApiException.class, action::run).getErrorCode()); }
 
+    @Test void resolvesOnlyCurrentApprovedLinkedImagePreviewForSupportedSnapshot() {
+        var definition = new ChecklistDefinition();
+        definition.setSeedCode(ChecklistDefaults.code(8));
+        item.setSourceChecklist(definition);
+        item.setContent(ChecklistDefaults.CONTENTS.get(7));
+        item.setImageAssessmentCriteriaSnapshot(List.of("Roof is visible", "Roof detail is visible"));
+        var image = link("roof", "IMAGE").getMediaAsset();
+        image.setS3Bucket("private-bucket");
+        image.setS3Key("original.jpg");
+        image.setPreviewKey("preview.jpg");
+        image.setDerivativeStatus(MediaDerivativeStatus.READY);
+        var request = new ChecklistImageContentAssessmentRequest(0L, "en");
+
+        var target = service.resolveContentAssessment("m", "e", "roof", request);
+        assertEquals("preview.jpg", target.previewKey());
+        assertEquals(List.of("PHOTO_1", "PHOTO_2"),
+                target.criteria().stream().map(criterion -> criterion.code()).toList());
+        assertTrue(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        image.setPreviewKey(image.getS3Key());
+        assertFalse(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        error(ErrorCode.MEDIA_DERIVATIVE_UNAVAILABLE,
+                () -> service.resolveContentAssessment("m", "e", "roof", request));
+        image.setPreviewKey("preview.jpg");
+        item.setImageAssessmentCriteriaSnapshot(List.of());
+        assertFalse(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        error(ErrorCode.INVALID_REQUEST, () -> service.resolveContentAssessment("m", "e", "roof", request));
+        item.setImageAssessmentCriteriaSnapshot(null);
+        assertFalse(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        error(ErrorCode.INVALID_REQUEST, () -> service.resolveContentAssessment("m", "e", "roof", request));
+        error(ErrorCode.CONCURRENT_UPDATE, () -> service.resolveContentAssessment("m", "e", "roof",
+                new ChecklistImageContentAssessmentRequest(1L, "en")));
+        when(auth.canSelectCustomerEvidence("m")).thenReturn(false);
+        error(ErrorCode.ACCESS_DENIED, () -> service.resolveContentAssessment("m", "e", "roof", request));
+        verify(evidence, never()).saveAllAndFlush(any());
+    }
+
+    @Test void usesConfiguredSnapshotForAnUnseededChecklist() {
+        var definition = new ChecklistDefinition();
+        definition.setImageAssessmentCriteria(List.of("Current catalog criterion"));
+        item.setSourceChecklist(definition);
+        item.setContent("Photograph the marked access road");
+        item.setExpectedOutputsSnapshot(List.of("Wide shot of the access road"));
+        item.setImageAssessmentCriteriaSnapshot(List.of("Road is visible from end to end"));
+        var image = link("road", "IMAGE").getMediaAsset();
+        image.setS3Bucket("private-bucket");
+        image.setS3Key("original.jpg");
+        image.setPreviewKey("preview.jpg");
+        image.setDerivativeStatus(MediaDerivativeStatus.READY);
+        var request = new ChecklistImageContentAssessmentRequest(0L, "en");
+
+        var target = service.resolveContentAssessment("m", "e", "road", request);
+        assertEquals("Road is visible from end to end", target.criteria().getFirst().instruction());
+        definition.setImageAssessmentEnabled(false);
+        assertFalse(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        error(ErrorCode.CHECKLIST_IMAGE_ASSESSMENT_DISABLED,
+                () -> service.resolveContentAssessment("m", "e", "road", request));
+        assertEquals(List.of("Road is visible from end to end"), item.getImageAssessmentCriteriaSnapshot());
+        definition.setImageAssessmentEnabled(true);
+        assertEquals(target, service.resolveContentAssessment("m", "e", "road", request));
+        assertEquals(List.of("Wide shot of the access road"), target.context().expectedOutputs());
+        assertTrue(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+        item.setImageAssessmentCriteriaSnapshot(List.of());
+        assertFalse(service.getDeliverySuggestion("m", "e").contentAssessmentAvailable());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ODMS_TEST_LOCAL_VISION", matches = "true")
+    void inspectorEndpointReturnsRealOllamaFindings() throws Exception {
+        item.setContent("Photograph the test target");
+        item.setImageAssessmentCriteriaSnapshot(List.of("A black rectangle is visible on a white background."));
+        var image = link("target", "IMAGE").getMediaAsset();
+        image.setS3Bucket("private-bucket");
+        image.setS3Key("original.jpg");
+        image.setPreviewKey("preview.jpg");
+        image.setDerivativeStatus(MediaDerivativeStatus.READY);
+
+        byte[] jpeg = syntheticTargetJpeg();
+        var storage = mock(IMediaObjectStorage.class);
+        when(storage.open("private-bucket", "preview.jpg")).thenAnswer(call ->
+                new IMediaObjectStorage.StoredObjectStream(new java.io.ByteArrayInputStream(jpeg),
+                        (long) jpeg.length, "image/jpeg"));
+        var configuration = new ChecklistVisionProperties();
+        configuration.setEnabled(true);
+        configuration.setProvider(ChecklistVisionProperties.Provider.OLLAMA);
+        configuration.setModel("qwen3-vl:2b-instruct");
+        var vision = new ChecklistImageVisionClient(configuration, new OpenRouterProperties(), new ObjectMapper());
+        try {
+            var settings = mock(com.ondemandmonitoring.ai.service.ChecklistImageAiSettingsService.class);
+            when(settings.isEnabled()).thenReturn(true);
+            var assessment = new ChecklistImageContentAssessmentService(service, storage, vision, actor,
+                    java.time.Clock.systemUTC(), settings);
+            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(service, assessment)).build();
+            mvc.perform(post("/api/missions/m/checklist-executions/e/evidence/target/content-assessment")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"expectedVersion":0,"language":"en"}
+                            """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.evidenceId").value("target"))
+                    .andExpect(jsonPath("$.data.criteria[0].code").value("PHOTO_1"))
+                    .andExpect(jsonPath("$.data.criteria[0].observation").isNotEmpty())
+                    .andExpect(jsonPath("$.data.verdict").value("MATCH"));
+        } finally {
+            ReflectionTestUtils.invokeMethod(vision, "close");
+        }
+    }
+
+    private static byte[] syntheticTargetJpeg() throws java.io.IOException {
+        var image = new java.awt.image.BufferedImage(320, 200, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try {
+            graphics.setColor(java.awt.Color.WHITE);
+            graphics.fillRect(0, 0, 320, 200);
+            graphics.setColor(java.awt.Color.BLACK);
+            graphics.fillRect(60, 60, 200, 80);
+        } finally {
+            graphics.dispose();
+        }
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "jpeg", bytes);
+        return bytes.toByteArray();
+    }
+
+    @Test void suggestionReadsOnlyEligibleImagesFromCurrentExecutionAndDoesNotChangeSelection() {
+        var image = link("image", "IMAGE");
+        var selected = link("video", "VIDEO"); selected.setSelectedForCustomer(true);
+        link("rejected", "IMAGE").getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
+        link("detached", "IMAGE").setDetachedAt(Instant.now());
+        var sibling = new MissionChecklistExecution(); sibling.setId("sibling"); sibling.setMissionId("m");
+        link("sibling", "IMAGE").setMissionChecklistExecution(sibling);
+        item.setEvidencePolicyVersion(3); item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_AND_VIDEO);
+        item.setMinimumImageCount(2); item.setMinimumVideoCount(1); item.setMinimumEvidenceCount(3);
+        execution.setVersion(7L);
+        when(quality.read("m", List.of(image.getMediaAsset())))
+                .thenReturn(Map.of("media-image", new Signal("check", null, "PASS", 0L)));
+
+        var suggestion = service.getDeliverySuggestion("m", "e");
+
+        assertEquals(7L, suggestion.executionVersion());
+        assertEquals(2, suggestion.requiredImageCount());
+        assertEquals(1, suggestion.suggestedImageCount());
+        assertEquals(List.of("image"), suggestion.suggestedImageEvidenceIds());
+        assertEquals(List.of("image"), suggestion.candidates().stream().map(candidate -> candidate.evidenceId()).toList());
+        assertEquals(List.of("INSUFFICIENT_RECOMMENDABLE_IMAGES"), suggestion.warnings());
+        assertFalse(image.isSelectedForCustomer());
+        assertTrue(selected.isSelectedForCustomer());
+        assertEquals(7L, execution.getVersion());
+        verify(executions, never()).findByIdForUpdate(anyString());
+        verify(executions, never()).saveAndFlush(any());
+        verify(evidence, never()).saveAllAndFlush(any());
+        verifyNoInteractions(media, orders);
+    }
+
+    @Test void suggestionUsesDistinctEligibleSelectedVideosForLegacyMixedQuotas() {
+        item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_OR_VIDEO);
+        var first = link("first", "VIDEO"); first.setSelectedForCustomer(true);
+        var copy = link("copy", "VIDEO"); copy.setSelectedForCustomer(true);
+        copy.getMediaAsset().setChecksumSha256("FIRST");
+        var rejected = link("rejected", "VIDEO"); rejected.setSelectedForCustomer(true);
+        rejected.getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
+        link("unselected", "VIDEO");
+        assertEquals(1, service.getDeliverySuggestion("m", "e").requiredImageCount());
+
+        item.setEvidencePolicyVersion(1); item.setMinimumEvidenceCount(1);
+        assertEquals(0, service.getDeliverySuggestion("m", "e").requiredImageCount());
+
+        item.setEvidencePolicyVersion(2); item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_AND_VIDEO);
+        assertEquals(1, service.getDeliverySuggestion("m", "e").requiredImageCount());
+
+        item.setRequiredEvidenceType(RequiredEvidenceType.VIDEO);
+        link("image", "IMAGE");
+        var videoOnly = service.getDeliverySuggestion("m", "e");
+        assertEquals(0, videoOnly.requiredImageCount());
+        assertTrue(videoOnly.candidates().isEmpty());
+        assertTrue(videoOnly.warnings().isEmpty());
+    }
+
+    @Test void suggestionSharesSelectionPermissionPublicationAndExecutionGuards() {
+        when(auth.canSelectCustomerEvidence("m")).thenReturn(false);
+        error(ErrorCode.ACCESS_DENIED, () -> service.getDeliverySuggestion("m", "e"));
+        when(auth.canSelectCustomerEvidence("m")).thenReturn(true);
+        when(publishedEvidence.existsByMediaAsset_Mission_Id("m")).thenReturn(true);
+        error(ErrorCode.CHECKLIST_EXECUTION_LOCKED, () -> service.getDeliverySuggestion("m", "e"));
+        when(publishedEvidence.existsByMediaAsset_Mission_Id("m")).thenReturn(false);
+        execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> service.getDeliverySuggestion("m", "e"));
+        execution.setMissionId("other");
+        error(ErrorCode.CHECKLIST_EXECUTION_PARENT_MISMATCH, () -> service.getDeliverySuggestion("m", "e"));
+        execution.setMissionId("m");
+        execution.getMissionChecklistAssignment().setRemovedAt(Instant.now());
+        error(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID, () -> service.getDeliverySuggestion("m", "e"));
+        verifyNoInteractions(quality);
+    }
+
     @Test void draftBelowMinimumIsSavedAndSelectionDoesNotChangeAssessment() {
         var one = link("one", "IMAGE"); var reserve = link("reserve", "IMAGE");
         var assessedAt = execution.getAssessedAt();
@@ -100,6 +325,70 @@ class ChecklistCustomerSelectionServiceTest {
         order.verify(orders).findByIdForUpdate("o");
         order.verify(missions).findByIdForUpdate("m"); order.verify(executions).findByIdForUpdate("e");
         order.verify(media).findByIdForUpdate(one.getMediaAsset().getId());
+    }
+
+    private MissionChecklistExecution secondExecution() {
+        var otherItem=new OrderChecklistItem(); otherItem.setId("i2"); otherItem.setOrder(mission.getOrder());
+        otherItem.setEvidencePolicyVersion(2); otherItem.setRequiredEvidenceType(RequiredEvidenceType.IMAGE); otherItem.setMinimumEvidenceCount(1);
+        var row=new MissionChecklistExecution(); row.setId("e2"); row.setMissionId("m"); row.setOrderId("o"); row.setOrderChecklistItemId("i2");
+        row.setOrderChecklistItem(otherItem); row.setVersion(0L); row.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        row.setExecutionStatus(ChecklistExecutionStatus.COMPLETED); ScopeTestFixture.link(row,mission);
+        when(executions.findByIdForUpdate("e2")).thenReturn(Optional.of(row));
+        when(executions.saveAndFlush(row)).thenAnswer(call -> { row.setVersion(row.getVersion()+1); return row; });
+        when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution,row));
+        return row;
+    }
+    private MissionCustomerAllocationRequest.Selection plan(MissionChecklistExecution row,String... ids) {
+        return new MissionCustomerAllocationRequest.Selection(row.getId(),row.getVersion(),List.of(ids));
+    }
+    @Test void sharedEvidenceIsAllowedButDuplicateDeliveryIdentityIsRejectedIncludingChecksumAliases() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var alias=link("alias","IMAGE"); alias.setMissionChecklistExecution(second);
+        alias.getMediaAsset().setChecksumSha256(shared.getMediaAsset().getChecksumSha256());
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED,() -> service.selectForCustomer("m","e2",new ChecklistCustomerSelectionRequest(0L,List.of("alias"),false)));
+        assertFalse(alias.isSelectedForCustomer()); assertTrue(shared.isSelectedForCustomer());
+        assertEquals(2,service.active("m").size());
+        verify(executions,never()).saveAndFlush(second);
+    }
+    @Test void atomicTransferChangesBothSelectionsVersionsAndKeepsAssessmentsAndEvidence() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var assessedAt=execution.getAssessedAt();
+        service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),plan(second,"target")),false));
+        assertFalse(shared.isSelectedForCustomer()); assertTrue(target.isSelectedForCustomer());
+        assertEquals(2L,execution.getVersion()); assertEquals(1L,second.getVersion());
+        assertEquals(assessedAt,execution.getAssessedAt()); assertEquals(ChecklistAssessmentStatus.COMPLIANT,second.getAssessmentStatus());
+        assertNull(shared.getDetachedAt()); assertNull(target.getDetachedAt());
+    }
+    @Test void staleTransferAndApprovedShortfallLeaveEverySelectionUntouched() {
+        var shared=link("shared","IMAGE"); select(false,"shared");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var stale=new MissionCustomerAllocationRequest.Selection("e2",9L,List.of("target"));
+        error(ErrorCode.CONCURRENT_UPDATE,() -> service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),stale),false)));
+        assertTrue(shared.isSelectedForCustomer()); assertFalse(target.isSelectedForCustomer());
+        var result=new MissionResult(); result.setApprovalStatus(MissionResultApprovalStatus.APPROVED); result.setInspectorConfirmed(true);
+        when(results.findByMissionId("m")).thenReturn(Optional.of(result));
+        error(ErrorCode.CHECKLIST_NOT_READY,() -> service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(List.of(plan(execution),plan(second,"target")),false)));
+        assertTrue(shared.isSelectedForCustomer()); assertFalse(target.isSelectedForCustomer());
+    }
+    @Test void globalSuggestionRebalancesSharedFilesInsteadOfGreedilyLeavingTheRestrictedChecklistShort() {
+        item.setMinimumEvidenceCount(1);
+        var shared=link("shared","IMAGE"); var reserve=link("reserve","IMAGE");
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var result=service.getCustomerAllocation("m");
+        assertTrue(result.quantity().ready());
+        assertEquals(List.of("reserve"),result.selections().getFirst().evidenceIds());
+        assertEquals(List.of("target"),result.selections().getLast().evidenceIds());
+        assertFalse(shared.isSelectedForCustomer()); assertFalse(reserve.isSelectedForCustomer());
+        service.applyCustomerAllocation("m",new MissionCustomerAllocationRequest(result.selections(),false));
+        assertTrue(reserve.isSelectedForCustomer()); assertTrue(target.isSelectedForCustomer()); assertFalse(shared.isSelectedForCustomer());
+    }
+    @Test void allocationReportsShortfallsAndSkipsUnapprovedMediaWithoutMutatingEvidence() {
+        var shared=link("shared","IMAGE"); var bad=link("bad","IMAGE"); bad.getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
+        var second=secondExecution(); var target=link("target","IMAGE"); target.setMissionChecklistExecution(second); target.setMediaAsset(shared.getMediaAsset());
+        var result=service.getCustomerAllocation("m");
+        assertFalse(result.quantity().ready()); assertEquals(2,result.quantity().missingFiles());
+        assertFalse(bad.isSelectedForCustomer()); verify(evidence,never()).saveAllAndFlush(any());
     }
 
     @Test void identicalSelectionPreservesAuditAndVersionButStillChecksExpectedVersion() {
@@ -157,9 +446,10 @@ class ChecklistCustomerSelectionServiceTest {
     @Test void reserveEvidenceDoesNotBlockStrictApprovalAndDuplicateChecksumsCannotMeetMinimum() {
         var one = link("one", "IMAGE"); var two = link("two", "IMAGE"); var reserve = link("reserve", "IMAGE");
         reserve.getMediaAsset().setMediaStatus(MediaStatus.REJECTED);
-        two.getMediaAsset().setChecksumSha256("ONE"); select(false, "one", "two");
+        two.getMediaAsset().setChecksumSha256("ONE");
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED, () -> select(false, "one", "two"));
         assertFalse(service.readyForInspectorApproval(execution, links));
-        two.getMediaAsset().setChecksumSha256("different"); assertTrue(service.readyForInspectorApproval(execution, links));
+        two.getMediaAsset().setChecksumSha256("different"); select(false, "one", "two"); assertTrue(service.readyForInspectorApproval(execution, links));
         assertFalse(service.ready(execution, links, true), "Legacy approval still considers all attachments");
         assertTrue(service.enrich(new ChecklistExecutionResponse(), execution, links).isReadyForFinalApproval());
         one.getMediaAsset().setMediaStatus(MediaStatus.REJECTED); assertFalse(service.readyForInspectorApproval(execution, links));
@@ -184,8 +474,8 @@ class ChecklistCustomerSelectionServiceTest {
 
     @Test void attachmentAndDetachInvalidateAcceptanceButDuplicateAttachDoesNot() {
         var one = link("one", "IMAGE"); one.setSelectedForCustomer(true);
-        when(evidence.findByMissionChecklistExecution_IdAndMediaAsset_IdAndDetachedAtIsNull("e", "media-one"))
-                .thenReturn(Optional.of(one));
+        when(evidence.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "media-one"))
+                .thenReturn(List.of(one));
         service.attach("m", new BatchChecklistEvidenceRequest("media-one",
                 List.of(new BatchChecklistEvidenceRequest.Target("e", 0L)), null));
         assertEquals(ChecklistAssessmentStatus.COMPLIANT, execution.getAssessmentStatus()); assertEquals(0L, execution.getVersion());
@@ -224,6 +514,7 @@ class ChecklistCustomerSelectionServiceTest {
                 executions, results, auth, actor,
                 org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.mission.mapper.MissionChecklistExecutionMapper.class),
                 service, mock(com.ondemandmonitoring.finance.service.IAcceptedChecklistGuidanceService.class));
+        ReflectionTestUtils.setField(checklist, "inspectionCorrections", mock(InspectionCorrectionPolicy.class));
 
         assertTrue(checklist.isReadyForSubmission(mission), "Reserve media cannot block the operational minimum");
         assertTrue(checklist.isReadyForInspectorApproval(mission));

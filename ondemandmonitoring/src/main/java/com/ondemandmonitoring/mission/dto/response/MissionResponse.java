@@ -13,6 +13,7 @@ import lombok.experimental.FieldDefaults;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @Getter
 @Builder
@@ -21,6 +22,8 @@ public class MissionResponse {
 
     @Schema(description = "Unique identifier of the mission", example = "550e8400-e29b-41d4-a716-446655440000")
     String id;
+    String inspectionCorrectionId;
+    String inspectionSourceMissionId;
 
     @Schema(description = "Unique code of the mission", example = "MS-2026-0001")
     String missionCode;
@@ -32,6 +35,8 @@ public class MissionResponse {
 
     String resultRevisionCaseId;
 
+    String flightPermitReusedFromMissionId;
+    boolean flightPermitReplacementRequired;
     FlightPermitStatus flightPermitStatus;
     Instant flightPermitUpdatedAt;
     String flightPermitNote;
@@ -86,6 +91,8 @@ public class MissionResponse {
 
     Double radiusM;
 
+    Map<String, Object> coverageArea;
+
     Double altitudeM;
 
     String deviceId;
@@ -112,11 +119,15 @@ public class MissionResponse {
 
     List<MissionStaffAssignmentResponse> staffAssignments;
 
+    @lombok.Setter
+    boolean declinedAssignmentHistory;
+
     List<MissionDeviceAssignmentResponse> deviceAssignments;
 
     MissionPlanResponse plan;
 
     @Schema(description = "Scheduled start timestamp")
+    Instant planningFinalizedAt;
     Instant scheduledStartAt;
 
     @Schema(description = "Scheduled end timestamp")
@@ -124,6 +135,13 @@ public class MissionResponse {
 
     @Schema(description = "Actual start timestamp")
     Instant actualStartAt;
+
+    Instant cockpitUsageStartedAt;
+    Instant cockpitUsageEndedAt;
+
+    @lombok.Setter
+    @Schema(description = "Most recent confirmed control handover timestamp")
+    Instant controlHandoverAt;
 
     @Schema(description = "Actual end timestamp")
     Instant actualEndAt;

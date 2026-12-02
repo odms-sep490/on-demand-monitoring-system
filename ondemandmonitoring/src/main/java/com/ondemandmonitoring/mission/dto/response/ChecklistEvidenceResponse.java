@@ -8,6 +8,7 @@ import lombok.Data;
 public class ChecklistEvidenceResponse {
     private String evidenceId;
     private String mediaId;
+    private String deliveryIdentity;
     private String executionId;
     private String attachedBy;
     private Instant attachedAt;

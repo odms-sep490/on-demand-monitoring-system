@@ -1,0 +1,387 @@
+[
+  {
+    "name": "search_location",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "search_street",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "search_landmark",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "search_administrative_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "search_intersection",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "resolve_location_candidate",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "get_location_boundary",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "reverse_geocode",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "select_location",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "set_coordinates",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "center_map",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "zoom_to_location",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "fit_map_bounds",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "set_map_layer",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_circle",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_rectangle",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_square",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_polygon",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_boundary",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "draw_area_by_hectares",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "buffer_polygon",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "resize_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "move_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "rotate_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "clear_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "undo_map_action",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "redo_map_action",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "calculate_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "validate_geometry",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "get_current_map_state",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "save_monitoring_area",
+    "domain": "geo_ai",
+    "source": "geoAiEngine.ts"
+  },
+  {
+    "name": "append_description",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "clear_field",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "confirm_submission",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "fill_description",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "find_next_missing_field",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_active_field",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_available_services",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_current_page",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_current_step",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_flight_purposes",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_form_state",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_missing_fields",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "get_visible_fields",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "go_next_step",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "go_previous_step",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "resolve_option_by_index",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "resolve_option_by_name",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "review_request",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "select_flight_purpose",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "select_service",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "update_field",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "validate_current_step",
+    "domain": "form_workflow_v16",
+    "source": "toolRegistryV16.ts"
+  },
+  {
+    "name": "v19_intent:AMBIGUOUS_REQUEST",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:APPEND",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:BACKTRACK",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CANCEL",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CHANGE_MIND",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CLEAR",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CONFIRMATION",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CONSULTATION",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:CORRECT_PREVIOUS",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:INTERRUPTION",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:KEEP_EXISTING",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:MULTI_FIELD_UPDATE",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:NAVIGATE",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:QUESTION",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:REDO",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:REJECTION",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:REMOVE",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:REPLACE",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:RESTART",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:RESUME",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:SELECT",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:SKIP",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:UNDO",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  },
+  {
+    "name": "v19_intent:UPDATE",
+    "domain": "unhappy_path_v19",
+    "source": "unhappyPathEngineV19.ts"
+  }
+]

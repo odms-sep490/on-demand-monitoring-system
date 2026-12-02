@@ -2,6 +2,12 @@
 -- psql -v ON_ERROR_STOP=1 -f verify_current_schema.sql
 -- No DDL, data writes, backfill or lifecycle commands.
 BEGIN READ ONLY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='missions' AND column_name='planning_finalized_at' AND data_type='timestamp with time zone') THEN
+        RAISE EXCEPTION 'Mission permit lead-time anchor is missing';
+    END IF;
+END $$;
 SET LOCAL search_path = public, pg_catalog;
 DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; BEGIN
     FOREACH actual IN ARRAY ARRAY['postgis','vector','btree_gist'] LOOP
@@ -31,6 +37,8 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         ('order_checklist_items','ck_order_checklist_manager_quote','c'),
         ('services','ck_services_default_price','c'),
         ('checklist_definitions','ck_checklist_pricing','c'),
+        ('checklist_device_requirements','uk_checklist_device_requirement','u'),
+        ('mission_template_items','uk_mission_template_item','u'),
         ('service_checklists','ck_service_checklist_overrides','c'),
         ('pricing_rules','ck_pricing_rule_media','c'),
         ('mission_checklist_assignments','uk_assignment_identity','u'),
@@ -59,6 +67,11 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         ('mission_checklist_evidence','fk_evidence_media_mission','FOREIGN KEY (media_asset_id, mission_id) REFERENCES drone_media(id, mission_id) ON DELETE RESTRICT'),
         ('mission_checklist_evidence','fk_evidence_attached_user','FOREIGN KEY (attached_by) REFERENCES users(id) ON DELETE RESTRICT'),
         ('mission_checklist_evidence','fk_evidence_detached_user','FOREIGN KEY (detached_by) REFERENCES users(id) ON DELETE RESTRICT')
+        ,('checklist_device_requirements','fk_checklist_device_requirement_checklist','FOREIGN KEY (checklist_definition_id) REFERENCES checklist_definitions(id)')
+        ,('checklist_device_requirements','fk_checklist_device_requirement_type','FOREIGN KEY (device_type_id) REFERENCES device_types(id)')
+        ,('mission_templates','fk_mission_template_service','FOREIGN KEY (service_id) REFERENCES services(id)')
+        ,('mission_template_items','fk_mission_template_item_template','FOREIGN KEY (mission_template_id) REFERENCES mission_templates(id)')
+        ,('mission_template_items','fk_mission_template_item_checklist','FOREIGN KEY (checklist_definition_id) REFERENCES checklist_definitions(id)')
     ) AS expected(table_name,constraint_name,definition) LOOP
         SELECT pg_get_constraintdef(oid) INTO actual FROM pg_constraint
             WHERE conrelid=to_regclass('public.'||e.table_name)
@@ -82,6 +95,11 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         ('uk_resource_reservation_active_pair','resource_time_locks','resource_id,mission_id',true,'released_atisnull'),
         ('ix_resource_reservation_active_window','resource_time_locks','resource_id,start_time,end_time',false,'released_atisnull'),
         ('ix_order_checklist_order','order_checklist_items','order_id,display_order,id',false,'')
+        ,('ix_checklist_device_requirement_checklist','checklist_device_requirements','checklist_definition_id',false,'')
+        ,('ix_checklist_device_requirement_type','checklist_device_requirements','device_type_id',false,'')
+        ,('ix_mission_template_service','mission_templates','service_id',false,'')
+        ,('ix_mission_template_item_template','mission_template_items','mission_template_id',false,'')
+        ,('ix_mission_template_item_checklist','mission_template_items','checklist_definition_id',false,'')
     ) AS expected(index_name,table_name,column_names,is_unique,predicate) LOOP
         SELECT i.*,am.amname INTO meta FROM pg_index i
             JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am am ON am.oid=c.relam
@@ -121,6 +139,16 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         AND attname='mission_checklist_assignment_id' AND attnotnull) THEN
         RAISE EXCEPTION 'Execution assignment link must be NOT NULL';
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.mission_templates'::regclass
+        AND attname='scope_label' AND attnotnull
+        AND format_type(atttypid,atttypmod)='character varying(255)') THEN
+        RAISE EXCEPTION 'Mission template scope_label must be varchar(255) NOT NULL';
+    END IF;
+    IF EXISTS (SELECT 1 FROM mission_template_items item
+        JOIN mission_templates template ON template.id=item.mission_template_id
+        GROUP BY template.service_id,item.checklist_definition_id HAVING count(*) > 1) THEN
+        RAISE EXCEPTION 'Checklist overlap exists between mission templates of the same service';
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.order_checklist_items'::regclass
         AND attname='required_evidence_type' AND attnotnull
         AND format_type(atttypid,atttypmod)='character varying(30)') THEN
@@ -149,13 +177,6 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
     IF actual IS DISTINCT FROM 'EXCLUDE USING gist (resource_id WITH =, tstzrange(start_time, end_time, ''[)''::text) WITH &&) WHERE ((released_at IS NULL))' THEN
         RAISE EXCEPTION 'Reservation exclusion must use active half-open windows';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.missions'::regclass AND contype='c'
-        AND convalidated AND pg_get_constraintdef(oid) LIKE '%safe_stop_status%'
-        AND pg_get_constraintdef(oid) LIKE '%READY_FOR_CANCELLATION%'
-        AND pg_get_constraintdef(oid) LIKE '%REQUESTED%'
-        AND pg_get_constraintdef(oid) LIKE '%IN_PROGRESS%' AND pg_get_constraintdef(oid) LIKE '%FAILED%') THEN
-        RAISE EXCEPTION 'Safe-stop enum check missing';
-    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.resource_reservation_mutex'::regclass
         AND attname='resource_id' AND attnotnull AND format_type(atttypid,atttypmod)='character varying(100)')
         OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.resource_reservation_mutex'::regclass AND contype='p') THEN
@@ -183,6 +204,147 @@ DO $$ DECLARE e record; actual text; keys text[]; predicate text; meta record; B
         AND pg_get_constraintdef(oid) LIKE '%TRANSFER_FAILED%'
         AND pg_get_constraintdef(oid) LIKE '%TRANSFER_ACK_LOST%') THEN
         RAISE EXCEPTION 'Upload failure category check missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.media_upload_attempts'::regclass
+        AND attname='upload_channel' AND attnotnull
+        AND format_type(atttypid,atttypmod)='character varying(30)')
+        OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.media_upload_attempts'::regclass
+        AND attname='uploaded_by' AND NOT attisdropped
+        AND format_type(atttypid,atttypmod)='character varying(255)') THEN
+        RAISE EXCEPTION 'Media upload attempt channel/actor columns missing or invalid';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_upload_attempts'::regclass
+        AND conname='ck_media_upload_channel' AND contype='c' AND convalidated
+        AND pg_get_constraintdef(oid) LIKE '%FLIGHT_CONTROLLER%'
+        AND pg_get_constraintdef(oid) LIKE '%STAFF_FILE%') THEN
+        RAISE EXCEPTION 'Media upload channel constraint missing';
+    END IF;
+    FOR meta IN SELECT * FROM (VALUES
+        ('mission_inspection_correction_items','rejection_snapshot','jsonb'),
+        ('mission_inspection_correction_events','rejection_snapshot','jsonb'),
+        ('media_capture_metadata','inspection_correction_id','character varying(255)'),
+        ('media_capture_metadata','capture_time_source','character varying(30)'),
+        ('media_capture_metadata','capture_time_zone','character varying(40)'),
+        ('media_capture_metadata','metadata_captured_at','timestamp with time zone'),
+        ('media_capture_metadata','metadata_time_zone','character varying(40)'),
+        ('media_capture_metadata','capture_time_confirmed_by','character varying(255)'),
+        ('media_capture_metadata','capture_time_confirmed_at','timestamp with time zone'),
+        ('media_capture_metadata','capture_time_confirmation_reason','character varying(500)'),
+        ('media_derivatives','derivative_status','character varying(24)'),
+        ('media_derivatives','thumbnail_key','character varying(1000)'),
+        ('media_derivatives','preview_key','character varying(1000)'),
+        ('media_derivatives','thumbnail_size_bytes','bigint'),
+        ('media_derivatives','preview_size_bytes','bigint'),
+        ('media_derivatives','derivative_attempt_count','integer'),
+        ('media_derivatives','derivative_processed_at','timestamp with time zone'),
+        ('media_derivatives','derivative_error_code','character varying(80)')) AS fields(table_name,name,data_type) LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.'||meta.table_name)
+            AND attname=meta.name AND NOT attisdropped
+            AND (format_type(atttypid,atttypmod)=meta.data_type
+                OR (meta.data_type='timestamp with time zone' AND atttypid='timestamptz'::regtype))) THEN
+            RAISE EXCEPTION 'Missing/invalid media detail column %.%', meta.table_name, meta.name;
+        END IF;
+    END LOOP;
+    FOREACH actual IN ARRAY ARRAY['media_capture_metadata','media_derivatives'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.'||actual)
+            AND attname='version' AND format_type(atttypid,atttypmod)='bigint' AND attnotnull AND NOT attisdropped)
+           OR NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='media_id'
+                WHERE c.conrelid=to_regclass('public.'||actual) AND c.contype='p' AND c.conkey=ARRAY[a.attnum]::smallint[])
+           OR NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attname='media_id'
+                JOIN pg_attribute parent ON parent.attrelid=c.confrelid AND parent.attname='id'
+                WHERE c.conrelid=to_regclass('public.'||actual) AND c.contype='f'
+                AND c.confrelid='public.drone_media'::regclass AND c.convalidated
+                AND c.conkey=ARRAY[a.attnum]::smallint[] AND c.confkey=ARRAY[parent.attnum]::smallint[]) THEN
+            RAISE EXCEPTION 'Media detail shared identity/version/FK missing: %', actual;
+        END IF;
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass
+        AND conname='ck_media_capture_time_source' AND convalidated) OR NOT EXISTS
+        (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_derivatives'::regclass
+        AND conname='ck_media_derivative_state' AND convalidated) THEN
+        RAISE EXCEPTION 'Media detail invariant checks missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass
+        AND conname='fk_capture_metadata_correction' AND contype='f'
+        AND confrelid='public.mission_inspection_corrections'::regclass AND convalidated) THEN
+        RAISE EXCEPTION 'Media dossier upload context FK missing';
+    END IF;
+    IF EXISTS (SELECT 1 FROM drone_media m LEFT JOIN media_derivatives d ON d.media_id=m.id WHERE d.media_id IS NULL) THEN
+        RAISE EXCEPTION 'Media detail invariant violated: every media asset must own a derivative row';
+    END IF;
+    -- Contract tables and ordinary constraints are created by Hibernate, not a separate migration.
+    IF to_regclass('public.order_contracts') IS NULL OR to_regclass('public.contract_submissions') IS NULL OR to_regclass('public.contract_cancellations') IS NULL THEN
+        RAISE EXCEPTION 'Order contract schema missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='invoices'
+        AND column_name='contract_required' AND data_type='boolean' AND is_nullable='NO')
+        OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='invoices'
+        AND column_name='contract_confirmed_at' AND data_type='timestamp with time zone')
+        OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='invoices'
+        AND column_name='contract_submitted_at' AND data_type='timestamp with time zone') THEN
+        RAISE EXCEPTION 'Invoice contract gate schema missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='order_contracts'
+        AND column_name='quote_id' AND is_nullable='NO') OR NOT EXISTS
+        (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='order_contracts'
+        AND column_name='invoice_id' AND is_nullable='YES') THEN
+        RAISE EXCEPTION 'Contract must bind a quote before invoice creation';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='order_contracts'
+        AND column_name='submission_revision' AND is_nullable='NO') OR NOT EXISTS
+        (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='contract_submissions'
+        AND column_name='cleanup_attempts' AND is_nullable='NO') OR NOT EXISTS
+        (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='contract_submissions'
+        AND column_name='document_deleted_at') THEN
+        RAISE EXCEPTION 'Signed contract replacement/cleanup schema missing';
+    END IF;
+    -- Hibernate may generate the OneToOne unique constraint name; verify its actual column.
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid
+        AND a.attname='invoice_id' WHERE c.conrelid='public.order_contracts'::regclass
+        AND c.contype='u' AND c.conkey=ARRAY[a.attnum]::smallint[] AND c.convalidated) THEN
+        RAISE EXCEPTION 'Contract invoice uniqueness missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid
+        AND a.attname='quote_id' WHERE c.conrelid='public.order_contracts'::regclass
+        AND c.contype='u' AND c.conkey=ARRAY[a.attnum]::smallint[] AND c.convalidated) THEN
+        RAISE EXCEPTION 'Contract quote uniqueness missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid
+        AND a.attname='order_id' WHERE c.conrelid='public.contract_cancellations'::regclass
+        AND c.contype='u' AND c.conkey=ARRAY[a.attnum]::smallint[] AND c.convalidated) THEN
+        RAISE EXCEPTION 'Contract cancellation Order uniqueness missing';
+    END IF;
+    FOR e IN SELECT * FROM (VALUES
+        ('contract_cancellations','uk_contract_cancellation_request','u'),
+        ('contract_cancellations','ck_contract_cancellation_state','c'),
+        ('order_contracts','uk_contract_number','u'),
+        ('order_contracts','ck_order_contract_state','c'),
+        ('contract_submissions','uk_contract_submission_number','u'),
+        ('contract_submissions','ck_contract_submission_state','c')
+    ) AS required(table_name,constraint_name,constraint_type) LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('public.'||e.table_name)
+            AND conname=e.constraint_name AND contype::text=e.constraint_type AND convalidated) THEN
+            RAISE EXCEPTION 'Contract constraint missing: %.%',e.table_name,e.constraint_name;
+        END IF;
+    END LOOP;
+    IF to_regclass('public.mission_inspection_corrections') IS NULL
+       OR to_regclass('public.mission_inspection_correction_items') IS NULL
+       OR to_regclass('public.mission_inspection_correction_events') IS NULL THEN
+        RAISE EXCEPTION 'Inspection correction schema missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.mission_inspection_corrections'::regclass
+        AND conname='uk_inspection_correction_active' AND contype='u' AND convalidated)
+       OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.mission_inspection_corrections'::regclass
+        AND conname='ck_inspection_correction_state' AND contype='c' AND convalidated) THEN
+        RAISE EXCEPTION 'Inspection correction active-request invariant missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.missions'::regclass
+        AND attname='scheduled_start_at' AND NOT attisdropped AND NOT attnotnull
+        AND format_type(atttypid, NULL)='timestamp with time zone')
+       OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.missions'::regclass
+        AND attname='scheduled_end_at' AND NOT attisdropped AND NOT attnotnull
+        AND format_type(atttypid, NULL)='timestamp with time zone') THEN
+        RAISE EXCEPTION 'Mission schedule columns must exist and allow NULL for unscheduled draft missions';
     END IF;
     RAISE NOTICE 'Current Order/Mission schema verification PASS';
 END $$;

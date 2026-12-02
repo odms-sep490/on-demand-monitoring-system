@@ -130,6 +130,37 @@ class ChecklistGuidancePostgresTest {
         finally { if (previous == null) actor.remove(); else actor.set(previous); }
     }
 
+    @Test void duplicateOriginalAndCustomerDecisionSnapshotRoundTrip() {
+        String originalId = fixture.transaction.execute(tx -> {
+            var original = new OrderChecklistItem();
+            org.springframework.beans.BeanUtils.copyProperties(item(), original, "id", "version", "createdAt", "updatedAt");
+            original.setOrder(fixture.orders.findById(orderId).orElseThrow());
+            original.setContent("Original roof coverage"); original.setDisplayOrder(1);
+            return fixture.snapshots.saveAndFlush(original).getId();
+        });
+        var response = finance.reviewChecklist(orderId, itemId,
+                new ChecklistReviewRequest(ChecklistReviewStatus.DUPLICATE, "Already covered", 1L, originalId));
+        assertEquals(originalId, response.getDuplicateOfItemId());
+        assertEquals("Original roof coverage", response.getDuplicateOfItemContent());
+        assertEquals(originalId, jdbc.queryForObject("select duplicate_of_item_id from order_checklist_items where id=?", String.class, itemId));
+        // The isolated pricing stub charges only for the original accepted work.
+        var calculation = guidancePricing.engine.calculate(null, List.of());
+        when(guidancePricing.engine.calculate(any(), anyList())).thenReturn(new PricingBreakdown(
+                calculation.policyId(), calculation.policyVersion(), "VND", PRICE, false, true,
+                List.of(new PricingBreakdownItem(PricingCategory.CHECKLIST, "Original roof coverage", BigDecimal.ONE,
+                        PRICE, PRICE, originalId))));
+        String quoteId = finance.saveDraft(orderId, new QuoteDraftRequest(BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, null, Map.of(originalId, PRICE))).id();
+        var frozen = quotes.findById(quoteId).orElseThrow().getChecklistGuidanceSnapshot();
+        assertEquals(originalId, frozen.reviews().getFirst().duplicateOfItemId());
+        assertEquals("Already covered", frozen.reviews().getFirst().managerNote());
+        var customerView = fixture.transaction.execute(tx -> com.ondemandmonitoring.finance.mapper.FinanceMapper.customerQuote(
+                quotes.findById(quoteId).orElseThrow()));
+        assertEquals("Original roof coverage", customerView.checklistGuidanceSnapshot().reviews().getFirst().duplicateOfItemContent());
+        finance.reviewChecklist(orderId, itemId, new ChecklistReviewRequest(ChecklistReviewStatus.REJECTED, "Cannot perform", 1L));
+        assertEquals("Already covered", quotes.findById(quoteId).orElseThrow().getChecklistGuidanceSnapshot().reviews().getFirst().managerNote());
+    }
+
     @Test void normalizedGuidanceAndQuoteSnapshotRoundTripAndApprovedInvalidationPreservesHistory() {
         finance.saveChecklistGuidance(orderId, itemId, guidance(0, "  Original scope  "));
         var saved = item();
@@ -236,7 +267,9 @@ class ChecklistGuidancePostgresTest {
         var snapshot = quotes.findById(quoteId).orElseThrow().getChecklistGuidanceSnapshot();
         jdbc.execute("alter table invoices add constraint fixture_invoice_failure check (total_amount < 0)");
         try {
-            assertThrows(DataIntegrityViolationException.class, () -> as(customer, () -> finance.accept(orderId, quoteId)));
+            var failure = assertThrows(RuntimeException.class, () -> as(customer, () -> finance.accept(orderId, quoteId)));
+            assertTrue(failure instanceof DataIntegrityViolationException || failure instanceof org.hibernate.exception.ConstraintViolationException);
+            assertTrue(failure.getMessage().contains("fixture_invoice_failure"));
             var quote = quotes.findById(quoteId).orElseThrow();
             assertEquals(QuoteStatus.APPROVED, quote.getStatus()); assertNull(quote.getAcceptedAt());
             assertEquals(snapshot, quote.getChecklistGuidanceSnapshot()); assertEquals(0, invoices.count());
@@ -288,6 +321,11 @@ class ChecklistGuidancePostgresTest {
 
     @Configuration
     static class GuidanceConfig {
+        @Bean PaymentRepository guidancePayments() { return mock(PaymentRepository.class); }
+        @Bean MissionRepository guidanceMissions() { return mock(MissionRepository.class); }
+        @Bean com.ondemandmonitoring.refund.service.RefundService guidanceRefunds() {
+            return mock(com.ondemandmonitoring.refund.service.RefundService.class);
+        }
         static <T> T repository(EntityManagerFactory factory, Class<T> type) {
             return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory)).getRepository(type);
         }
@@ -304,9 +342,9 @@ class ChecklistGuidancePostgresTest {
                             mock(com.ondemandmonitoring.finance.repository.CommercialExpirationSettingsAuditRepository.class),
                             mock(com.ondemandmonitoring.user.repository.UserIdentityRepository.class),
                             java.time.Clock.systemUTC()),
-                    mock(com.ondemandmonitoring.finance.service.impl.FinalPaymentDeadlineService.class),
-                    mock(com.ondemandmonitoring.finance.service.IMissionPaymentEligibilityService.class), mock(IOrderReadinessService.class),
-                    pricing.engine, policies, mock(ChecklistPricingAuditRepository.class), java.time.Clock.systemUTC());
+                    mock(IOrderReadinessService.class), pricing.engine, policies,
+                    mock(ChecklistPricingAuditRepository.class), mock(org.springframework.context.ApplicationEventPublisher.class),
+                    java.time.Clock.systemUTC(), mock(com.ondemandmonitoring.contract.service.QuoteContractPolicy.class));
         }
         @Bean OrderChecklistUpdateService guidanceCustomerEdits(OrderRepository orders,
                 com.ondemandmonitoring.service.repository.ServiceRepository services,
@@ -318,7 +356,7 @@ class ChecklistGuidancePostgresTest {
                 AuthenticatedUserResolver resolver, com.ondemandmonitoring.order.service.IOrderService orderService) {
             var calculator = new ChecklistPriceCalculator();
             return new OrderChecklistUpdateService(orders, services, definitions, assignments, items, revisions, quotes,
-                    policies, calculator, new ServicePriceResolver(assignments, policies, calculator),
+                    policies, calculator, new ServicePriceResolver(assignments),
                     (OrderChecklistSnapshotService) snapshots, new OrderChecklistEditPolicy(quotes, invoices,
                     mock(MissionRepository.class), mock(com.ondemandmonitoring.mission.repository.MissionChecklistAssignmentRepository.class),
                     mock(com.ondemandmonitoring.mission.repository.MissionChecklistExecutionRepository.class)), resolver, orderService);

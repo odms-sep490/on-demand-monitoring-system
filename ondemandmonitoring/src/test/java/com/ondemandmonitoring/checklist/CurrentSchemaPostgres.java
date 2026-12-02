@@ -27,6 +27,11 @@ final class CurrentSchemaPostgres {
 
     static void bootstrap(DataSource dataSource, String schema) {
         new JdbcTemplate(dataSource).execute(sql("bootstrap_after_hibernate.sql", schema));
+        try {
+            new com.ondemandmonitoring.mission.config.ChecklistEvidenceOwnershipSchemaUpdater(dataSource).run();
+        } catch (Exception failure) {
+            throw new IllegalStateException("Could not install checklist evidence ownership constraint", failure);
+        }
     }
 
     static void verify(DataSource dataSource, String schema) {

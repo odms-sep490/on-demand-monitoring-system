@@ -16,7 +16,6 @@ import com.ondemandmonitoring.devicecheck.enums.PreDeviceItemStatus;
 import com.ondemandmonitoring.devicecheck.service.IPreDeviceCheckCompletionService;
 import com.ondemandmonitoring.devicecheck.service.IPersistedPostDeviceCheckService;
 import com.ondemandmonitoring.mission.domain.ControlHandover;
-import com.ondemandmonitoring.mission.domain.DeviceConnection;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionPlan;
 import com.ondemandmonitoring.mission.dto.request.*;
@@ -28,24 +27,24 @@ import com.ondemandmonitoring.mission.dto.response.MissionTelemetryReadinessResp
 import com.ondemandmonitoring.mission.enums.*;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.OrderStatus;
+import com.ondemandmonitoring.order.enums.ChecklistAssignmentStatus;
 import com.ondemandmonitoring.mission.repository.ControlHandoverRepository;
-import com.ondemandmonitoring.mission.repository.DeviceConnectionRepository;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
+import com.ondemandmonitoring.missiontemplate.domain.MissionTemplate;
+import com.ondemandmonitoring.missiontemplate.repository.MissionTemplateItemRepository;
+import com.ondemandmonitoring.missiontemplate.repository.MissionTemplateRepository;
 import com.ondemandmonitoring.mission.mapper.MissionMapper;
-import com.ondemandmonitoring.mission.service.IDeviceConnectionService;
 import com.ondemandmonitoring.mission.service.IMissionResultService;
 import com.ondemandmonitoring.mission.service.IMissionChecklistExecutionService;
 import com.ondemandmonitoring.mission.service.IMissionChecklistMaterializationService;
 import com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService;
 import com.ondemandmonitoring.mission.service.IMissionService;
 import com.ondemandmonitoring.flightpermit.service.IFlightPermitService;
-import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
 import com.ondemandmonitoring.order.repository.OrderChecklistItemRepository;
 import com.ondemandmonitoring.order.repository.OrderRepository;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
 import com.ondemandmonitoring.finance.repository.InvoiceRepository;
 import com.ondemandmonitoring.finance.service.IMissionPaymentEligibilityService;
-import com.ondemandmonitoring.finance.service.IFinalPaymentNotificationService;
 import com.ondemandmonitoring.role.enumeration.RoleCode;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.IStaffDirectoryService;
@@ -71,7 +70,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -81,7 +79,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.concurrent.ThreadLocalRandom;
 
 import com.ondemandmonitoring.device.domain.MaintenanceTicket;
 import com.ondemandmonitoring.device.repository.MaintenanceTicketRepository;
@@ -101,12 +98,15 @@ import com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class MissionService implements IMissionService {
 
-    // Each operational step has a distinct actor and no role fallback.
+    // Each operational step has a distinct actor and no role fallback. TECHNICAL is not flight crew:
+    // technicians claim maintenance tickets from the shared queue instead of being assigned to missions.
     static final Set<MissionStaffRole> REQUIRED_CREW_ROLES = Set.of(
             MissionStaffRole.PILOT, MissionStaffRole.OPERATOR,
             MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR);
 
     MissionRepository missionRepository;
+    MissionTemplateRepository missionTemplateRepository;
+    MissionTemplateItemRepository missionTemplateItemRepository;
     @Autowired @NonFinal
     MissionChecklistAssignmentRepository missionChecklistAssignmentRepository;
     DeviceRepository deviceRepository;
@@ -114,7 +114,6 @@ public class MissionService implements IMissionService {
 
     // Supporting audit & work order repositories
     MissionPlanRepository missionPlanRepository;
-    DeviceConnectionRepository deviceConnectionRepository;
     ControlHandoverRepository controlHandoverRepository;
     PersistedPostDeviceCheckRepository postDeviceCheckRepository;
     @Autowired @NonFinal
@@ -126,7 +125,6 @@ public class MissionService implements IMissionService {
     com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository preferredTimeRepository;
     InvoiceRepository invoiceRepository;
     IMissionPaymentEligibilityService missionPaymentEligibilityService;
-    IDeviceConnectionService deviceConnectionService;
     IMissionResultService missionResultService;
     IPreDeviceCheckCompletionService preDeviceCheckCompletionService;
     IPersistedPostDeviceCheckService persistedPostDeviceCheckService;
@@ -138,7 +136,7 @@ public class MissionService implements IMissionService {
     ResourceTimeLockRepository resourceTimeLockRepository;
     IMissionChecklistExecutionService checklistExecutionService;
 
-    IMissionChecklistMaterializationService checklistMaterializationService;
+    MissionPlanningActivationService missionPlanningActivationService;
     @Autowired @NonFinal
     IMissionReworkContextSnapshotService reworkContextSnapshots;
     com.ondemandmonitoring.mission.service.IMissionChecklistAssignmentService checklistAssignmentService;
@@ -151,11 +149,13 @@ public class MissionService implements IMissionService {
 
     MissionChecklistExecutionRepository missionChecklistExecutionRepository;
     @Autowired @NonFinal
-    IFinalPaymentNotificationService finalPaymentNotifications;
-    @Autowired @NonFinal
     com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository resultRevisionCases;
     @Autowired @NonFinal
     com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository resultRevisionCaseItems;
+    @Autowired(required = false) @NonFinal
+    com.ondemandmonitoring.resourcelifecycle.service.MissionUsageRecorder missionUsageRecorder;
+    @Autowired(required = false) @NonFinal
+    com.ondemandmonitoring.device.maintenance.service.MaintenanceWorkflowService maintenanceWorkflowService;
     // =========================================================================
     // Query Methods
     // =========================================================================
@@ -166,8 +166,7 @@ public class MissionService implements IMissionService {
     public MissionResponse rescheduleMission(String missionId, MissionScheduleUpdateRequest request) {
         Mission mission = missionRepository.findByIdWithOrder(missionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
-        if (!Set.of(MissionStatus.PLANNING, MissionStatus.PENDING_PAYMENT,
-                MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY)
+        if (!Set.of(MissionStatus.PLANNING, MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY)
                 .contains(mission.getStatus())) {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "Only a mission that has not entered preflight can be rescheduled");
@@ -221,6 +220,7 @@ public class MissionService implements IMissionService {
         }
 
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());
+        ReworkFlightSchedulePolicy.requireReschedule(mission, newStart, Instant.now());
         resources.revalidateSchedule(mission, newStart, newEnd);
         mission.setScheduledStartAt(newStart);
         mission.setScheduledEndAt(newEnd);
@@ -258,7 +258,15 @@ public class MissionService implements IMissionService {
     @PreAuthorize("@missionAuthorizationService.canViewMission(#missionId)")
     public MissionResponse getByIdResponse(String missionId) {
         Mission mission = getMissionByIdOrThrow(missionId);
-        return missionMapper.toResponse(mission);
+        User viewer = authenticatedUserResolver.getCurrentUser();
+        if (viewer.getRole() != null && viewer.getRole().getCode() == RoleCode.STAFF) {
+            return toStaffMissionResponse(mission, viewer.getId());
+        }
+        MissionResponse response = missionMapper.toResponse(mission);
+        controlHandoverRepository.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc(
+                mission.getId(), "CONFIRMED")
+                .ifPresent(handover -> response.setControlHandoverAt(handover.getConfirmedAt()));
+        return response;
     }
         @Override
     @Transactional(readOnly = true)
@@ -293,6 +301,85 @@ public class MissionService implements IMissionService {
     }
 
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public List<MissionResponse> createMissionsFromTemplates(String orderId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        var invoice = invoiceRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
+        if (!missionPaymentEligibilityService.isDepositSatisfied(invoice)) {
+            throw new ApiException(ErrorCode.INVOICE_NOT_PAID,
+                    "The required deposit must be paid before Missions can be generated from templates");
+        }
+
+        List<MissionTemplate> templates = missionTemplateRepository
+                .findAllByServiceIdOrderByCreatedAtAscIdAsc(order.getService().getId());
+        if (templates.isEmpty()) return List.of();
+
+        Map<String, List<String>> templateChecklistIds = new java.util.LinkedHashMap<>();
+        missionTemplateItemRepository.findAllByMissionTemplateIdIn(
+                        templates.stream().map(MissionTemplate::getId).toList())
+                .forEach(item -> templateChecklistIds
+                        .computeIfAbsent(item.getMissionTemplate().getId(), ignored -> new ArrayList<>())
+                        .add(item.getChecklistDefinition().getId()));
+
+        Map<String, com.ondemandmonitoring.order.domain.OrderChecklistItem> orderChecklistByDefinition = new java.util.LinkedHashMap<>();
+        orderChecklistItemRepository.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId).stream()
+                .filter(com.ondemandmonitoring.order.domain.ChecklistReviewPolicy::executable)
+                .filter(item -> item.getSourceChecklist() != null)
+                .forEach(item -> orderChecklistByDefinition.putIfAbsent(item.getSourceChecklist().getId(), item));
+
+        Set<String> alreadyAssigned = missionChecklistAssignmentRepository.findActiveByOrderId(orderId).stream()
+                .map(MissionChecklistAssignment::getOrderChecklistItemId)
+                .collect(java.util.stream.Collectors.toSet());
+
+        List<MissionResponse> created = new ArrayList<>();
+        for (MissionTemplate template : templates) {
+            if (missionRepository.existsByOrder_IdAndMissionTemplateId(orderId, template.getId())) continue;
+
+            Mission mission = newPlanningMission(order, null, null, template.getScopeLabel(), MissionPurpose.ORIGINAL);
+            mission.setMissionTemplateId(template.getId());
+            Mission saved = missionRepository.saveAndFlush(mission);
+
+            List<com.ondemandmonitoring.order.domain.OrderChecklistItem> matchedOrderChecklistItems = templateChecklistIds
+                    .getOrDefault(template.getId(), List.of()).stream()
+                    .map(orderChecklistByDefinition::get)
+                    .filter(java.util.Objects::nonNull)
+                    .filter(item -> !alreadyAssigned.contains(item.getId()))
+                    .collect(java.util.stream.Collectors.toMap(
+                            com.ondemandmonitoring.order.domain.OrderChecklistItem::getId,
+                            item -> item,
+                            (first, ignored) -> first,
+                            java.util.LinkedHashMap::new))
+                    .values().stream()
+                    .toList();
+            if (!matchedOrderChecklistItems.isEmpty()) {
+                Instant assignedAt = Instant.now();
+                List<MissionChecklistAssignment> assignments = new ArrayList<>();
+                int position = 0;
+                for (var item : matchedOrderChecklistItems) {
+                    MissionChecklistAssignment assignment = new MissionChecklistAssignment();
+                    assignment.setMissionId(saved.getId());
+                    assignment.setOrderId(orderId);
+                    assignment.setOrderChecklistItemId(item.getId());
+                    assignment.setMission(saved);
+                    assignment.setOrderChecklistItem(item);
+                    assignment.setAssignedAt(assignedAt);
+                    assignment.setAssignedBy("SYSTEM:MISSION_TEMPLATE");
+                    assignment.setDisplayOrder(position++);
+                    assignments.add(assignment);
+                    item.setAssignmentStatus(ChecklistAssignmentStatus.ASSIGNED);
+                    alreadyAssigned.add(item.getId());
+                }
+                missionChecklistAssignmentRepository.saveAllAndFlush(assignments);
+                orderChecklistItemRepository.saveAllAndFlush(matchedOrderChecklistItems);
+            }
+            created.add(missionMapper.toResponse(saved));
+        }
+        return created;
+    }
+
+    @Override
     @Transactional
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
     public MissionResponse createResultRevisionReworkMission(String caseId,
@@ -322,14 +409,14 @@ public class MissionService implements IMissionService {
 
         if (!order.getId().equals(revisionCase.getOrder().getId()))
             throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND);
-        if (order.getOrderStatus() != OrderStatus.COMPLETED
+        if (!isReworkOrderState(order)
                 || order.getExecutionPlan().getStatus() != ExecutionPlanStatus.FINALIZED)
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Rework is only available for a completed Order");
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Rework requires an in-progress or completed Order with a finalized execution plan");
         var invoice = invoiceRepository.findByOrderId(order.getId())
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
-        if (!missionPaymentEligibilityService.isOriginalFinalPaymentConfirmed(invoice))
+        if (!missionPaymentEligibilityService.isDepositSatisfied(invoice))
             throw new ApiException(ErrorCode.INVOICE_NOT_PAID,
-                    "The original Order must be fully paid before a rework Mission can be created");
+                    "The original Order Deposit must be paid before a rework Mission can be created");
 
         var requestedIds = new java.util.LinkedHashSet<>(request.caseItemIds());
         if (requestedIds.size() != request.caseItemIds().size())
@@ -351,7 +438,10 @@ public class MissionService implements IMissionService {
             }
         }
 
-        validatePlanningSchedule(request.scheduledStartAt(), request.scheduledEndAt(), order, MissionPurpose.REWORK);
+        if (request.scheduledStartAt() != null || request.scheduledEndAt() != null) {
+            validatePlanningSchedule(request.scheduledStartAt(), request.scheduledEndAt(), order, MissionPurpose.REWORK);
+            ReworkFlightSchedulePolicy.requireLeadTime(request.scheduledStartAt(), Instant.now());
+        }
         String scopeLabel = Normalizer.normalize(request.scopeLabel().strip().replaceAll("\\s+", " "), Normalizer.Form.NFC);
         Mission mission = newPlanningMission(order, request.scheduledStartAt(), request.scheduledEndAt(),
                 scopeLabel, MissionPurpose.REWORK);
@@ -370,6 +460,54 @@ public class MissionService implements IMissionService {
         return missionMapper.toResponse(saved);
     }
 
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public void ensureResultRevisionReworkDrafts(String caseId, boolean replaceTerminal) {
+        var snapshot = resultRevisionCases.findById(caseId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        var order = orderRepository.findByIdForUpdate(snapshot.getOrder().getId())
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        var revisionCase = resultRevisionCases.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!revisionCase.isActive()
+                || revisionCase.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseStatus.OPEN)
+            return;
+        var selected = resultRevisionCaseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(caseId).stream()
+                .filter(item -> item.getScopeDecision() == com.ondemandmonitoring.delivery.enums.ResultRevisionScope.IN_SCOPE
+                        && item.getStrategy() == com.ondemandmonitoring.delivery.enums.ResultRevisionStrategy.REWORK
+                        && item.getStatus() == com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.IN_PROGRESS)
+                .toList();
+        var pending = selected.stream().filter(item -> item.getAssignedReworkMissionId() == null
+                || replaceTerminal && missionRepository.findById(item.getAssignedReworkMissionId()).map(previous ->
+                    Set.of(MissionStatus.FAILED, MissionStatus.CANCELLED).contains(previous.getStatus())).orElse(false)).toList();
+        if (pending.isEmpty()) return;
+        if (!isReworkOrderState(order) || order.getExecutionPlan().getStatus() != ExecutionPlanStatus.FINALIZED)
+            throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
+        var invoice = invoiceRepository.findByOrderId(order.getId())
+                .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
+        if (!missionPaymentEligibilityService.isDepositSatisfied(invoice))
+            throw new ApiException(ErrorCode.INVOICE_NOT_PAID);
+        var draft = missionRepository.findAllByOrderIdForUpdateOrderById(order.getId()).stream()
+                .filter(mission -> caseId.equals(mission.getResultRevisionCaseId())
+                        && mission.getStatus() == MissionStatus.PLANNING && mission.getCancellationAt() == null)
+                .findFirst().orElse(null);
+        if (draft == null) {
+            String label = pending.getFirst().getOrderChecklistItem().getContent();
+            if (label == null || label.isBlank()) label = caseId;
+            draft = newPlanningMission(order, null, null, label.substring(0, Math.min(255, label.length())), MissionPurpose.REWORK);
+            draft.setResultRevisionCaseId(caseId);
+            missionRepository.saveAndFlush(draft);
+        }
+        Mission target = draft;
+        pending.forEach(item -> item.setAssignedReworkMissionId(target.getId()));
+        resultRevisionCaseItems.saveAllAndFlush(pending);
+        assignChecklist(target, order, selected.stream()
+                .filter(item -> target.getId().equals(item.getAssignedReworkMissionId()))
+                .map(item -> item.getOrderChecklistItem().getId()).toList());
+        reworkContextSnapshots.capture(target, pending);
+    }
+
     private String reworkFingerprint(String caseId, CreateResultRevisionReworkMissionRequest request) {
         try {
             String canonical = caseId + "\\n" + request.expectedCaseVersion() + "\\n" + request.scopeLabel().strip()
@@ -385,15 +523,18 @@ public class MissionService implements IMissionService {
     private MissionResponse createMissionInternal(String orderId, MissionCreateRequest request, boolean additional) {
         String scopeLabel = Normalizer.normalize(
                 request.getScopeLabel().strip().replaceAll("\\s+", " "), Normalizer.Form.NFC);
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
         if (additional) {
             if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.FINALIZED)
                 throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_FINALIZED);
             if (order.getOrderStatus() != OrderStatus.APPROVED && order.getOrderStatus() != OrderStatus.IN_PROGRESS)
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "Order must be APPROVED or IN_PROGRESS");
-        } else if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.DRAFT) {
-            throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_DRAFT);
+        } else {
+            if (order.getOrderStatus() != OrderStatus.APPROVED)
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "Order must be APPROVED for initial mission planning");
+            if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.DRAFT)
+                throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_DRAFT);
         }
         validatePlanningSchedule(request.getScheduledStartAt(), request.getScheduledEndAt(), order);
         
@@ -416,16 +557,8 @@ public class MissionService implements IMissionService {
     /** Original and rework Missions share the same planning lifecycle and permit initialization. */
     private Mission newPlanningMission(Order order, Instant scheduledStart, Instant scheduledEnd,
             String scopeLabel, MissionPurpose purpose) {
-        Mission mission = new Mission();
-        mission.setMissionCode(generateMissionCode());
-        mission.setPurpose(purpose);
-        mission.setStatus(MissionStatus.PLANNING);
-        mission.setOrder(order);
-        FlightPermit.pendingFor(mission);
-        mission.setScheduledStartAt(scheduledStart);
-        mission.setScheduledEndAt(scheduledEnd);
-        mission.setScopeLabel(scopeLabel);
-        return mission;
+        return MissionPlanningDraftFactory.create(order, generateMissionCode(), purpose,
+                scopeLabel, scheduledStart, scheduledEnd);
     }
 
     @Override
@@ -440,10 +573,13 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Finalize the rework plan before proceeding to flight permits");
         requireOpenOrder(order);
-        if (mission.getStatus() == MissionStatus.PENDING_PAYMENT) {
+        if (mission.getStatus() == MissionStatus.PENDING_CONFIRMATION) {
             return missionMapper.toResponse(mission);
         }
-        requireRevisionAvailable(order);
+        var invoice = invoiceRepository.findByOrderId(order.getId())
+                .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
+        if (!missionPaymentEligibilityService.isDepositSatisfied(invoice))
+            throw new ApiException(ErrorCode.INVOICE_NOT_PAID, "Deposit must be paid before confirming mission planning");
         requirePlanningReady(mission);
         var selected = missionChecklistAssignmentRepository.findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc(missionId);
         if (selected.isEmpty()) throw new ApiException(ErrorCode.CHECKLIST_COVERAGE_INCOMPLETE);
@@ -452,12 +588,7 @@ public class MissionService implements IMissionService {
                 missionRepository.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(order.getId()), missionChecklistAssignmentRepository.findActiveByOrderId(order.getId()));
         if (!calculated.coverageReady() || calculated.repeated() > 0)
             throw new ApiException(ErrorCode.CHECKLIST_COVERAGE_INCOMPLETE);
-        checklistMaterializationService.materialize(mission);
-        mission.setStatus(MissionStatus.PENDING_PAYMENT);
-        activateAssignedResources(missionId);
-        order.getExecutionPlan().setRevision(order.getExecutionPlan().getRevision() + 1);
-        orderRepository.saveAndFlush(order);
-        return missionMapper.toResponse(missionRepository.saveAndFlush(mission));
+        return finalizePlanningMission(order, mission);
     }
 
     @Override
@@ -475,7 +606,7 @@ public class MissionService implements IMissionService {
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
         if (!revisionCase.isActive()
                 || revisionCase.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseStatus.OPEN
-                || order.getOrderStatus() != OrderStatus.COMPLETED
+                || !isReworkOrderState(order)
                 || order.getExecutionPlan().getStatus() != ExecutionPlanStatus.FINALIZED)
             throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
         if (order.getExecutionPlan().getRevision() != request.expectedPlanRevision())
@@ -497,8 +628,12 @@ public class MissionService implements IMissionService {
         for (var mission : drafts) finalizeReworkMission(order, mission);
     }
 
+    private boolean isReworkOrderState(Order order) {
+        return order.getOrderStatus() == OrderStatus.IN_PROGRESS || order.getOrderStatus() == OrderStatus.COMPLETED;
+    }
+
     private MissionResponse finalizeReworkMission(Order order, Mission mission) {
-        if (order.getOrderStatus() != OrderStatus.COMPLETED || mission.getResultRevisionCaseId() == null)
+        if (!isReworkOrderState(order) || mission.getResultRevisionCaseId() == null)
             throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
         if (mission.getStatus() == MissionStatus.PENDING_CONFIRMATION
                 || mission.getStatus() == MissionStatus.READY) return missionMapper.toResponse(mission);
@@ -516,38 +651,29 @@ public class MissionService implements IMissionService {
                 || item.getStrategy() != com.ondemandmonitoring.delivery.enums.ResultRevisionStrategy.REWORK
                 || !mission.getId().equals(item.getAssignedReworkMissionId())))
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID);
+        validatePlanningSchedule(mission.getScheduledStartAt(), mission.getScheduledEndAt(), order, MissionPurpose.REWORK);
         requirePlanningReady(mission);
         var invoice = invoiceRepository.findByOrderId(order.getId())
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
-        if (!missionPaymentEligibilityService.isOriginalFinalPaymentConfirmed(invoice))
+        if (!missionPaymentEligibilityService.isDepositSatisfied(invoice))
             throw new ApiException(ErrorCode.INVOICE_NOT_PAID);
         if (!missionPaymentEligibilityService.isResourceAssignmentReady(mission))
-            throw new ApiException(ErrorCode.FINAL_PAYMENT_NOT_ALLOWED,
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Rework crew, equipment, schedule or resource reservations are no longer valid");
 
-        checklistMaterializationService.materialize(mission);
-        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
-        activateAssignedResources(mission.getId());
+        return finalizePlanningMission(order, mission);
+    }
+
+    /**
+     * Shared lifecycle transition used by original and rework planning. Case scope,
+     * Order coverage, and their respective authorization checks stay at the callers.
+     */
+    private MissionResponse finalizePlanningMission(Order order, Mission mission) {
+        requireRevisionAvailable(order);
+        missionPlanningActivationService.activate(mission);
         order.getExecutionPlan().setRevision(Math.addExact(order.getExecutionPlan().getRevision(), 1));
         orderRepository.saveAndFlush(order);
         return missionMapper.toResponse(missionRepository.saveAndFlush(mission));
-    }
-
-    private void activateAssignedResources(String missionId) {
-        missionStaffAssignmentRepository.findByMissionId(missionId).forEach(assignment -> {
-            if (assignment.getReleasedAt() == null) {
-                if (assignment.getResponseStatus() == MissionStaffAssignmentStatus.PLANNING)
-                    assignment.setResponseStatus(MissionStaffAssignmentStatus.PENDING);
-                assignment.setIsCurrent(true);
-            }
-        });
-        missionDeviceAssignmentRepository.findByMissionId(missionId).forEach(assignment -> {
-            if (assignment.getReleasedAt() == null) {
-                if (assignment.getCheckupStatus() == MissionDeviceCheckStatus.PLANNING)
-                    assignment.setCheckupStatus(MissionDeviceCheckStatus.PENDING);
-                assignment.setIsCurrent(true);
-            }
-        });
     }
 
     @Override
@@ -561,27 +687,17 @@ public class MissionService implements IMissionService {
         }
         var invoice = invoiceRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
-        if (!missionPaymentEligibilityService.isFinalPaymentConfirmed(invoice)) {
+        if (!missionPaymentEligibilityService.isMissionExecutionEligible(invoice)) {
             throw new ApiException(ErrorCode.INVOICE_NOT_PAID,
-                    "Final payment must be fully settled before Mission activation");
+                    "Deposit, finalized plan, and assigned resources must be ready before Mission activation");
         }
-        Set<MissionStatus> alreadyActivatedOrTerminal = Set.of(
-                MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY, MissionStatus.IN_PROGRESS,
-                MissionStatus.AWAITING_REVIEW, MissionStatus.PENDING_REVIEW,
-                MissionStatus.COMPLETED, MissionStatus.FAILED, MissionStatus.CANCELLED);
         // Rework missions are created only after the original Order has been fully paid.
-        // A retried original-payment callback must never try to activate them through the
-        // original PENDING_PAYMENT transition.
+        // A retried original-payment callback must never activate them as original missions.
         List<Mission> originalMissions = missions.stream()
                 .filter(mission -> mission.getPurpose() != MissionPurpose.REWORK)
                 .toList();
         originalMissions.stream()
-                .filter(mission -> mission.getStatus() != MissionStatus.PENDING_PAYMENT)
-                .filter(mission -> !alreadyActivatedOrTerminal.contains(mission.getStatus()))
-                .findFirst()
-                .ifPresent(mission -> requireStatus(mission, MissionStatus.PENDING_PAYMENT));
-        originalMissions.stream()
-                .filter(mission -> mission.getStatus() == MissionStatus.PENDING_PAYMENT)
+                .filter(mission -> mission.getStatus() == MissionStatus.PLANNING)
                 .forEach(mission -> mission.setStatus(MissionStatus.PENDING_CONFIRMATION));
         return missionRepository.saveAllAndFlush(originalMissions).stream()
                 .map(missionMapper::toResponse)
@@ -592,7 +708,9 @@ public class MissionService implements IMissionService {
     @Transactional
     @PreAuthorize("@missionAuthorizationService.canManageMissions()")
     public MissionResponse cancelMission(String missionId, String reason) {
-        Mission mission = missionRepository.findById(missionId)
+        // Row lock: serializes with start-flight and other status changes so a mission cannot be cancelled
+        // (and its resources released) while it is concurrently being started.
+        Mission mission = missionRepository.findByIdForUpdate(missionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         requireStatus(mission, MissionStatus.READY);
 
@@ -657,7 +775,9 @@ public class MissionService implements IMissionService {
         var mission = missionRepository.findByIdForUpdate(missionId).or(() -> missionRepository.findById(missionId))
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         if (mission.getStatus() == MissionStatus.CANCELLED) return;
-        if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.DRAFT)
+        if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.DRAFT
+                && !(mission.getPurpose() == MissionPurpose.REWORK && order.getExecutionPlan().getStatus() == ExecutionPlanStatus.FINALIZED
+                && (mission.getResultRevisionCaseId() != null || mission.getInspectionCorrection() != null)))
             throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_DRAFT);
         if (mission.getStatus() != MissionStatus.PLANNING || mission.getActualStartAt() != null
                 || !missionChecklistExecutionRepository.findOrderedByMissionId(missionId).isEmpty())
@@ -767,8 +887,7 @@ public class MissionService implements IMissionService {
                 .filter(a -> a.getReleasedAt() == null && a.getStaff() != null
                         && a.getResponseStatus() != MissionStaffAssignmentStatus.REJECTED)
                 .map(a -> a.getAssignedRole()).filter(java.util.Objects::nonNull).forEach(roles::add);
-        if (!roles.containsAll(java.util.EnumSet.of(MissionStaffRole.PILOT, MissionStaffRole.OPERATOR,
-                MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR)))
+        if (!roles.containsAll(REQUIRED_CREW_ROLES))
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Mission " + mission.getId() + " requires PILOT, OPERATOR, MAINTAINER and INSPECTOR");
         boolean main = equipment.stream()
@@ -855,11 +974,22 @@ public class MissionService implements IMissionService {
         List<MissionStatus> activeStatuses = List.of(MissionStatus.values());
         return missionRepository.findByStaffIdAndStatusIn(staffId, activeStatuses)
                 .stream()
+                .filter(MissionRuntimeGate::isVisibleToStaff)
                 .sorted(java.util.Comparator.comparing(
                         Mission::getScheduledStartAt,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
-                .map(missionMapper::toResponse)
+                .map(mission -> toStaffMissionResponse(mission, staffId))
                 .toList();
+    }
+
+    private MissionResponse toStaffMissionResponse(Mission mission, String staffId) {
+        MissionResponse response = missionMapper.toResponse(mission);
+        boolean currentlyAssigned = missionStaffAssignmentRepository
+                .existsByMissionIdAndStaffIdAndIsCurrentTrueAndReleasedAtIsNull(mission.getId(), staffId);
+        response.setDeclinedAssignmentHistory(!currentlyAssigned && missionStaffAssignmentRepository
+                .existsByMissionIdAndStaffIdAndResponseStatus(
+                        mission.getId(), staffId, MissionStaffAssignmentStatus.REJECTED));
+        return response;
     }
 
     @Override
@@ -996,24 +1126,21 @@ public class MissionService implements IMissionService {
             return missionMapper.toResponse(missionRepository.save(mission));
         }
 
-        if (role == DeviceRole.MAIN) {
-            List<MissionDeviceAssignment> currentMainAssignments = !planFinalized
-                    ? missionDeviceAssignmentRepository.findByMissionId(resolvedMissionId).stream()
-                        .filter(a -> a.getReleasedAt() == null && a.getDeviceRole() == DeviceRole.MAIN).toList()
-                    : missionDeviceAssignmentRepository.findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc(
-                            resolvedMissionId, DeviceRole.MAIN);
-            for (MissionDeviceAssignment assignment : currentMainAssignments) {
-                if (planFinalized) {
-                    assignment.setIsCurrent(false);
-                    assignment.setReleasedAt(now);
-                    assignment.setReleaseReason("Replaced by device assignment " + deviceId);
-                }
+        if (replacingFailedMainDevice) {
+            List<MissionDeviceAssignment> failedMainAssignments = missionDeviceAssignmentRepository
+                    .findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc(
+                            resolvedMissionId, DeviceRole.MAIN)
+                    .stream()
+                    .filter(assignment -> assignment.getReleasedAt() == null
+                            && assignment.getStatus() == MissionDeviceAssignmentStatus.FAILED)
+                    .toList();
+            for (MissionDeviceAssignment assignment : failedMainAssignments) {
+                assignment.setIsCurrent(false);
+                assignment.setReleasedAt(now);
+                assignment.setReleaseReason("Replaced by device assignment " + deviceId);
                 resources.releaseResource(resolvedMissionId, assignment.getDevice().getId(), "DEVICE_REPLACED");
             }
-            if (!currentMainAssignments.isEmpty() && !planFinalized) {
-                missionDeviceAssignmentRepository.deleteAll(currentMainAssignments);
-                missionDeviceAssignmentRepository.flush();
-            }
+            missionDeviceAssignmentRepository.saveAll(failedMainAssignments);
         }
 
         MissionDeviceAssignment newAssignment = MissionDeviceAssignment.builder()
@@ -1154,21 +1281,25 @@ public class MissionService implements IMissionService {
                     "A drone replacement can only be requested during preflight");
         }
 
-        MissionDeviceAssignment assignment = missionDeviceAssignmentRepository
-                .findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc(missionId, DeviceRole.MAIN)
+        var currentAssignments = missionDeviceAssignmentRepository
+                .findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(missionId)
                 .stream()
                 .filter(candidate -> candidate.getReleasedAt() == null)
+                .toList();
+        String assignmentId = request.deviceAssignmentId();
+        if ((assignmentId == null || assignmentId.isBlank()) && currentAssignments.size() != 1) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Select the drone to replace");
+        }
+        MissionDeviceAssignment assignment = currentAssignments.stream()
+                .filter(candidate -> assignmentId == null || assignmentId.isBlank()
+                        || assignmentId.equals(candidate.getId()))
                 .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "Current main device assignment not found"));
-        boolean hasFailedCheckForAssignedDrone = assignment.getDevice() != null
-                && preDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc(missionId)
-                        .filter(run -> run.getDeviceConnection() != null
-                                && run.getDeviceConnection().getDevice() != null
-                                && java.util.Objects.equals(run.getDeviceConnection().getDevice().getId(),
-                                        assignment.getDevice().getId()))
-                        .map(run -> run.getFailedChecks() != null && run.getFailedChecks() > 0)
-                        .orElse(false);
+                        "Current device assignment not found"));
+        boolean hasFailedCheckForAssignedDrone = preDeviceCheckRepository
+                .findFirstByMissionIdAndMissionDeviceAssignment_IdOrderByCreatedAtDesc(missionId, assignment.getId())
+                .map(run -> run.getFailedChecks() != null && run.getFailedChecks() > 0)
+                .orElse(false);
         if (!hasFailedCheckForAssignedDrone) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "A drone replacement request requires a failed preflight check");
@@ -1185,6 +1316,45 @@ public class MissionService implements IMissionService {
             assignment.setReplacementRequestedBy(authenticatedUserResolver.getCurrentUserId());
             missionDeviceAssignmentRepository.save(assignment);
         }
+        // The failed drone goes straight to the shared Technical queue; no Manager assignment needed.
+        // Idempotent, so a request sent before this existed still gets its ticket on retry.
+        if (maintenanceWorkflowService != null && assignment.getDevice() != null) {
+            maintenanceWorkflowService.openPreflightFailureTicket(
+                    assignment.getDevice(), authenticatedUserResolver.getCurrentUser(), request.reason());
+        }
+        return missionMapper.toResponse(mission);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("@missionAuthorizationService.canManageMissions()")
+    public MissionResponse cancelDeviceReplacementRequest(String missionId, String assignmentId) {
+        Mission mission = missionRepository.findByIdForUpdate(missionId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
+        if (!Set.of(MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY).contains(mission.getStatus())) {
+            throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
+                    "A device replacement request can only be cancelled during preflight");
+        }
+
+        MissionDeviceAssignment assignment = missionDeviceAssignmentRepository.findByMissionId(missionId)
+                .stream()
+                .filter(candidate -> assignmentId.equals(candidate.getId())
+                        && Boolean.TRUE.equals(candidate.getIsCurrent())
+                        && candidate.getReleasedAt() == null)
+                .findFirst()
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
+                        "Current device assignment not found"));
+        if (assignment.getReplacementRequestedAt() == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
+                    "No pending device replacement request exists for this assignment");
+        }
+
+        assignment.setReplacementRequestedAt(null);
+        assignment.setReplacementRequestReason(null);
+        assignment.setReplacementRequestedBy(null);
+        // Keep the failed preflight state intact; cancelling the request must not
+        // mark an unsafe or unverified device as ready to fly.
+        missionDeviceAssignmentRepository.save(assignment);
         return missionMapper.toResponse(mission);
     }
 
@@ -1453,13 +1623,18 @@ public class MissionService implements IMissionService {
         if (!rework && order.getOrderStatus() != OrderStatus.APPROVED && order.getOrderStatus() != OrderStatus.IN_PROGRESS)
             throw new ApiException(ErrorCode.INVALID_REQUEST);
         if (request == null) throw new ApiException(ErrorCode.INVALID_REQUEST);
-        if (rework) {
+        if (rework && mission.getInspectionCorrection()!=null) {
+            var correction=mission.getInspectionCorrection();
+            if(correction.getStatus()!=com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.OPEN
+                    || correction.getSupplementalMission()==null || !missionId.equals(correction.getSupplementalMission().getId())
+                    || request.getChecklistIds()!=null)throw new ApiException(ErrorCode.INVALID_REQUEST);
+        } else if (rework) {
             if (mission.getResultRevisionCaseId() == null)
                 throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
             var revisionCase = resultRevisionCases.findById(mission.getResultRevisionCaseId())
                     .filter(value -> value.isActive() && orderId.equals(value.getOrder().getId()))
                     .orElseThrow(() -> new ApiException(ErrorCode.INVALID_DELIVERY_STATE));
-            if (order.getOrderStatus() != OrderStatus.COMPLETED
+            if (!isReworkOrderState(order)
                     || revisionCase.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseStatus.OPEN
                     || mission.getCancellationAt() != null
                     || !missionChecklistExecutionRepository.findOrderedByMissionId(missionId).isEmpty())
@@ -1476,6 +1651,7 @@ public class MissionService implements IMissionService {
         Instant newEnd = request.getScheduledEndAt() != null ? request.getScheduledEndAt() : previousEnd;
 
         validatePlanningSchedule(newStart, newEnd, mission.getOrder(), mission.getPurpose());
+        ReworkFlightSchedulePolicy.requireReschedule(mission, newStart, Instant.now());
         resources.revalidateSchedule(mission, newStart, newEnd);
 
         mission.setScheduledStartAt(newStart);
@@ -1544,15 +1720,8 @@ public class MissionService implements IMissionService {
     }
 
     // =========================================================================
-    // F3.2 – GCS Pairing & Pre-flight Gate
+    // F3.2 – Telemetry & Pre-flight Gate
     // =========================================================================
-
-    @Override
-    @Transactional
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#missionId)")
-    public MissionResponse connectGcs(String missionId) {
-        return deviceConnectionService.connectGcs(getRuntimeMissionOrThrow(missionId).getId());
-    }
 
     @Override
     @Transactional(readOnly = true)
@@ -1573,34 +1742,19 @@ public class MissionService implements IMissionService {
             return new MissionTelemetryReadinessResponse(deviceId, false, null);
         }
         checklistExecutionService.requireMaterialized(mission);
-        var session = deviceConnectionRepository
-                .findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc(missionId, "CONNECTED")
-                .filter(c -> Boolean.TRUE.equals(c.getTelemetryActive()) && c.getDisconnectedAt() == null)
-                .filter(c -> c.getDeviceAssignment() != null && assignment.getId().equals(c.getDeviceAssignment().getId()))
-                .filter(c -> c.getStaffAssignment() != null && Boolean.TRUE.equals(c.getStaffAssignment().getIsCurrent())
-                        && c.getStaffAssignment().getReleasedAt() == null
-                        && c.getStaffAssignment().getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED);
-        var telemetry = session.flatMap(c -> telemetryRepository.findTopByDeviceConnectionIdOrderByRecordedAtDesc(c.getId()));
+        boolean acceptedCrew = missionStaffAssignmentRepository
+                .findAllByMissionIdAndIsCurrentTrue(missionId).stream()
+                .anyMatch(staff -> staff.getReleasedAt() == null
+                        && staff.getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED);
+        var telemetry = acceptedCrew
+                ? telemetryRepository.findTopByMissionDeviceAssignmentIdOrderByRecordedAtDesc(assignment.getId())
+                : java.util.Optional.<com.ondemandmonitoring.device.domain.DeviceTelemetry>empty();
         Instant recordedAt = telemetry.map(com.ondemandmonitoring.device.domain.DeviceTelemetry::getRecordedAt).orElse(null);
         // Preserve the original preflight-readiness freshness contract (10 seconds).
         boolean ready = telemetry.map(t -> Boolean.TRUE.equals(t.getConnected())).orElse(false)
                 && recordedAt != null
                 && java.time.Duration.between(recordedAt, Instant.now()).abs().compareTo(java.time.Duration.ofSeconds(10)) <= 0;
         return new MissionTelemetryReadinessResponse(deviceId, ready, recordedAt);
-    }
-
-    @Override
-    @Transactional
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#missionId)")
-    public MissionResponse disconnectGcs(String missionId, String disconnectReason) {
-        return deviceConnectionService.disconnectGcs(getRuntimeMissionOrThrow(missionId).getId(), disconnectReason);
-    }
-
-    @Override
-    @Transactional
-    @PreAuthorize("@missionAuthorizationService.canOperatePayload(#missionId)")
-    public MissionResponse handleGcsSessionLost(String missionId, String reason) {
-        return deviceConnectionService.handleGcsSessionLost(getRuntimeMissionOrThrow(missionId).getId(), reason);
     }
 
     @Override
@@ -1677,6 +1831,7 @@ public class MissionService implements IMissionService {
     }
 
     private void refreshResourceReadiness(Mission mission) {
+        if (flightPermitService != null) flightPermitService.synchronizeForCrew(mission);
         if (mission.getStatus() == MissionStatus.READY && !isReadyForHandover(mission)) {
             mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         }
@@ -1696,7 +1851,8 @@ public class MissionService implements IMissionService {
                         && assignment.getStatus() == MissionDeviceAssignmentStatus.READY_TO_FLY
                         && assignment.getCheckupStatus() == MissionDeviceCheckStatus.PASSED);
         return acceptedRoles.containsAll(REQUIRED_CREW_ROLES)
-                && crew.stream().allMatch(a -> a.getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED)
+                && crew.stream().filter(a -> REQUIRED_CREW_ROLES.contains(a.getAssignedRole()))
+                        .allMatch(a -> a.getResponseStatus() == MissionStaffAssignmentStatus.ACCEPTED)
                 && !devices.isEmpty()
                 && devices.stream().allMatch(a -> a.getCheckupStatus() == MissionDeviceCheckStatus.PASSED)
                 && mainDeviceReady;
@@ -1749,16 +1905,16 @@ public class MissionService implements IMissionService {
         }
         requireFreshPreflightAuthorization(resolvedMissionId);
 
-        // Record ControlHandover audit log linked to current DeviceConnection
-        DeviceConnection activeConnection = deviceConnectionRepository
-                .findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc(resolvedMissionId, "CONNECTED")
-                .orElse(null);
+        // The assigned drone is the source of truth for handover records; live simulator
+        // control is opened separately from the cockpit workflow.
+        MissionDeviceAssignment currentMainAssignment = getCurrentMainDeviceAssignment(resolvedMissionId);
 
         ControlHandover handover = new ControlHandover();
-        handover.setDeviceConnection(activeConnection);
+        handover.setMissionDeviceAssignment(currentMainAssignment);
         handover.setStaffAssignment(requireCurrentStaffAssignment(resolvedMissionId, staffId));
         handover.setStatus("CONFIRMED");
-        handover.setAcknowledgementText("Staff confirmed control handover and pre-device checks before launch");
+        handover.setAcknowledgementText(
+                "Staff confirmed preflight and control handover; live device control is opened separately");
         handover.setConfirmedAt(Instant.now());
         controlHandoverRepository.save(handover);
 
@@ -1791,7 +1947,7 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "Assigned device must pass preflight before the mission can start");
         }
-        requireFreshSafeWeather(mission);
+        requireFreshAcceptedWeather(mission);
 
         mission.setStatus(MissionStatus.IN_PROGRESS);
         deviceAssignment.setStatus(MissionDeviceAssignmentStatus.IN_PROGRESS);
@@ -1811,20 +1967,25 @@ public class MissionService implements IMissionService {
     }
 
     private void requireFreshPreflightAuthorization(String missionId) {
-        var run = preDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc(missionId)
-                .orElseThrow(() -> new ApiException(ErrorCode.INVALID_REQUEST,
-                        "Không tìm thấy phiên kiểm tra trước chuyến bay."));
-        boolean blocked = run.getItems().stream().anyMatch(item ->
-                !"weather_conditions".equals(item.getCheckType())
-                        && Boolean.TRUE.equals(item.getRequired())
-                        && item.getStatus() != PreDeviceItemStatus.PASSED);
-        if (blocked) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Kiểm tra trước chuyến bay chưa đạt đầy đủ. Vui lòng kiểm tra lại.");
+        var assignments = missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(missionId)
+                .stream().filter(a -> a.getReleasedAt() == null && a.getDevice() != null).toList();
+        var runs = preDeviceCheckRepository.findByMissionIdOrderByCreatedAtDesc(missionId);
+        for (var assignment : assignments) {
+            var run = runs.stream().filter(r -> r.getMissionDeviceAssignment() != null
+                    && assignment.getId().equals(r.getMissionDeviceAssignment().getId())).findFirst()
+                    .orElseThrow(() -> new ApiException(ErrorCode.INVALID_REQUEST,
+                            "Every assigned drone must complete preflight before handover."));
+            boolean blocked = run.getItems().stream().anyMatch(item ->
+                    !"weather_conditions".equals(item.getCheckType()) && Boolean.TRUE.equals(item.getRequired())
+                            && item.getStatus() != PreDeviceItemStatus.PASSED);
+            if (blocked || run.getStatus() == com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus.CANCELLED) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST,
+                        "Every assigned drone must pass preflight before handover.");
+            }
         }
     }
 
-    private void requireFreshSafeWeather(Mission mission) {
+    private void requireFreshAcceptedWeather(Mission mission) {
         MissionWeatherCheck check = missionWeatherCheckRepository
                 .findFirstByMissionIdOrderByCreatedAtDesc(mission.getId())
                 .filter(weather -> weather.getCheckedAt() != null
@@ -1838,18 +1999,30 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Weather must be checked after the flight permit is approved");
         }
-        if (!Boolean.TRUE.equals(check.getSafeToFly())) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Thời tiết hiện tại chưa an toàn để bắt đầu Mission.");
-        }
         if (!Boolean.TRUE.equals(check.getInspectorAccepted())) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Nghiệm thu cần xác nhận thời tiết đạt trước khi bắt đầu Mission.");
+                    "Người phụ trách cần xác nhận quyết định thời tiết trước khi bắt đầu Mission.");
         }
     }
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("@missionAuthorizationService.canControlFlight(#missionId)")
+    public MissionResponse openCockpit(String missionId) {
+        Mission mission = getRuntimeMissionOrThrow(missionId);
+        if (!Set.of(MissionStatus.READY, MissionStatus.IN_PROGRESS).contains(mission.getStatus())
+                || mission.getCockpitUsageEndedAt() != null) {
+            throw new ApiException(ErrorCode.MISSION_STATUS_INVALID);
+        }
+        getCurrentMainDeviceAssignment(missionId);
+        if (mission.getCockpitUsageStartedAt() == null) {
+            mission.setCockpitUsageStartedAt(Instant.now());
+        }
+        return missionMapper.toResponse(missionRepository.save(mission));
     }
 
     @Override
@@ -1879,6 +2052,10 @@ public class MissionService implements IMissionService {
         // remain available even when ordinary mission completion readiness is not satisfied.
         if (mission.getFailureRequestedAt() == null) {
             checklistExecutionService.requireReadyForSubmission(mission);
+        }
+        if (mission.getCockpitUsageStartedAt() != null && mission.getCockpitUsageEndedAt() == null) {
+            mission.setCockpitUsageEndedAt(Instant.now());
+            if (missionUsageRecorder != null) missionUsageRecorder.recordCockpitUsage(mission);
         }
         deviceAssignment.setStatus(MissionDeviceAssignmentStatus.RETURNING);
         updateDeviceStatus(mission, DeviceStatus.RETURNING);
@@ -1922,6 +2099,21 @@ public class MissionService implements IMissionService {
     @Transactional
     @PreAuthorize("@missionAuthorizationService.canCompleteMission(#missionId)")
     public MissionResponse completeMission(String missionId) {
+        return completeMissionInternal(missionId);
+    }
+
+    @Override
+    @Transactional
+    public MissionResponse completeMissionAfterSupplement(Mission child) {
+        var correction = child.getInspectionCorrection();
+        if (correction == null || correction.getSupplementalMission() == null
+                || !child.getId().equals(correction.getSupplementalMission().getId())
+                || correction.getStatus() != com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.RESOLVED)
+            throw new ApiException(ErrorCode.INSPECTION_CORRECTION_PENDING);
+        return completeMissionInternal(correction.getMission().getId());
+    }
+
+    private MissionResponse completeMissionInternal(String missionId) {
         Mission resolved = getRuntimeMissionOrThrow(missionId);
         MissionRuntimeGate.requireOperationalCommandsAllowed(resolved);
         orderRepository.findById(resolved.getOrder().getId())
@@ -1944,12 +2136,13 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "A recorded post-flight inspection is required before mission completion");
         }
-        checklistExecutionService.requireReadyForSubmission(mission);
+        checklistExecutionService.requireReadyForInspectorApproval(mission);
         Instant completedAt = Instant.now();
         if (mission.getActualEndAt() == null) {
             mission.setActualEndAt(completedAt);
         }
         mission.setCompletedAt(completedAt);
+        recordMissionUsage(mission);
         releaseMissionResources(mission, "MISSION_COMPLETE");
         if (checklistAssignmentStatusSync != null) checklistAssignmentStatusSync.syncForMission(mission);
         log.info("Mission {} acceptance completed; awaiting result submission to Manager", missionId);
@@ -1992,13 +2185,9 @@ public class MissionService implements IMissionService {
                         .map(run -> run.getStatus() == DeviceCheckStatus.PASSED
                                 || run.getStatus() == DeviceCheckStatus.FAILED)
                         .orElse(false);
-        boolean flightConnectionStillActive = deviceConnectionRepository.findByMissionId(mission.getId()).stream()
-                .anyMatch(c -> "CONNECTED".equals(c.getConnectionStatus())
-                        || Boolean.TRUE.equals(c.getTelemetryActive()));
         if ((mission.getStatus() == MissionStatus.IN_PROGRESS && !requestedFlightFailure)
                 || (mission.getActualStartAt() != null && mission.getStatus() != MissionStatus.AWAITING_REVIEW
-                    && mission.getStatus() != MissionStatus.COMPLETED && !requestedFlightFailure)
-                || flightConnectionStillActive)
+                    && mission.getStatus() != MissionStatus.COMPLETED && !requestedFlightFailure))
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "An active mission cannot be marked failed before flight operations are closed");
         String effectiveReason = reason == null || reason.isBlank()
@@ -2013,12 +2202,24 @@ public class MissionService implements IMissionService {
         mission.setStatus(MissionStatus.FAILED);
         if (mission.getActualEndAt() == null) mission.setActualEndAt(Instant.now());
         mission.setFailureReason(effectiveReason);
+        // A failed mission that actually flew still consumed drone and staff hours.
+        recordMissionUsage(mission);
         if (checklistAssignmentStatusSync != null) checklistAssignmentStatusSync.syncForMission(mission);
         releaseFailedMissionChecklistAssignments(mission, effectiveReason);
         releaseMissionResources(mission, "MISSION_FAILED");
         log.error("Mission {} FAILED – reason: {}", missionId, effectiveReason);
         Mission saved = missionRepository.save(mission);
         return missionMapper.toResponse(saved);
+    }
+
+    /** Usage tracking must never block mission completion, so failures are logged only. */
+    private void recordMissionUsage(Mission mission) {
+        if (missionUsageRecorder == null) return;
+        try {
+            missionUsageRecorder.recordFinishedMission(mission);
+        } catch (RuntimeException e) {
+            log.error("Failed to record resource usage for mission {}", mission.getId(), e);
+        }
     }
 
     private void releaseFailedMissionChecklistAssignments(Mission mission, String reason) {
@@ -2054,6 +2255,16 @@ public class MissionService implements IMissionService {
     public MissionResponse recordPostFlightInspection(String missionId, DeviceStatus newDeviceStatus,
             String notes, Map<String, InspectionResult> results,
             PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot) {
+        return recordPostFlightInspection(missionId, null, newDeviceStatus, notes, results, telemetrySnapshot);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("@missionAuthorizationService.canMaintainDevice(#missionId)")
+    public MissionResponse recordPostFlightInspection(String missionId, String deviceId, DeviceStatus newDeviceStatus,
+            String notes, Map<String, InspectionResult> results, PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot) {
+        missionRepository.findByIdForUpdate(missionId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         Set<String> required = Set.of("a1", "a2", "p1", "p2", "e1", "e2", "e3", "e4", "d1");
         if (results == null || !results.keySet().equals(required)
                 || results.values().stream().anyMatch(value -> value == null)) {
@@ -2066,9 +2277,10 @@ public class MissionService implements IMissionService {
                     "Device status does not match the submitted inspection results");
         }
         Mission mission = getRuntimeMissionOrThrow(missionId);
-        MissionDeviceAssignment assignment = getCurrentMainDeviceAssignment(mission.getId());
+        MissionDeviceAssignment assignment = resolvePostflightAssignment(mission.getId(), deviceId);
         var savedPostflight = postDeviceCheckRepository
-                .findFirstByMissionIdOrderByCreatedAtDesc(mission.getId());
+                .findByMissionIdOrderByCreatedAtDesc(mission.getId()).stream()
+                .filter(r -> r.getMissionDeviceAssignment() != null && assignment.getId().equals(r.getMissionDeviceAssignment().getId())).findFirst();
         boolean savedPostflightComplete = savedPostflight
                 .map(run -> run.getStatus() == DeviceCheckStatus.PASSED
                         || run.getStatus() == DeviceCheckStatus.FAILED)
@@ -2081,7 +2293,8 @@ public class MissionService implements IMissionService {
                 && savedPostflightComplete) {
             return missionMapper.toResponse(mission);
         }
-        if (assignment.getStatus() != MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING
+        if (getCurrentMainDeviceAssignment(mission.getId()).getStatus() != MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING
+                && getCurrentMainDeviceAssignment(mission.getId()).getStatus() != MissionDeviceAssignmentStatus.COMPLETED
                 && !recoveringMissingPostflight) {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "Device must be in postflight inspection before recording results");
@@ -2097,7 +2310,7 @@ public class MissionService implements IMissionService {
                 auditNotes,
                 results,
                 telemetrySnapshot,
-                !recoveringMissingPostflight);
+                !recoveringMissingPostflight, deviceId);
     }
 
     private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus,
@@ -2115,8 +2328,15 @@ public class MissionService implements IMissionService {
             String notes, Map<String, InspectionResult> results,
             PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot,
             boolean createMaintenanceTicket) {
+        return savePostFlightStatus(missionId, newDeviceStatus, notes, results, telemetrySnapshot, createMaintenanceTicket, null);
+    }
+
+    private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus, String notes,
+            Map<String, InspectionResult> results, PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot,
+            boolean createMaintenanceTicket, String deviceId) {
         Mission mission = getRuntimeMissionOrThrow(missionId);
-        Device device = getCurrentDevice(mission.getId());
+        MissionDeviceAssignment selectedAssignment = resolvePostflightAssignment(mission.getId(), deviceId);
+        Device device = selectedAssignment.getDevice();
         if (device == null) {
             throw new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Mission " + missionId + " has no assigned device");
         }
@@ -2140,16 +2360,20 @@ public class MissionService implements IMissionService {
                     device.getDeviceCode());
         }
 
-        persistedPostDeviceCheckService.recordInspection(mission.getId(), results, telemetrySnapshot);
-        MissionDeviceAssignment deviceAssignment = getCurrentMainDeviceAssignment(mission.getId());
-        if (deviceAssignment.getStatus() == MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING) {
+        persistedPostDeviceCheckService.recordInspection(mission.getId(), device.getId(), results, telemetrySnapshot);
+        MissionDeviceAssignment deviceAssignment = selectedAssignment;
+        if (deviceAssignment.getStatus() != MissionDeviceAssignmentStatus.COMPLETED) {
             deviceAssignment.setStatus(MissionDeviceAssignmentStatus.COMPLETED);
         }
         // Postflight closes device operations. Keep the Mission IN_PROGRESS through inspector
         // acceptance; submission to the Manager changes it to AWAITING_REVIEW.
-        if (mission.getActualEndAt() == null) mission.setActualEndAt(Instant.now());
-        // End physical reservations while retaining final crew context for reporting.
-        releaseOperationalReservations(mission);
+        boolean allInspected = missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId()).stream()
+                .filter(a -> a.getReleasedAt() == null && a.getDevice() != null)
+                .allMatch(a -> a.getStatus() == MissionDeviceAssignmentStatus.COMPLETED);
+        if (allInspected) {
+            if (mission.getActualEndAt() == null) mission.setActualEndAt(Instant.now());
+            releaseOperationalReservations(mission);
+        }
 
         if (notes != null && !notes.isBlank()) {
             log.info("Mission {} post-flight notes: {}", missionId, notes);
@@ -2160,13 +2384,15 @@ public class MissionService implements IMissionService {
         return missionMapper.toResponse(saved);
     }
 
+    private MissionDeviceAssignment resolvePostflightAssignment(String missionId, String deviceId) {
+        if (deviceId == null) return getCurrentMainDeviceAssignment(missionId);
+        return missionDeviceAssignmentRepository.findByMissionIdAndDeviceIdAndIsCurrentTrue(missionId, deviceId)
+                .filter(a -> a.getReleasedAt() == null && a.getDevice() != null)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Drone is not assigned to this mission"));
+    }
+
     private String generateMissionCode() {
-        String code;
-        do {
-            int number = ThreadLocalRandom.current().nextInt(100000);
-            code = String.format("MS-%05d", number);
-        } while (missionRepository.existsByMissionCode(code));
-        return code;
+        return MissionCodeGenerator.next(missionRepository::existsByMissionCode);
     }
 
     // =========================================================================
@@ -2238,7 +2464,6 @@ public class MissionService implements IMissionService {
         Instant releasedAt = Instant.now();
         String missionId = mission.getId();
         resources.release(missionId, reason);
-        closeMissionSessions(missionId, reason);
 
         Device device = getCurrentDevice(mission.getId());
         if (device != null && !"MISSION_COMPLETE".equals(reason)) {
@@ -2296,7 +2521,6 @@ public class MissionService implements IMissionService {
     private void releaseOperationalReservations(Mission mission) {
         String missionId = mission.getId();
         resources.release(missionId, "POSTFLIGHT_COMPLETE");
-        closeMissionSessions(missionId, "POSTFLIGHT_COMPLETE");
         // Do not change isCurrent/releasedAt: final assignments still authorize evidence/report work.
         var schedules = userScheduleRepository.findByReferenceId(missionId);
         for (var schedule : schedules) {
@@ -2317,16 +2541,6 @@ public class MissionService implements IMissionService {
             return notes;
         }
         return notes + " | " + releaseNote;
-    }
-
-    private void closeMissionSessions(String missionId, String reason) {
-        var connections = deviceConnectionRepository.findByMissionId(missionId);
-        for (var session : connections) if ("CONNECTED".equals(session.getConnectionStatus()) || Boolean.TRUE.equals(session.getTelemetryActive())) {
-            session.setConnectionStatus("DISCONNECTED"); session.setTelemetryActive(false);
-            if (session.getDisconnectedAt() == null) session.setDisconnectedAt(Instant.now());
-            session.setDisconnectReason(reason);
-        }
-        deviceConnectionRepository.saveAll(connections);
     }
 
     private Device getCurrentDevice(String missionId) {

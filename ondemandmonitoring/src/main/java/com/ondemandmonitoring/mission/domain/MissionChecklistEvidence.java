@@ -15,7 +15,8 @@ import lombok.Setter;
 @Getter
 @Setter
 public class MissionChecklistEvidence extends BaseEntity {
-    // The deployment migration owns the two composite same-mission FKs and partial unique index.
+    // Fresh-schema bootstrap owns the composite same-mission FKs.
+    // ChecklistEvidenceOwnershipSchemaUpdater installs the partial active-ownership unique index.
     @Column(name = "mission_id", nullable = false, updatable = false)
     private String missionId;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

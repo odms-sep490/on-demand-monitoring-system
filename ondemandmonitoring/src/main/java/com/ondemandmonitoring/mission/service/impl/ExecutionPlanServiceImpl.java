@@ -9,7 +9,8 @@ import com.ondemandmonitoring.mission.service.*;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.*;
 import com.ondemandmonitoring.order.repository.*;
-import com.ondemandmonitoring.finance.service.IFinalPaymentNotificationService;
+import com.ondemandmonitoring.finance.repository.InvoiceRepository;
+import com.ondemandmonitoring.finance.service.IMissionPaymentEligibilityService;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -25,13 +26,14 @@ public class ExecutionPlanServiceImpl implements IExecutionPlanService {
     private final MissionRepository missions;
     private final OrderChecklistItemRepository items;
     private final MissionChecklistAssignmentRepository assignments;
-    private final IMissionChecklistMaterializationService materialization;
+    private final MissionPlanningActivationService missionPlanningActivation;
     private final IMissionChecklistScopeService scope;
     private final com.ondemandmonitoring.user.service.AuthenticatedUserResolver currentUser;
     private final ExecutionPlanCoverageService coverage;
     private final MissionStaffAssignmentRepository staff;
     private final MissionDeviceAssignmentRepository devices;
-    private final IFinalPaymentNotificationService finalPaymentNotifications;
+    private final InvoiceRepository invoices;
+    private final IMissionPaymentEligibilityService paymentEligibility;
 
     @Override
     @Transactional(readOnly = true)
@@ -44,7 +46,11 @@ public class ExecutionPlanServiceImpl implements IExecutionPlanService {
     @Transactional
     public ExecutionPlanResponse finalizePlan(String orderId, ExecutionPlanFinalizeRequest request) {
         if (request == null || request.expectedPlanRevision() == null || request.expectedPlanRevision() < 0) throw new ApiException(ErrorCode.INVALID_REQUEST);
-        var order = orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        var order = orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        var invoice = invoices.findByOrderId(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
+        if (!paymentEligibility.isDepositSatisfied(invoice))
+            throw new ApiException(ErrorCode.INVOICE_NOT_PAID, "Deposit must be paid before finalizing the execution plan");
         if (order.getExecutionPlan().getStatus() != ExecutionPlanStatus.DRAFT)
             throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_DRAFT);
         if (order.getOrderStatus() != OrderStatus.APPROVED && order.getOrderStatus() != OrderStatus.IN_PROGRESS)
@@ -52,7 +58,7 @@ public class ExecutionPlanServiceImpl implements IExecutionPlanService {
         if (order.getExecutionPlan().getRevision() != request.expectedPlanRevision() || order.getExecutionPlan().getRevision() == Long.MAX_VALUE)
             throw new ApiException(ErrorCode.EXECUTION_PLAN_REVISION_CONFLICT);
         var children = missions.findIdsByOrderIdOrderById(orderId).stream().sorted()
-                .map(id -> missions.findById(id).orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND))).toList();
+                .map(id -> missions.findByIdForUpdate(id).orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND))).toList();
         var effective = children.stream().filter(ExecutionPlanCoverageService::effective).toList();
         if (effective.isEmpty()) throw new ApiException(ErrorCode.INVALID_REQUEST, "Order requires at least one Mission");
         var selected = assignments.findActiveByOrderId(orderId);
@@ -67,25 +73,13 @@ public class ExecutionPlanServiceImpl implements IExecutionPlanService {
                 throw new ApiException(ErrorCode.CHECKLIST_COVERAGE_INCOMPLETE, "Every Mission requires checklist items");
         }
         // Runtime consumes executions; create them only after all planning validation passes.
-        effective.forEach(materialization::materialize);
-        effective.forEach(m -> {
-            m.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_PAYMENT);
-            staff.findByMissionId(m.getId()).stream().filter(a -> a.getReleasedAt() == null).forEach(a -> {
-                a.setResponseStatus(com.ondemandmonitoring.mission.enums.MissionStaffAssignmentStatus.PENDING);
-                a.setIsCurrent(true);
-            });
-            devices.findByMissionId(m.getId()).stream().filter(a -> a.getReleasedAt() == null).forEach(a -> {
-                a.setCheckupStatus(com.ondemandmonitoring.mission.enums.MissionDeviceCheckStatus.PENDING);
-                a.setIsCurrent(true);
-            });
-        });
+        effective.forEach(missionPlanningActivation::activate);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED);
         order.getExecutionPlan().setRevision(order.getExecutionPlan().getRevision() + 1);
         order.getExecutionPlan().setFinalizedAt(Instant.now());
         order.getExecutionPlan().setFinalizedBy(currentUser.getCurrentUserId());
         missions.saveAllAndFlush(effective);
         orders.saveAndFlush(order);
-        finalPaymentNotifications.notifyIfEligible(orderId);
         return response(order, children);
     }
 

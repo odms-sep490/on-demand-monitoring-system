@@ -3,6 +3,9 @@ package com.ondemandmonitoring.order.service.impl;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
+import com.ondemandmonitoring.finance.enums.InvoiceStatus;
+import com.ondemandmonitoring.finance.repository.InvoiceRepository;
+import com.ondemandmonitoring.finance.repository.QuoteRepository;
 import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
 import java.util.Map;
 import java.util.HashMap;
@@ -62,6 +65,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class OrderService implements IOrderService {
 
+
     private static final DateTimeFormatter ORDER_CODE_DATE_FORMATTER = DateTimeFormatter.BASIC_ISO_DATE;
     private static final int MINIMUM_FLIGHT_NOTICE_DAYS = 7;
 
@@ -75,8 +79,33 @@ public class OrderService implements IOrderService {
     OrderMapper orderMapper;
     IOrderChecklistSnapshotService checklistSnapshots;
     OrderReviewRecordInitializer reviewRecords;
-    com.ondemandmonitoring.finance.repository.QuoteRepository quoteRepository;
-    com.ondemandmonitoring.finance.repository.InvoiceRepository invoiceRepository;
+    QuoteRepository quoteRepository;
+    InvoiceRepository invoiceRepository;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.refund.service.RefundService refunds;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.finance.repository.PaymentRepository payments;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.mission.repository.MissionRepository missions;
+
+    /**
+     * Mission states that hold crew/devices or are already executing. Cancelling the
+     * Order while one of these exists would leave an orphaned live Mission, so the
+     * Mission must be cancelled (or finished) through the Mission workflow first.
+     */
+    private static final java.util.Set<com.ondemandmonitoring.mission.enums.MissionStatus> ACTIVE_MISSION_STATUSES =
+            java.util.EnumSet.of(
+                    com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_CONFIRMATION,
+                    com.ondemandmonitoring.mission.enums.MissionStatus.READY,
+                    com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS,
+                    com.ondemandmonitoring.mission.enums.MissionStatus.AWAITING_REVIEW,
+                    com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_REVIEW);
 
     @Override
     @Transactional
@@ -91,6 +120,65 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only PENDING orders can enter review");
         }
         order.setOrderStatus(OrderStatus.UNDER_REVIEW);
+        return toResponse(orderRepository.save(order));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyAuthority('ROLE_CUSTOMER','ROLE_MANAGER','ROLE_ADMIN')")
+    public OrderCreateResponse cancelBeforeReview(String orderId) {
+        return cancelBeforeReview(orderId, null);
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyAuthority('ROLE_CUSTOMER','ROLE_MANAGER','ROLE_ADMIN')")
+    public OrderCreateResponse cancelBeforeReview(String orderId, String reason) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        var authentication = org.springframework.security.core.context.SecurityContextHolder
+                .getContext().getAuthentication();
+        boolean manager = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_MANAGER")
+                        || authority.getAuthority().equals("ROLE_ADMIN"));
+        String cancellationNote = trimToNull(reason);
+        if (manager && cancellationNote == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "A cancellation reason is required");
+        }
+        if (cancellationNote != null && cancellationNote.length() > 1000) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Cancellation reason cannot exceed 1000 characters");
+        }
+        User customer = manager ? null : authenticatedUserResolver.getCurrentUser();
+        if (!manager && (order.getCustomer() == null || !order.getCustomer().getId().equals(customer.getId()))) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED, "This order does not belong to the current customer");
+        }
+        boolean managerCanCancel = manager
+                && order.getOrderStatus() != OrderStatus.CANCELLED
+                && order.getOrderStatus() != OrderStatus.COMPLETED
+                && order.getOrderStatus() != OrderStatus.REJECTED;
+        boolean checklistCorrection = order.getOrderStatus() == OrderStatus.NEEDS_INFO
+                && "CHECKLIST".equals(order.getRequestedUpdateScope());
+        if (order.getOrderStatus() != OrderStatus.PENDING && !checklistCorrection && !managerCanCancel) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Order cannot be cancelled in its current state");
+        }
+        if (manager && missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(orderId).stream()
+                .anyMatch(mission -> ACTIVE_MISSION_STATUSES.contains(mission.getStatus()))) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
+                    "Cancel or finish the Order's active Missions before cancelling the Order");
+        }
+        order.setOrderStatus(OrderStatus.CANCELLED);
+        order.setCancellationReason(manager
+                ? com.ondemandmonitoring.order.enums.OrderCancellationReason.MANAGER_REQUEST
+                : com.ondemandmonitoring.order.enums.OrderCancellationReason.CUSTOMER_REQUEST);
+        order.setCancellationNote(cancellationNote);
+        order.setCancelledAt(Instant.now());
+        if (manager && invoiceRepository.findByOrderId(orderId)
+                .filter(invoice -> payments.existsByInvoiceIdAndPaymentTypeAndStatus(invoice.getId(),
+                        com.ondemandmonitoring.finance.enums.PaymentType.DEPOSIT,
+                        com.ondemandmonitoring.finance.enums.PaymentStatus.SUCCESS)).isPresent()) {
+            refunds.requestDepositRefund(orderId,
+                    new com.ondemandmonitoring.refund.dto.RequestDepositRefundRequest(cancellationNote));
+        }
         return toResponse(orderRepository.save(order));
     }
 
@@ -214,6 +302,20 @@ public class OrderService implements IOrderService {
     @PreAuthorize("hasRole('CUSTOMER')")
     public OrderCreateResponse createOrder(OrderCreateRequest request) {
 
+        Order order = prepareOrder(request);
+        Order savedOrder = orderRepository.save(order);
+        var items = checklistSnapshots.capture(savedOrder, request.getChecklistItems());
+        reviewRecords.initialize(savedOrder);
+        orderRepository.flush();
+        OrderCreateResponse response = orderMapper.toResponse(savedOrder);
+        enrichCustomerProfile(response, savedOrder);
+        response.setChecklistItems(items);
+        checklistSnapshots.enrichOrderResponse(savedOrder, response, false);
+        return response;
+    }
+
+    /** Same preparation as submission, with no order/snapshot writes. */
+    private Order prepareOrder(OrderCreateRequest request) {
         // 1. Resolve Customer from logged-in user session
         User customer = authenticatedUserResolver.getCurrentUser();
 
@@ -257,11 +359,11 @@ public class OrderService implements IOrderService {
 
         // 4c. Delivery options and terms
         if (!Boolean.TRUE.equals(request.getTermsAccepted())) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
+            throw new OrderFieldValidationException("termsAccepted",
                     "Terms and data-security commitment must be accepted");
         }
         if (!Boolean.TRUE.equals(request.getMonitoringAuthorizationConfirmed())) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
+            throw new OrderFieldValidationException("monitoringAuthorizationConfirmed",
                     "Monitoring authorization must be confirmed");
         }
         List<OrderAuthorizationDocument> authorizationDocuments =
@@ -328,6 +430,7 @@ public class OrderService implements IOrderService {
 
         // 7. Map and persist order
         Order order = orderMapper.toEntity(request);
+        order.setTitle("");
         order.setCustomer(customer);
         order.setService(service);
         order.setPreferredTime(preferredTime);
@@ -338,7 +441,13 @@ public class OrderService implements IOrderService {
         order.getFlightCompliance().setPermitRequired(permitStatus != OrderPermitStatus.NONE);
         order.getFlightCompliance().setPermitZoneName(null);
         order.getFlightCompliance().setMonitoringAuthorizationConfirmed(true);
+        order.getFlightCompliance().setMonitoringRelationship(request.getMonitoringRelationship());
         order.getFlightCompliance().setMonitoringAuthorizationDocuments(authorizationDocuments);
+        if (permitStatus == OrderPermitStatus.HAVE_PERMIT) {
+            order.getFlightCompliance().setPermitNumber(request.getPermitNumber().strip());
+            order.getFlightCompliance().setPermitExpiresOn(request.getPermitExpiresOn());
+            order.getFlightCompliance().setPermitDocuments(List.copyOf(request.getPermitDocuments()));
+        }
         if (permitStatus != OrderPermitStatus.HAVE_PERMIT) {
             order.getFlightCompliance().setPermitNumber(null);
         }
@@ -360,7 +469,6 @@ public class OrderService implements IOrderService {
         order.setDeliveryMethods(distinctOrDefault(request.getDeliveryMethods(), OrderDeliveryMethod.DOWNLOAD));
         order.setDataRetentionDays(retentionDays);
         order.setTermsAcceptedAt(java.time.Instant.now());
-        order.setTermsVersion(TERMS_VERSION);
         order.setOrderCode(generateUniqueOrderCode());
         order.setReviewBy(null);
         order.setReviewAt(null);
@@ -370,15 +478,49 @@ public class OrderService implements IOrderService {
         }
         order.setDeliverables(orderDeliverables);
 
-        Order savedOrder = orderRepository.save(order);
-        var items = checklistSnapshots.capture(savedOrder, request.getChecklistItems());
-        reviewRecords.initialize(savedOrder);
-        orderRepository.flush();
-        OrderCreateResponse response = orderMapper.toResponse(savedOrder);
-        enrichCustomerProfile(response, savedOrder);
-        response.setChecklistItems(items);
-        checklistSnapshots.enrichOrderResponse(savedOrder, response, false);
-        return response;
+        return order;
+    }
+
+    private static final class OrderFieldValidationException extends ApiException {
+        private final String field;
+        private OrderFieldValidationException(String field,String message) {
+            super(ErrorCode.INVALID_REQUEST,message);this.field=field;
+        }
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public com.ondemandmonitoring.order.dto.response.OrderDraftValidationResponse validateDraftForReview(OrderCreateRequest request) {
+        var errors = new java.util.LinkedHashMap<String,String>();
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            factory.getValidator().validate(request).forEach(v -> errors.put(v.getPropertyPath().toString(), v.getMessage()));
+        }
+        // Review readiness includes the existing customer's six-step form gates.
+        // Submission's legacy defaults remain available to existing API clients.
+        if(request.getFlightPurpose()==null) errors.put("flightPurpose","Vui lòng chọn mục đích chuyến bay.");
+        if(request.getSiteContactName()==null || request.getSiteContactName().isBlank()) errors.put("siteContactName","Vui lòng nhập người liên hệ tại hiện trường.");
+        if(request.getSiteContactPhone()==null || request.getSiteContactPhone().isBlank()) errors.put("siteContactPhone","Vui lòng nhập số điện thoại liên hệ.");
+        if(request.getAccessNotes()==null || request.getAccessNotes().isBlank()) errors.put("accessNotes","Vui lòng bổ sung điều kiện ra vào.");
+        if(request.getChecklistItems()==null || request.getChecklistItems().isEmpty()) errors.put("checklistItems","Vui lòng xác nhận nội dung giám sát.");
+        if (errors.isEmpty()) {
+            String validationField="business";
+            try {
+                Order transientOrder = prepareOrder(request);
+                validationField="checklistItems";
+                checklistSnapshots.validateSelection(transientOrder, request.getChecklistItems());
+            } catch (ApiException exception) {
+                String message=exception.getMessage();
+                String code=exception.getErrorCode().name();
+                String field=exception instanceof OrderFieldValidationException fieldError?fieldError.field:
+                    code.startsWith("ORDER_CHECKLIST")?"checklistItems":code.startsWith("SERVICE_")?"serviceId":code.startsWith("DELIVERABLE")?"deliverables":validationField;
+                for(String candidate:List.of("preferredDateFrom","preferredDateTo","resultDeadline","recurrenceOccurrences","permitNumber","permitExpiresOn","permitDocuments"))
+                    if(message!=null && message.contains(candidate)){field=candidate;break;}
+                errors.put(field, message);
+            }
+        }
+        return new com.ondemandmonitoring.order.dto.response.OrderDraftValidationResponse(errors.isEmpty(),
+                errors.isEmpty() ? request : null, errors);
     }
 
     private static List<OrderAuthorizationDocument> validateAuthorizationDocuments(
@@ -419,11 +561,7 @@ public class OrderService implements IOrderService {
         return toResponse(orderRepository.findById(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId)));
     }
-    private OrderCreateResponse unusedGetOrderById(String orderId) {
-        Order order = orderRepository.findByIdForUpdate(orderId).or(() -> orderRepository.findById(orderId))
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
-        return toResponse(order);
-    }
+
 
     @Override
     @Transactional
@@ -475,9 +613,9 @@ public class OrderService implements IOrderService {
         if (order.getOrderStatus() != OrderStatus.NEEDS_INFO) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Order is not waiting for additional information");
         }
-        if ("LOCATION".equals(order.getRequestedUpdateScope())) {
+        if ("LOCATION".equals(order.getRequestedUpdateScope()) || "CHECKLIST".equals(order.getRequestedUpdateScope())) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "This request requires the monitoring location to be updated");
+                    "Update the requested location or checklist instead of submitting unrelated information");
         }
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone());
@@ -508,6 +646,7 @@ public class OrderService implements IOrderService {
         order.setRejectReason(null);
         order.setRequestedUpdateScope(null);
         order.setReviewAt(null);
+        order.setInformationSubmittedAt(Instant.now());
         reviewRecords.reopenFailed(order, request.information());
         return toResponse(orderRepository.save(order));
     }
@@ -530,15 +669,20 @@ public class OrderService implements IOrderService {
                 && order.getOrderStatus() != OrderStatus.APPROVED)
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only unpaid Orders can be edited");
         var acceptedQuote = quoteRepository.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc(orderId,
-                java.util.List.of(com.ondemandmonitoring.finance.enums.QuoteStatus.ACCEPTED_BY_CUSTOMER));
+                List.of(QuoteStatus.ACCEPTED_BY_CUSTOMER));
         if (acceptedQuote.isPresent())
             throw new ApiException(ErrorCode.INVALID_REQUEST, "An Order cannot be edited after its quote is accepted");
+
+        if (order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope())) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Update the requested checklist before submitting the order again");
+        }
 
         boolean pricingInputsChanged = request.coverageArea() != null
                 || request.altitudeM() != null || request.estimatedLengthM() != null
                 || request.recurrenceType() != null || request.recurrenceOccurrences() != null
                 || request.resultFormats() != null || request.permitStatus() != null;
 
+        boolean submittingRequestedInformation = order.getOrderStatus() == OrderStatus.NEEDS_INFO;
         boolean submittingLocationCorrection = order.getOrderStatus() == OrderStatus.NEEDS_INFO
                 && "LOCATION".equals(order.getRequestedUpdateScope());
         if (submittingLocationCorrection) {
@@ -563,9 +707,16 @@ public class OrderService implements IOrderService {
             }
         }
 
-        if (request.title() != null && !request.title().isBlank()) order.setTitle(request.title().strip());
-        if (request.description() != null) order.setDescription(request.description().strip());
+
+        if (request.description() != null) {
+            if (!java.util.Objects.equals(order.getDescription(), request.description().strip())) {
+                order.setCustomerFlightPurposeDraft(null);
+                order.setPurposeCustomerConfirmedAt(null);
+            }
+            order.setDescription(request.description().strip());
+        }
         if (request.address() != null) order.setAddress(request.address().strip());
+        boolean monitoringAreaChanged = false;
         if (request.longitude() != null || request.latitude() != null || request.coverageArea() != null) {
             if (request.longitude() == null || request.latitude() == null || request.coverageArea() == null) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
@@ -574,6 +725,8 @@ public class OrderService implements IOrderService {
             var point = orderMapper.toPoint(request.longitude(), request.latitude());
             var targetArea = orderMapper.toPolygon(request.coverageArea());
             com.ondemandmonitoring.order.util.ServiceAreaPolicy.assertSupported(point, targetArea);
+            monitoringAreaChanged = !java.util.Objects.equals(point, order.getPoint())
+                    || !java.util.Objects.equals(targetArea, order.getTargetArea());
             order.setPoint(point);
             order.setTargetArea(targetArea);
         }
@@ -618,26 +771,28 @@ public class OrderService implements IOrderService {
         }
         if (order.getOrderStatus() == OrderStatus.APPROVED || pricingInputsChanged) {
             quoteRepository.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc(orderId,
-                    java.util.List.of(com.ondemandmonitoring.finance.enums.QuoteStatus.DRAFT,
-                            com.ondemandmonitoring.finance.enums.QuoteStatus.PENDING_REVIEW,
-                            com.ondemandmonitoring.finance.enums.QuoteStatus.APPROVED))
+                    List.of(QuoteStatus.DRAFT,
+                            QuoteStatus.PENDING_REVIEW,
+                            QuoteStatus.APPROVED))
                     .ifPresent(quote -> {
-                        quote.setStatus(com.ondemandmonitoring.finance.enums.QuoteStatus.SUPERSEDED);
+                        quote.setStatus(QuoteStatus.SUPERSEDED);
                         quoteRepository.save(quote);
                     });
             order.setOrderStatus(OrderStatus.PENDING);
             order.setReviewBy(null);
             order.setReviewAt(null);
         }
-        if (order.getOrderStatus() == OrderStatus.NEEDS_INFO) {
+        if (submittingRequestedInformation) {
+            order.setInformationSubmittedAt(Instant.now());
             order.setOrderStatus(OrderStatus.PENDING);
             order.setRejectReason(null);
             order.setRequestedUpdateScope(null);
             order.setReviewAt(null);
         }
-        if (submittingLocationCorrection) {
+        if (submittingLocationCorrection || monitoringAreaChanged) {
             // The previous legal review belongs to the old coordinates and must
-            // never be shown as the verdict for the newly submitted area.
+            // never be shown as the verdict for the newly submitted area,
+            // whatever state the order was edited from.
             order.getFlightAreaReview().setLegalReviewStatus(LegalReviewStatus.NOT_REVIEWED);
             order.getFlightAreaReview().setRequestedScopeFeasible(null);
             order.getFlightAreaReview().setFlightAreaReviewReason(null);
@@ -691,9 +846,6 @@ public class OrderService implements IOrderService {
         return toResponses(orders);
     }
 
-    private Order findOrderByIdForWrite(String id) {
-        return orderRepository.findByIdForUpdate(id).or(() -> orderRepository.findById(id)).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + id));
-    }
 
     private OrderCreateResponse toResponse(Order order) {
         var response = toResponses(List.of(order)).getFirst();
@@ -701,9 +853,6 @@ public class OrderService implements IOrderService {
         return response;
     }
 
-    private OrderCreateResponse toResponseUnused(Order order) {
-        return toResponses(List.of(order)).getFirst();
-    }
 
     private List<OrderCreateResponse> toResponses(List<Order> orders) {
         var snapshots = checklistSnapshots.getByOrders(orders.stream().map(Order::getId).toList());
@@ -719,7 +868,7 @@ public class OrderService implements IOrderService {
                     response.setDepositSatisfied(
                             invoice.getPaidAmount().compareTo(invoice.getDepositAmount()) >= 0);
                     response.setInvoicePaidInFull(invoice.getStatus()
-                            == com.ondemandmonitoring.finance.enums.InvoiceStatus.PAID
+                            == InvoiceStatus.PAID
                             && invoice.getRemainingAmount().signum() == 0);
                 }, () -> {
                     response.setDepositSatisfied(false);
@@ -829,7 +978,6 @@ public class OrderService implements IOrderService {
     }
 
     /** Version recorded with the customer's acceptance of the terms and security commitment. */
-    static final String TERMS_VERSION = "2026-10";
     static final java.util.List<Integer> ALLOWED_RETENTION_DAYS = java.util.List.of(30, 90, 180, 365);
 
     /** Keeps the customer's order of choice, drops duplicates, falls back to one default. */

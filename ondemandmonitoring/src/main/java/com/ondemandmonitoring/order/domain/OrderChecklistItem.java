@@ -29,6 +29,7 @@ import lombok.NoArgsConstructor;
         @UniqueConstraint(name = "uk_order_checklist_source", columnNames = {"order_id", "checklist_revision", "source_checklist_id"}),
         @UniqueConstraint(name = "uk_checklist_item_id_order", columnNames = {"id", "order_id"})},
         indexes = {
+                @Index(name = "ix_checklist_duplicate_original", columnList = "duplicate_of_item_id"),
                 @Index(name = "ix_order_checklist_order", columnList = "order_id,display_order,id"),
                 @Index(name = "ix_order_checklist_order_rev", columnList = "order_id,checklist_revision,display_order,id"),
                 @Index(name = "ix_order_checklist_pricing_source", columnList = "pricing_status,source_type,created_at"),
@@ -63,6 +64,11 @@ public class OrderChecklistItem extends BaseEntity {
         @jakarta.persistence.Convert(converter = com.ondemandmonitoring.checklist.domain.StringListJsonConverter.class)
         @Column(name = "expected_outputs_snapshot", columnDefinition = "text", updatable = false)
         private java.util.List<String> expectedOutputsSnapshot;
+
+        /** Saved image criteria for this order. An empty list disables image assessment. */
+        @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+        @Column(name = "image_assessment_criteria_snapshot", columnDefinition = "jsonb", updatable = false)
+        private java.util.List<String> imageAssessmentCriteriaSnapshot = java.util.List.of();
 
         @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
         @Column(name = "custom_guidance", columnDefinition = "jsonb")
@@ -117,6 +123,10 @@ public class OrderChecklistItem extends BaseEntity {
         @Column(name = "manager_note", length = 1000)
         private String managerNote;
 
+        @ManyToOne(fetch = FetchType.LAZY)
+        @JoinColumn(name = "duplicate_of_item_id", foreignKey = @ForeignKey(name = "fk_checklist_duplicate_original"))
+        private OrderChecklistItem duplicateOfItem;
+
         @Enumerated(EnumType.STRING)
         @Column(name = "difficulty_snapshot", nullable = false, length = 20, updatable = false, columnDefinition = "varchar(20) default 'BASIC'")
         private ChecklistDifficulty difficultySnapshot = ChecklistDifficulty.BASIC;
@@ -140,8 +150,8 @@ public class OrderChecklistItem extends BaseEntity {
         private int minimumVideoCount;
 
         /**
-         * 0 = legacy snapshot priced by difficulty only; 1 = priced from the media
-         * snapshot below.
+         * 0 = legacy difficulty pricing; 1 = policy media pricing; 2 = Base Checklist area pricing;
+         * 3 = area pricing with frozen per-checklist extra-media rates.
          */
         @Column(name = "pricing_snapshot_version", nullable = false, updatable = false, columnDefinition = "integer default 0")
         private int pricingSnapshotVersion;
@@ -151,6 +161,10 @@ public class OrderChecklistItem extends BaseEntity {
         private int includedImageCountSnapshot;
         @Column(name = "included_video_count_snapshot", nullable = false, updatable = false, columnDefinition = "integer default 0")
         private int includedVideoCountSnapshot;
+        @Column(name = "extra_image_unit_price_snapshot", precision = 19, scale = 0, updatable = false)
+        private BigDecimal extraImageUnitPriceSnapshot;
+        @Column(name = "extra_video_unit_price_snapshot", precision = 19, scale = 0, updatable = false)
+        private BigDecimal extraVideoUnitPriceSnapshot;
         @Column(name = "requested_image_count", nullable = false, updatable = false, columnDefinition = "integer default 0")
         private int requestedImageCount;
         @Column(name = "requested_video_count", nullable = false, updatable = false, columnDefinition = "integer default 0")

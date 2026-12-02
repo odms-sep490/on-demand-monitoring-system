@@ -18,8 +18,7 @@ import lombok.Setter;
         indexes = {
                 @Index(name = "ix_invoices_status", columnList = "status"),
                 @Index(name = "ix_invoices_deposit_status", columnList = "deposit_status"),
-                @Index(name = "ix_invoices_deposit_expiration", columnList = "deposit_expires_at,status"),
-                @Index(name = "ix_invoices_final_payment_expiration", columnList = "final_payment_expires_at,status")
+                @Index(name = "ix_invoices_deposit_expiration", columnList = "deposit_expires_at,status")
         })
 @Getter @Setter
 public class Invoice extends BaseEntity {
@@ -48,17 +47,18 @@ public class Invoice extends BaseEntity {
     @Column(name = "issued_at", nullable = false)
     private Instant issuedAt;
 
-    /** Commercial deadline assigned once at quote acceptance; configuration changes never move it. */
+    @Column(name="contract_required", nullable=false, columnDefinition="boolean default false")
+    private boolean contractRequired;
+    @Column(name="contract_confirmed_at")
+    private Instant contractConfirmedAt;
+    @Column(name="contract_submitted_at")
+    private Instant contractSubmittedAt;
+    public boolean isContractPaymentReady() { return !contractRequired || contractConfirmedAt != null; }
+    public boolean isContractReady() { return !contractRequired || contractConfirmedAt != null; }
+
+    /** The deposit deadline starts when the manager confirms the contract. */
     @Column(name = "deposit_expires_at")
     private Instant depositExpiresAt;
-
-    /** Commercial deadline assigned once when the final balance first becomes payable. */
-    @Column(name = "final_payment_expires_at")
-    private Instant finalPaymentExpiresAt;
-
-    /** Timestamp when the final-payment window first opened. */
-    @Column(name = "final_payment_started_at")
-    private Instant finalPaymentStartedAt;
 
     @PrePersist
     @PreUpdate

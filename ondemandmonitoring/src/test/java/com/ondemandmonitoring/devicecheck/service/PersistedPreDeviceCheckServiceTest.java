@@ -28,7 +28,7 @@ class PersistedPreDeviceCheckServiceTest {
 
     @Mock PersistedPreDeviceCheckRepository runRepository;
     @Mock MissionRepository missionRepository;
-    @Mock com.ondemandmonitoring.mission.repository.DeviceConnectionRepository connectionRepository;
+    @Mock com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository missionDeviceAssignmentRepository;
     @Mock com.ondemandmonitoring.device.repository.DeviceTelemetryRepository telemetryRepository;
     @Mock com.ondemandmonitoring.user.service.AuthenticatedUserResolver authenticatedUserResolver;
     @Mock com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository weatherCheckRepository;
@@ -39,8 +39,7 @@ class PersistedPreDeviceCheckServiceTest {
         Mission mission = mission("mission-1");
         PersistedPreDeviceCheck activeRun = checkingRun("run-1", mission, Instant.now());
         when(missionRepository.findByIdForUpdate("mission-1")).thenReturn(Optional.of(mission));
-        when(runRepository.findFirstByMissionIdOrderByCreatedAtDesc("mission-1"))
-                .thenReturn(Optional.of(activeRun));
+        stubCurrentRun(mission, activeRun);
 
         var response = service.start("mission-1");
 
@@ -54,14 +53,15 @@ class PersistedPreDeviceCheckServiceTest {
         PersistedPreDeviceCheck staleRun = checkingRun(
                 "run-old", mission, Instant.now().minusSeconds(31));
         when(missionRepository.findByIdForUpdate("mission-1")).thenReturn(Optional.of(mission));
-        when(runRepository.findFirstByMissionIdOrderByCreatedAtDesc("mission-1"))
-                .thenReturn(Optional.of(staleRun));
+        stubCurrentRun(mission, staleRun);
         when(runRepository.save(any(PersistedPreDeviceCheck.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = service.start("mission-1");
 
-        assertThat(response.getStatus()).isEqualTo(PreDeviceCheckStatus.FAILED);
+        assertThat(response.getStatus()).isEqualTo(PreDeviceCheckStatus.CHECKING);
+        assertThat(response.getDeviceAssignmentId()).isEqualTo("assignment-1");
+        assertThat(response.getStartedAt()).isAfter(staleRun.getStartedAt());
         assertThat(response.getItems()).hasSize(response.getTotalChecks());
         verify(runRepository).save(any(PersistedPreDeviceCheck.class));
     }
@@ -94,10 +94,55 @@ class PersistedPreDeviceCheckServiceTest {
         assertThat(response.getItems().getFirst().getMessage()).isNull();
     }
 
+    @Test
+    void readsPreflightForReleasedDeviceWithoutMixingOtherDeviceResults() {
+        Mission mission = mission("mission-1");
+        mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.COMPLETED);
+        var device = new com.ondemandmonitoring.device.domain.Device();
+        device.setId("device-1");
+        var assignment = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        assignment.setId("assignment-1");
+        assignment.setDevice(device);
+        assignment.setIsCurrent(false);
+        assignment.setReleasedAt(Instant.now());
+        var run = checkingRun("run-1", mission, Instant.now());
+        run.setMissionDeviceAssignment(assignment);
+        var otherDevice = new com.ondemandmonitoring.device.domain.Device();
+        otherDevice.setId("device-2");
+        var otherAssignment = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        otherAssignment.setDevice(otherDevice);
+        var otherRun = checkingRun("run-2", mission, Instant.now());
+        otherRun.setMissionDeviceAssignment(otherAssignment);
+        when(missionRepository.existsById("mission-1")).thenReturn(true);
+        when(runRepository.findByMissionIdOrderByCreatedAtDesc("mission-1"))
+                .thenReturn(java.util.List.of(otherRun, run));
+        var response = service.current("mission-1", "device-1");
+        assertThat(response.getId()).isEqualTo("run-1");
+        assertThat(response.getDeviceId()).isEqualTo("device-1");
+        assertThat(service.current("mission-1", "device-without-check")).isNull();
+    }
+
+    private void stubCurrentRun(Mission mission, PersistedPreDeviceCheck run) {
+        var device = new com.ondemandmonitoring.device.domain.Device();
+        device.setId("device-1");
+        var assignment = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        assignment.setId("assignment-1");
+        assignment.setMission(mission);
+        assignment.setDevice(device);
+        assignment.setIsCurrent(true);
+        assignment.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
+        assignment.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.ASSIGNED);
+        run.setMissionDeviceAssignment(assignment);
+        when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId()))
+                .thenReturn(java.util.List.of(assignment));
+        when(runRepository.findByMissionIdOrderByCreatedAtDesc(mission.getId()))
+                .thenReturn(java.util.List.of(run));
+    }
+
     private static Mission mission(String id) {
         Mission mission = new Mission();
         mission.setId(id);
-        mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.CONNECTED);
+        mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_CONFIRMATION);
         return mission;
     }
 

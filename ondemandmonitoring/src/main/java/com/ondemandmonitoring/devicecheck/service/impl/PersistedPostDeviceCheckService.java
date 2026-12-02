@@ -8,10 +8,11 @@ import com.ondemandmonitoring.devicecheck.dto.request.DeviceCheckItemUpdateReque
 import com.ondemandmonitoring.devicecheck.dto.response.PersistedPostDeviceCheckResponse;
 import com.ondemandmonitoring.devicecheck.enums.DeviceCheckItemStatus;
 import com.ondemandmonitoring.devicecheck.enums.DeviceCheckLevel;
+import com.ondemandmonitoring.devicecheck.enums.DeviceCheckPhase;
+import com.ondemandmonitoring.devicecheck.service.DeviceCheckCatalog;
 import com.ondemandmonitoring.devicecheck.enums.DeviceCheckStatus;
 import com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRepository;
 import com.ondemandmonitoring.devicecheck.service.IPersistedPostDeviceCheckService;
-import com.ondemandmonitoring.mission.domain.DeviceConnection;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
 import com.ondemandmonitoring.mission.dto.request.PostFlightStatusRequest;
@@ -19,7 +20,6 @@ import com.ondemandmonitoring.mission.enums.DeviceRole;
 import com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus;
 import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository;
 import com.ondemandmonitoring.mission.enums.InspectionResult;
-import com.ondemandmonitoring.mission.repository.DeviceConnectionRepository;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -36,20 +36,31 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class PersistedPostDeviceCheckService implements IPersistedPostDeviceCheckService {
 
-    private static final List<Definition> CHECKS = List.of(
-            new Definition("a1", "Airframe condition", DeviceCheckLevel.CRITICAL),
-            new Definition("a2", "Frame and landing gear", DeviceCheckLevel.CRITICAL),
-            new Definition("p1", "Motors", DeviceCheckLevel.CRITICAL),
-            new Definition("p2", "Propellers", DeviceCheckLevel.CRITICAL),
-            new Definition("e1", "Landing battery", DeviceCheckLevel.CRITICAL),
-            new Definition("e2", "Camera and payload", DeviceCheckLevel.WARNING),
-            new Definition("e3", "GPS positioning", DeviceCheckLevel.WARNING),
-            new Definition("e4", "Battery handling safety", DeviceCheckLevel.CRITICAL),
-            new Definition("d1", "Communication logs", DeviceCheckLevel.WARNING));
+    private DeviceCheckCatalog catalog = new DeviceCheckCatalog(null) {
+        @Override
+        public List<Criterion> activeCriteria(DeviceCheckPhase phase) { return defaults(phase); }
+    };
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCatalog(DeviceCheckCatalog catalog) {
+        if (catalog != null) this.catalog = catalog;
+    }
+
+    /** Active admin-managed post-flight criteria, in admin order. */
+    private List<Definition> checks() {
+        List<Definition> checks = catalog.activeCriteria(DeviceCheckPhase.POST).stream()
+                .map(c -> new Definition(c.code(), c.name(),
+                        c.required() ? DeviceCheckLevel.CRITICAL : DeviceCheckLevel.WARNING,
+                        c.description(), c.category(), c.required()))
+                .toList();
+        if (checks.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "No active post-flight criteria are configured.");
+        }
+        return checks;
+    }
 
     private final PersistedPostDeviceCheckRepository runRepository;
     private final MissionRepository missionRepository;
-    private final DeviceConnectionRepository deviceConnectionRepository;
     private final MissionDeviceAssignmentRepository missionDeviceAssignmentRepository;
 
     @Transactional
@@ -60,33 +71,35 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
                 .orElseThrow(() -> new ApiException(
                         ErrorCode.MISSION_NOT_FOUND,
                         "Mission not found: " + missionId));
-        DeviceConnection deviceConnection = deviceConnectionRepository
-                .findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc(missionId, "CONNECTED")
-                .orElseThrow(() -> new ApiException(
-                        ErrorCode.RESOURCE_NOT_FOUND,
-                        "No active device connection found for mission: " + missionId));
         MissionDeviceAssignment assignment = missionDeviceAssignmentRepository
-                .findByMissionIdAndDeviceIdAndIsCurrentTrue(missionId, deviceConnection.getDevice().getId())
+                .findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc(missionId, DeviceRole.MAIN)
+                .stream()
                 .filter(candidate -> candidate.getDeviceRole() == DeviceRole.MAIN)
+                .filter(candidate -> candidate.getReleasedAt() == null)
                 .filter(candidate -> candidate.getStatus() == MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING)
+                .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                         "Post-device inspection requires the assigned device to be in postflight checking."));
 
         PersistedPostDeviceCheck run = new PersistedPostDeviceCheck();
         run.setMission(mission);
-        run.setDeviceConnection(deviceConnection);
+        run.setMissionDeviceAssignment(assignment);
         run.setStatus(DeviceCheckStatus.CHECKING);
-        run.setTotalChecks(CHECKS.size());
+        List<Definition> activeChecks = checks();
+        run.setTotalChecks(activeChecks.size());
         run.setPassedChecks(0);
         run.setFailedChecks(0);
         run.setStartedAt(Instant.now());
 
-        for (Definition definition : CHECKS) {
+        for (Definition definition : activeChecks) {
             PersistedPostDeviceCheckItem item = new PersistedPostDeviceCheckItem();
             item.setPostDeviceCheck(run);
             item.setCheckType(definition.type);
             item.setCheckName(definition.name);
             item.setCheckLevel(definition.level);
+            item.setDescription(definition.description);
+            item.setCategory(definition.category);
+            item.setRequired(definition.required);
             run.getItems().add(item);
         }
 
@@ -112,6 +125,18 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
         return runRepository.findFirstByMissionIdOrderByCreatedAtDesc(missionId)
                 .map(PersistedPostDeviceCheckResponse::from)
                 .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    @PreAuthorize("@missionAuthorizationService.canViewMission(#missionId)")
+    public PersistedPostDeviceCheckResponse current(String missionId, String deviceId) {
+        if (deviceId == null) return current(missionId);
+        ensureMission(missionId);
+        return runRepository.findByMissionIdOrderByCreatedAtDesc(missionId).stream()
+                .filter(r -> r.getMissionDeviceAssignment() != null && r.getMissionDeviceAssignment().getDevice() != null
+                        && deviceId.equals(r.getMissionDeviceAssignment().getDevice().getId()))
+                .findFirst().map(PersistedPostDeviceCheckResponse::from).orElse(null);
     }
 
     @Transactional(readOnly = true)
@@ -178,6 +203,14 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
     @PreAuthorize("@missionAuthorizationService.canMaintainDevice(#missionId)")
     public void recordInspection(String missionId, Map<String, InspectionResult> results,
             PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot) {
+        recordInspection(missionId, null, results, telemetrySnapshot);
+    }
+
+    @Transactional
+    @Override
+    @PreAuthorize("@missionAuthorizationService.canMaintainDevice(#missionId)")
+    public void recordInspection(String missionId, String deviceId, Map<String, InspectionResult> results,
+            PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot) {
         if (results == null || results.isEmpty()) {
             return;
         }
@@ -186,40 +219,27 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
                         ErrorCode.MISSION_NOT_FOUND,
                         "Mission not found: " + missionId));
         MissionDeviceAssignment mainAssignment = missionDeviceAssignmentRepository
-                .findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc(missionId, DeviceRole.MAIN)
-                .stream()
+                .findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(missionId).stream()
+                .filter(a -> a.getReleasedAt() == null && a.getDevice() != null)
+                .filter(a -> deviceId == null ? a.getDeviceRole() == DeviceRole.MAIN : deviceId.equals(a.getDevice().getId()))
+                .findFirst().orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Drone is not assigned to this mission"));
+        PersistedPostDeviceCheck run = runRepository.findByMissionIdOrderByCreatedAtDesc(missionId).stream()
+                .filter(candidate -> candidate.getMissionDeviceAssignment() != null && mainAssignment.getId().equals(candidate.getMissionDeviceAssignment().getId()))
                 .findFirst()
-                .orElseThrow(() -> new ApiException(
-                        ErrorCode.RESOURCE_NOT_FOUND,
-                        "No current main device assignment found for mission: " + missionId));
-        String mainDeviceId = mainAssignment.getDevice().getId();
-        List<DeviceConnection> deviceConnections = deviceConnectionRepository
-                .findByMissionIdAndAssignedDeviceIdOrderByConnectedAtDesc(missionId, mainDeviceId);
-        DeviceConnection connection = deviceConnections.stream()
-                .filter(candidate -> "CONNECTED".equals(candidate.getConnectionStatus()))
-                .findFirst()
-                .orElseGet(() -> deviceConnections.stream().findFirst().orElse(null));
-        if (connection == null) {
-            throw new ApiException(
-                    ErrorCode.RESOURCE_NOT_FOUND,
-                    "No device connection is available to save the postflight check for mission: " + missionId);
-        }
-
-        PersistedPostDeviceCheck run = runRepository
-                .findFirstByMissionIdOrderByCreatedAtDesc(missionId)
                 .orElseGet(() -> {
                     PersistedPostDeviceCheck created = new PersistedPostDeviceCheck();
                     created.setMission(mission);
-                    created.setDeviceConnection(connection);
+                    created.setMissionDeviceAssignment(mainAssignment);
                     created.setStartedAt(Instant.now());
                     created.setItems(new ArrayList<>());
                     return created;
                 });
 
-        run.setDeviceConnection(connection);
-        run.setTotalChecks(CHECKS.size());
+        run.setMissionDeviceAssignment(mainAssignment);
+        List<Definition> activeChecks = checks();
+        run.setTotalChecks(activeChecks.size());
         Instant checkedAt = Instant.now();
-        for (Definition definition : CHECKS) {
+        for (Definition definition : activeChecks) {
             PersistedPostDeviceCheckItem item = run.getItems().stream()
                     .filter(candidate -> definition.type().equals(candidate.getCheckType()))
                     .findFirst()
@@ -233,6 +253,9 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
             InspectionResult result = results.get(definition.type());
             item.setCheckName(definition.name());
             item.setCheckLevel(definition.level());
+            item.setDescription(definition.description());
+            item.setCategory(definition.category());
+            item.setRequired(definition.required());
             item.setStatus(result == InspectionResult.FAIL
                     ? DeviceCheckItemStatus.FAILED
                     : DeviceCheckItemStatus.PASSED);
@@ -275,7 +298,8 @@ public class PersistedPostDeviceCheckService implements IPersistedPostDeviceChec
         }
     }
 
-    private record Definition(String type, String name, DeviceCheckLevel level) {}
+    private record Definition(String type, String name, DeviceCheckLevel level,
+            String description, String category, boolean required) {}
 }
 
 

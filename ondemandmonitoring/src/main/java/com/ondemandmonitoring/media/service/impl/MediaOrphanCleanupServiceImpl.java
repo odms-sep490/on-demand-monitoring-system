@@ -21,14 +21,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 @Slf4j
 public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService {
+    private static final String MULTIPART_ABORTED = "ORPHAN_MULTIPART_ABORTED";
     private final MediaAssetRepository media;
     private final MediaUploadAttemptRepository attempts;
     private final IMissionMediaEvidenceGuard guard;
     private final IMediaObjectStorage storage;
     private final PlatformTransactionManager transactions;
+    private final MediaObjectCleanup cleanup;
     @Value("${app.media.orphan-cleanup.delay-seconds:300}") private long delaySeconds = 300;
     @Value("${app.media.orphan-cleanup.upload-grace-seconds:900}") private long graceSeconds = 900;
-    @Value("${app.media.orphan-cleanup.claim-timeout-seconds:600}") private long claimSeconds = 600;
 
     @Override @Transactional(propagation = Propagation.MANDATORY)
     public void request(String id) {
@@ -54,16 +55,18 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
         var ids = media.findOrphanCleanupCandidates(now.minusSeconds(Math.max(0, delaySeconds)), PageRequest.of(0, 50));
         int deleted = 0;
         for (String id : ids) {
-            Claim claimed = new TransactionTemplate(transactions).execute(tx -> claim(id, now));
-            if (claimed == null) continue;
             try {
-                for (var upload : claimed.multipart()) storage.abortMultipartUpload(upload.key(), upload.uploadId());
-                for (String key : claimed.keys()) storage.delete(claimed.bucket(), key);
-                finish(id, claimed.claimedAt(), true);
-                deleted++;
+                Claim claimed = new TransactionTemplate(transactions).execute(tx -> claim(id, now));
+                if (claimed == null) continue;
+                if (cleanup.completed(claimed.taskIds())) {
+                    finish(id, claimed.claimedAt(), true);
+                    deleted++;
+                } else if (cleanup.failed(claimed.taskIds())) {
+                    finish(id, claimed.claimedAt(), false);
+                }
             } catch (RuntimeException failure) {
-                finish(id, claimed.claimedAt(), false);
-                log.warn("Orphan media cleanup failed; will retry. mediaId={}, failure={}", id, failure.getClass().getSimpleName());
+                // Enqueue and retirement share a transaction; a DB failure leaves a retryable domain request.
+                log.warn("Orphan media cleanup reconciliation failed. mediaId={}, failure={}", id, failure.getClass().getSimpleName());
             }
         }
         return deleted;
@@ -74,15 +77,11 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
         var asset = media.findByIdForUpdate(id).orElse(null);
         if (asset == null || asset.getOrphanCleanupRequestedAt() == null || asset.getStorageStatus() == MediaStorageStatus.DELETED) return null;
         if (asset.getOrphanCleanupRequestedAt().plusSeconds(Math.max(0, delaySeconds)).isAfter(now)) return null;
-        if (asset.getStorageStatus() == MediaStorageStatus.DELETE_PENDING
-                && asset.getOrphanCleanupClaimedAt() != null
-                && asset.getOrphanCleanupClaimedAt().plusSeconds(claimSeconds).isAfter(now)) return null;
         if (protectedAsset(asset) || guard.hasEvidenceOrResultReferences(id)) {
             asset.setOrphanCleanupRequestedAt(null);
             return null;
         }
         var history = attempts.findByMediaIdOrderByAttemptNumberDesc(id);
-        var multipart = new ArrayList<Multipart>();
         // Signed URLs remain usable after a successful PUT. Wait for every known
         // URL to expire, plus a grace period for transfers already in progress.
         if (history.stream().anyMatch(a -> a.getExpiresAt() != null
@@ -90,13 +89,30 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
                 : a.getStatus() == UploadAttemptStatus.PENDING || a.getStatus() == UploadAttemptStatus.UPLOADED)) return null;
         if ((asset.getMediaStatus() == MediaStatus.VALIDATING || asset.getMediaStatus() == MediaStatus.UPLOADING)
                 && asset.getUpdatedAt() != null && asset.getUpdatedAt().plusSeconds(graceSeconds).isAfter(now)) return null;
-        for (var attempt : history) {
-          if (attempt.getStatus() == UploadAttemptStatus.PENDING || attempt.getStatus() == UploadAttemptStatus.UPLOADED || "ORPHAN_CLEANUP".equals(attempt.getFailureCode())) {
-            if (attempt.getMultipartUploadId() != null) {
-                multipart.add(new Multipart(attempt.getStorageKey(), attempt.getMultipartUploadId()));
+        // Abort must succeed before publishing any delete task. The domain row lock
+        // prevents competing cleanup jobs from retiring this media concurrently.
+        try {
+            for (var attempt : history) {
+                if (attempt.getStatus() != UploadAttemptStatus.SUCCEEDED && attempt.getMultipartUploadId() != null
+                        && !MULTIPART_ABORTED.equals(attempt.getFailureCode())) {
+                    try {
+                        storage.abortMultipartUpload(attempt.getStorageKey(), attempt.getMultipartUploadId());
+                    } catch (software.amazon.awssdk.services.s3.model.S3Exception failure) {
+                        // A prior abort may have succeeded before the enqueue transaction rolled back.
+                        if (failure.awsErrorDetails() == null
+                                || !"NoSuchUpload".equals(failure.awsErrorDetails().errorCode())) throw failure;
+                    }
+                }
             }
+        } catch (RuntimeException failure) {
+            asset.setStorageStatus(MediaStorageStatus.DELETE_FAILED);
+            asset.setStorageDeletionError("ORPHAN_MULTIPART_ABORT_FAILED");
+            return null;
+        }
+        for (var attempt : history) {
+          if (attempt.getStatus() != UploadAttemptStatus.SUCCEEDED) {
             attempt.setStatus(UploadAttemptStatus.FAILED);
-            attempt.setFailureCode("ORPHAN_CLEANUP");
+            attempt.setFailureCode(attempt.getMultipartUploadId() == null ? "ORPHAN_CLEANUP" : MULTIPART_ABORTED);
             attempt.setCompletedAt(now);
           }
         }
@@ -107,11 +123,18 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
         if (asset.getPreviewKey() != null) keys.add(asset.getPreviewKey());
         keys.removeIf(k -> k == null || k.isBlank());
         asset.setStorageStatus(MediaStorageStatus.DELETE_PENDING);
-        asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
-        asset.setValidatedAt(null);
+        // A completed file detached from every use is retired, not offered as a broken upload.
+        // Keep its validation/history metadata and exclude it from library/dedup candidates.
+        if (asset.getValidatedAt() != null && Set.of(MediaStatus.AVAILABLE,
+                MediaStatus.PENDING_MANAGER_APPROVAL, MediaStatus.REJECTED).contains(asset.getMediaStatus()))
+            asset.setMediaStatus(MediaStatus.REMOVED);
+        if (asset.getMediaStatus() != MediaStatus.REMOVED) {
+            asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
+            asset.setValidatedAt(null);
+        }
         asset.setOrphanCleanupClaimedAt(now);
         asset.setStorageDeletionError(null);
-        return new Claim(asset.getS3Bucket(), List.copyOf(keys), List.copyOf(multipart), now);
+        return new Claim(cleanup.enqueue(asset.getS3Bucket(), keys, id), now);
     }
 
     private void finish(String id, Instant claimedAt, boolean success) {
@@ -121,16 +144,19 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
             asset.setStorageDeletionError(success ? null : "ORPHAN_CLEANUP_FAILED");
             if (success) {
                 asset.setDeletedFromStorageAt(Instant.now());
-                asset.setValidatedAt(null);
-                asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
-                asset.setValidationError("ORPHAN_OBJECT_DELETED");
+                if (asset.getMediaStatus() != MediaStatus.REMOVED) {
+                    asset.setValidatedAt(null);
+                    asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
+                    asset.setValidationError("ORPHAN_OBJECT_DELETED");
+                }
             }
         }));
     }
 
     private boolean protectedAsset(MediaAsset asset) {
-        return asset.getMediaStatus() == MediaStatus.AVAILABLE || asset.getAvailableAt() != null || asset.isPreviewSelected();
+        // Being validated/approved alone is no longer a retention reason after the last detach.
+        // Active evidence, result packages, reports and published rounds are checked separately.
+        return asset.getMediaStatus() != MediaStatus.REMOVED && asset.isPreviewSelected();
     }
-    private record Multipart(String key, String uploadId) {}
-    private record Claim(String bucket, List<String> keys, List<Multipart> multipart, Instant claimedAt) {}
+    private record Claim(List<String> taskIds, Instant claimedAt) {}
 }

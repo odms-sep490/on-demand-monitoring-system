@@ -12,7 +12,6 @@ import com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRep
 import com.ondemandmonitoring.devicecheck.repository.PersistedPreDeviceCheckRepository;
 import com.ondemandmonitoring.devicecheck.service.IPreDeviceCheckCompletionService;
 import com.ondemandmonitoring.devicecheck.service.IPersistedPostDeviceCheckService;
-import com.ondemandmonitoring.mission.domain.DeviceConnection;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
 import com.ondemandmonitoring.mission.domain.MissionStaffAssignment;
@@ -28,13 +27,11 @@ import com.ondemandmonitoring.mission.enums.MissionStaffAssignmentStatus;
 import com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus;
 import com.ondemandmonitoring.mission.mapper.MissionMapper;
 import com.ondemandmonitoring.mission.repository.ControlHandoverRepository;
-import com.ondemandmonitoring.mission.repository.DeviceConnectionRepository;
 import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository;
 import com.ondemandmonitoring.mission.repository.MissionPlanRepository;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
 import com.ondemandmonitoring.mission.repository.ResourceTimeLockRepository;
-import com.ondemandmonitoring.mission.service.impl.DeviceConnectionService;
 import com.ondemandmonitoring.mission.service.impl.MissionService;
 import com.ondemandmonitoring.order.repository.OrderRepository;
 import com.ondemandmonitoring.finance.repository.InvoiceRepository;
@@ -76,7 +73,6 @@ class MissionServiceTest {
     MissionMapper missionMapper;
 
     MissionPlanRepository missionPlanRepository;
-    DeviceConnectionRepository deviceConnectionRepository;
     ControlHandoverRepository controlHandoverRepository;
     PersistedPostDeviceCheckRepository postDeviceCheckRepository;
     PersistedPreDeviceCheckRepository preDeviceCheckRepository;
@@ -84,7 +80,6 @@ class MissionServiceTest {
     OrderRepository orderRepository;
     InvoiceRepository invoiceRepository;
     IMissionPaymentEligibilityService missionPaymentEligibilityService;
-    IDeviceConnectionService deviceConnectionService;
     IMissionResultService missionResultService;
     IPreDeviceCheckCompletionService preDeviceCheckCompletionService;
     IPersistedPostDeviceCheckService persistedPostDeviceCheckService;
@@ -96,6 +91,7 @@ class MissionServiceTest {
     ResourceTimeLockRepository resourceTimeLockRepository;
     MissionWeatherCheckRepository missionWeatherCheckRepository;
 
+    com.ondemandmonitoring.flightpermit.service.IFlightPermitService flightPermitService;
     MissionService missionService;
 
     @BeforeEach
@@ -104,7 +100,6 @@ class MissionServiceTest {
         deviceRepository = mock(DeviceRepository.class);
         missionMapper = mock(MissionMapper.class);
         missionPlanRepository = mock(MissionPlanRepository.class);
-        deviceConnectionRepository = mock(DeviceConnectionRepository.class);
         controlHandoverRepository = mock(ControlHandoverRepository.class);
         postDeviceCheckRepository = mock(PersistedPostDeviceCheckRepository.class);
         preDeviceCheckRepository = mock(PersistedPreDeviceCheckRepository.class);
@@ -123,21 +118,14 @@ class MissionServiceTest {
         preDeviceCheckCompletionService = mock(IPreDeviceCheckCompletionService.class);
         persistedPostDeviceCheckService = mock(IPersistedPostDeviceCheckService.class);
 
-        deviceConnectionService = new DeviceConnectionService(
-                missionRepository,
-                deviceConnectionRepository,
-                missionDeviceAssignmentRepository,
-                missionStaffAssignmentRepository,
-                deviceRepository,
-                missionMapper, com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(),
-                mock(com.ondemandmonitoring.mission.service.IResourceReservationService.class));
-
+        flightPermitService = mock(com.ondemandmonitoring.flightpermit.service.IFlightPermitService.class);
         missionService = new MissionService(
                 missionRepository,
+                    mock(com.ondemandmonitoring.missiontemplate.repository.MissionTemplateRepository.class),
+                    mock(com.ondemandmonitoring.missiontemplate.repository.MissionTemplateItemRepository.class),
                 deviceRepository,
                 missionMapper,
                 missionPlanRepository,
-                deviceConnectionRepository,
                 controlHandoverRepository,
                 postDeviceCheckRepository,
                 maintenanceTicketRepository,
@@ -145,7 +133,6 @@ class MissionServiceTest {
                 null,
                 invoiceRepository,
                 missionPaymentEligibilityService,
-                deviceConnectionService,
                 missionResultService,
                 preDeviceCheckCompletionService,
                 persistedPostDeviceCheckService,
@@ -156,10 +143,16 @@ class MissionServiceTest {
                 missionStaffAssignmentRepository,
                 resourceTimeLockRepository,
                 mock(com.ondemandmonitoring.mission.service.IMissionChecklistExecutionService.class),
+                mock(com.ondemandmonitoring.mission.service.impl.MissionPlanningActivationService.class),
                 mock(com.ondemandmonitoring.mission.service.IMissionChecklistAssignmentService.class),
                 new com.ondemandmonitoring.mission.service.impl.ResourceReservationServiceImpl(
                         mock(org.springframework.jdbc.core.JdbcTemplate.class), resourceTimeLockRepository, userScheduleRepository, authenticatedUserResolver),
-                mock(com.ondemandmonitoring.device.repository.DeviceTelemetryRepository.class));
+                mock(com.ondemandmonitoring.device.repository.DeviceTelemetryRepository.class),
+                mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class),
+                mock(com.ondemandmonitoring.mission.service.impl.ChecklistAssignmentStatusSync.class),
+                mock(com.ondemandmonitoring.order.repository.OrderChecklistItemRepository.class),
+                flightPermitService,
+                mock(com.ondemandmonitoring.mission.repository.MissionChecklistExecutionRepository.class));
         ReflectionTestUtils.setField(
                 missionService, "missionWeatherCheckRepository", missionWeatherCheckRepository);
         ReflectionTestUtils.setField(
@@ -198,21 +191,21 @@ class MissionServiceTest {
     void missionAndDeviceOperationsRejectOrderIdentityWithoutLookingUpChildren() {
         assertThatThrownBy(() -> missionService.findById("order-1"))
                 .isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
-        assertThatThrownBy(() -> deviceConnectionService.connectGcs("order-1"))
-                .isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
         verify(missionRepository, never()).findAllByOrderIdOrderByScheduledStartAtAscIdAsc(anyString());
         verifyNoInteractions(missionDeviceAssignmentRepository, missionStaffAssignmentRepository);
     }
 
     @Test
-    void paymentConfirmationOpensResourceConfirmationForEveryMissionOfOrder() {
-        Mission first = buildMission("payment-ready-1", MissionStatus.PENDING_PAYMENT);
-        Mission second = buildMission("payment-ready-2", MissionStatus.PENDING_PAYMENT);
+    void depositConfirmationOpensResourceConfirmationForEveryMissionOfOrder() {
+        Mission first = buildMission("deposit-ready-1", MissionStatus.PLANNING);
+        Mission second = buildMission("deposit-ready-2", MissionStatus.PLANNING);
         second.setOrder(first.getOrder());
         String orderId = first.getOrder().getId();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(first.getOrder()));
+        when(invoiceRepository.findByOrderId(orderId)).thenReturn(Optional.of(new com.ondemandmonitoring.finance.domain.Invoice()));
         when(missionRepository.findAllByOrderIdForUpdateOrderById(orderId)).thenReturn(List.of(first, second));
         when(missionRepository.saveAllAndFlush(anyList())).thenAnswer(call -> call.getArgument(0));
-        when(missionPaymentEligibilityService.isFinalPaymentConfirmed(any())).thenReturn(true);
+        when(missionPaymentEligibilityService.isMissionExecutionEligible(any())).thenReturn(true);
 
         List<MissionResponse> result = missionService.transitionToPendingConfirmation(orderId);
 
@@ -222,32 +215,34 @@ class MissionServiceTest {
     }
 
     @Test
-    void paymentConfirmationDoesNotPartiallyUpdateOrderWhenOneMissionHasInvalidStatus() {
-        Mission first = buildMission("payment-atomic-1", MissionStatus.PENDING_PAYMENT);
+    void activationDoesNotRegressMissionsThatAreAlreadyReady() {
+        Mission first = buildMission("payment-atomic-1", MissionStatus.PLANNING);
         Mission second = buildMission("payment-atomic-2", MissionStatus.READY);
         second.setOrder(first.getOrder());
         String orderId = first.getOrder().getId();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(first.getOrder()));
+        when(invoiceRepository.findByOrderId(orderId)).thenReturn(Optional.of(new com.ondemandmonitoring.finance.domain.Invoice()));
         when(missionRepository.findAllByOrderIdForUpdateOrderById(orderId)).thenReturn(List.of(first, second));
-        when(missionPaymentEligibilityService.isFinalPaymentConfirmed(any())).thenReturn(true);
+        when(missionPaymentEligibilityService.isMissionExecutionEligible(any())).thenReturn(true);
 
-        assertThatThrownBy(() -> missionService.transitionToPendingConfirmation(orderId))
-                .isInstanceOf(ApiException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+        missionService.transitionToPendingConfirmation(orderId);
 
-        assertThat(first.getStatus()).isEqualTo(MissionStatus.PENDING_PAYMENT);
+        assertThat(first.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
         assertThat(second.getStatus()).isEqualTo(MissionStatus.READY);
-        verify(missionRepository, never()).saveAllAndFlush(anyList());
+        verify(missionRepository).saveAllAndFlush(List.of(first, second));
     }
 
     @Test
-    void paymentConfirmationOpensConfirmationWhileResourceAssignmentsAreStillBeingPrepared() {
-        Mission first = buildMission("payment-assignment-1", MissionStatus.PENDING_PAYMENT);
-        Mission second = buildMission("payment-assignment-2", MissionStatus.PENDING_PAYMENT);
+    void transitionUsesCentralEligibilityPolicyForPlanningMissions() {
+        Mission first = buildMission("payment-assignment-1", MissionStatus.PLANNING);
+        Mission second = buildMission("payment-assignment-2", MissionStatus.PLANNING);
         second.setOrder(first.getOrder());
         String orderId = first.getOrder().getId();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(first.getOrder()));
+        when(invoiceRepository.findByOrderId(orderId)).thenReturn(Optional.of(new com.ondemandmonitoring.finance.domain.Invoice()));
         when(missionRepository.findAllByOrderIdForUpdateOrderById(orderId)).thenReturn(List.of(first, second));
         when(missionRepository.saveAllAndFlush(anyList())).thenAnswer(call -> call.getArgument(0));
-        when(missionPaymentEligibilityService.isFinalPaymentConfirmed(any())).thenReturn(true);
+        when(missionPaymentEligibilityService.isMissionExecutionEligible(any())).thenReturn(true);
 
         List<MissionResponse> result = missionService.transitionToPendingConfirmation(orderId);
 
@@ -258,17 +253,19 @@ class MissionServiceTest {
     }
 
     @Test
-    void paymentConfirmationRetryLeavesAdvancedAndCancelledMissionsUntouched() {
+    void activationRetryLeavesAdvancedAndCancelledMissionsUntouched() {
         Mission confirming = buildMission("payment-retry-confirming", MissionStatus.PENDING_CONFIRMATION);
         Mission completed = buildMission("payment-retry-completed", MissionStatus.COMPLETED);
         Mission cancelled = buildMission("payment-retry-cancelled", MissionStatus.CANCELLED);
         completed.setOrder(confirming.getOrder());
         cancelled.setOrder(confirming.getOrder());
         String orderId = confirming.getOrder().getId();
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(confirming.getOrder()));
+        when(invoiceRepository.findByOrderId(orderId)).thenReturn(Optional.of(new com.ondemandmonitoring.finance.domain.Invoice()));
         when(missionRepository.findAllByOrderIdForUpdateOrderById(orderId))
                 .thenReturn(List.of(confirming, completed, cancelled));
         when(missionRepository.saveAllAndFlush(anyList())).thenAnswer(call -> call.getArgument(0));
-        when(missionPaymentEligibilityService.isFinalPaymentConfirmed(any())).thenReturn(true);
+        when(missionPaymentEligibilityService.isMissionExecutionEligible(any())).thenReturn(true);
 
         missionService.transitionToPendingConfirmation(orderId);
 
@@ -290,7 +287,7 @@ class MissionServiceTest {
         device.setDevice(new com.ondemandmonitoring.device.domain.Device());
         device.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
         device.setIsCurrent(true);
-        device.setCheckupStatus(MissionDeviceAssignmentStatus.PENDING);
+        device.setCheckupStatus(com.ondemandmonitoring.mission.enums.MissionDeviceCheckStatus.PENDING);
         when(missionRepository.findById("resource-ready")).thenReturn(Optional.of(mission));
         when(missionStaffAssignmentRepository.findAllByMissionIdAndStaffIdAndIsCurrentTrueOrderByAssignedAtDesc(
                 "resource-ready", MissionStaffRole.PILOT.name())).thenReturn(List.of(crew.getFirst()));
@@ -305,80 +302,39 @@ class MissionServiceTest {
     }
 
     @Test
-    void startWorkflowMovesReadyMissionToScheduled() {
+    void startWorkflowMovesHandedOverMissionToInProgress() {
         Mission mission = buildMission("workflow-ready", MissionStatus.READY);
-        var crew = java.util.Arrays.stream(MissionStaffRole.values())
-                .map(role -> staffAssignment(mission, role.name(), role, "ACCEPTED"))
-                .toList();
-        when(missionRepository.findById("workflow-ready")).thenReturn(Optional.of(mission));
-        when(missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue("workflow-ready"))
-                .thenReturn(crew);
+        readyToStart(mission);
+        when(missionRepository.findById(mission.getId())).thenReturn(Optional.of(mission));
         when(missionRepository.save(mission)).thenReturn(mission);
-
-        MissionResponse result = missionService.startMissionWorkflow("workflow-ready");
-
-        assertThat(result.getStatus()).isEqualTo(MissionStatus.SCHEDULED);
+        assertThat(missionService.startMission(mission.getId()).getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
         assertThat(mission.getActualStartAt()).isNotNull();
     }
 
     @Test
-    void deviceOperationUsesExactChildMissionAndDoesNotTouchSibling() {
-        var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("order-1");
-        order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
-        order.getExecutionPlan().setRevision(1);
-        var first = new Mission(); first.setId("m1"); first.setOrder(order);
-        var sibling = new Mission(); sibling.setId("m2"); sibling.setOrder(order);
-        when(missionRepository.findById("m1")).thenReturn(Optional.of(first));
-        assertThat(deviceConnectionService.disconnectGcs("m1", "NORMAL").getId()).isEqualTo("m1");
-        verify(deviceConnectionRepository).findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc("m1", "CONNECTED");
-        verify(missionRepository, never()).findById("m2");
-        verify(missionRepository, never()).findAllByOrderIdOrderByScheduledStartAtAscIdAsc(anyString());
-        assertThat(sibling.getStatus()).isNull();
-    }
-
-    @Test
-    void telemetryWithExactMissionCannotReuseSiblingSessionOrOrderAlias() {
-        var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("order-1");
-        order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
-        order.getExecutionPlan().setRevision(1);
-        var first = new Mission(); first.setId("m1"); first.setOrder(order);
-        var second = new Mission(); second.setId("m2"); second.setOrder(order);
-        var firstSession = new DeviceConnection(); firstSession.setMission(first);
-        var secondSession = new DeviceConnection(); secondSession.setMission(second);
-        when(missionRepository.findById("m1")).thenReturn(Optional.of(first));
-        when(deviceConnectionRepository.findActiveTelemetryByDeviceIdentifier("device", "CONNECTED"))
-                .thenReturn(List.of(secondSession, firstSession));
-        assertThat(deviceConnectionService.requireActiveTelemetryConnection("device", "m1")).isSameAs(firstSession);
-        assertThatThrownBy(() -> deviceConnectionService.requireActiveTelemetryConnection("device", "order-1"))
-                .isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
-        assertThatThrownBy(() -> deviceConnectionService.requireActiveTelemetryConnection("device"))
-                .isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
-        verifyNoInteractions(missionDeviceAssignmentRepository);
-    }
-
-    @Test
-    void telemetryDoesNotDiscoverAnArbitrarySiblingFromDeviceAssignments() {
-        var first = new Mission(); first.setId("m1");
-        var second = new Mission(); second.setId("m2");
-        var a = new MissionDeviceAssignment(); a.setMission(first);
-        var b = new MissionDeviceAssignment(); b.setMission(second);
-        when(missionDeviceAssignmentRepository.findCurrentByDeviceIdAndMissionStatusIn(eq("device"), any()))
-                .thenReturn(List.of(a, b));
-        assertThatThrownBy(() -> deviceConnectionService.requireActiveTelemetryConnection("device", null))
-                .isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
-        verify(deviceConnectionRepository, never()).save(any());
+    void staffListExcludesPlanningMissionsAndUnfinalizedPlans() {
+        Mission draft = buildMission("draft-hidden", MissionStatus.PLANNING);
+        Mission unpublished = buildMission("plan-hidden", MissionStatus.PENDING_CONFIRMATION);
+        unpublished.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.DRAFT);
+        Mission published = buildMission("published", MissionStatus.PENDING_CONFIRMATION);
+        when(missionRepository.findByStaffIdAndStatusIn(eq("staff-1"), anyList()))
+                .thenReturn(List.of(draft, unpublished, published));
+        assertThat(missionService.getByStaffId("staff-1")).hasSize(1);
+        verify(missionMapper, never()).toResponse(draft);
+        verify(missionMapper, never()).toResponse(unpublished);
+        verify(missionMapper).toResponse(published);
     }
 
     @Test
     void searchStaffMissionsMapsRepositoryPage() {
         Mission mission = new Mission();
         mission.setMissionCode("MS-001");
-        mission.setStatus(MissionStatus.SCHEDULED);
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         PageRequest pageable = PageRequest.of(0, 20);
         when(missionRepository.findAll(any(Specification.class), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(mission), pageable, 1));
 
-        var result = missionService.searchStaffMissions(MissionStatus.SCHEDULED,
+        var result = missionService.searchStaffMissions(MissionStatus.PENDING_CONFIRMATION,
                 Instant.parse("2026-09-20T17:00:00Z"),
                 Instant.parse("2026-09-27T17:00:00Z"), pageable);
 
@@ -499,13 +455,17 @@ class MissionServiceTest {
 
             missionService.removeStaff("m-multi-role-ready", "pilot-assignment");
 
-            verify(missionStaffAssignmentRepository).delete(pilot);
+            verify(missionStaffAssignmentRepository).saveAndFlush(pilot);
+            verify(missionStaffAssignmentRepository, never()).delete(pilot);
+            assertThat(pilot.getReleasedAt()).isNotNull();
+            assertThat(pilot.getIsCurrent()).isFalse();
+            assertThat(pilot.getReleaseReason()).isEqualTo("REMOVED_BY_MANAGER");
             assertThat(operator.getIsCurrent()).isTrue();
             assertThat(schedule.getStatus()).isEqualTo(UserScheduleStatus.SCHEDULED);
         }
 
         @Test
-        @DisplayName("1. acceptMission success when READY")
+        @DisplayName("1. acceptMission succeeds while awaiting confirmation")
         void acceptMission_success() {
             Mission mission = buildMission("m-1", MissionStatus.PENDING_CONFIRMATION);
             when(missionRepository.findById("m-1")).thenReturn(Optional.of(mission));
@@ -522,7 +482,9 @@ class MissionServiceTest {
             MissionResponse result = missionService.acceptMission("m-1", "op-01");
 
             assertThat(result.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
-            verify(missionStaffAssignmentRepository).saveAll(any());
+            assertThat(assignment.getResponseStatus()).isEqualTo(MissionStaffAssignmentStatus.ACCEPTED);
+            assertThat(assignment.getRespondedAt()).isNotNull();
+            verify(missionStaffAssignmentRepository).saveAll(List.of(assignment));
         }
 
         @Test
@@ -559,12 +521,12 @@ class MissionServiceTest {
         @Test
         @DisplayName("3. acceptMission throws exception when status is invalid")
         void acceptMission_wrongStatus_throws() {
-            Mission mission = buildMission("m-1", MissionStatus.SCHEDULED);
+            Mission mission = buildMission("m-1", MissionStatus.IN_PROGRESS);
             when(missionRepository.findById("m-1")).thenReturn(Optional.of(mission));
-
             assertThatThrownBy(() -> missionService.acceptMission("m-1", "op-01"))
-                    .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("waiting for crew confirmation");
+                    .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+            verify(missionStaffAssignmentRepository, never()).saveAll(any());
         }
 
         @Test
@@ -579,7 +541,7 @@ class MissionServiceTest {
         }
 
         @Test
-        @DisplayName("8. rejectMission success when READY")
+        @DisplayName("8. rejectMission succeeds while awaiting confirmation")
         void rejectMission_success() {
             Mission mission = buildMission("m-2", MissionStatus.PENDING_CONFIRMATION);
             MissionStaffAssignment assignment = staffAssignment(mission, "op-01", "PENDING");
@@ -591,7 +553,10 @@ class MissionServiceTest {
             MissionResponse result = missionService.rejectMission("m-2", "op-01", "Trùng lịch cá nhân");
 
             assertThat(result.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
-            verify(missionStaffAssignmentRepository).saveAll(any());
+            assertThat(assignment.getResponseStatus()).isEqualTo(MissionStaffAssignmentStatus.REJECTED);
+            assertThat(assignment.getDeclineReason()).isNotBlank();
+            assertThat(assignment.getRespondedAt()).isNotNull();
+            verify(missionStaffAssignmentRepository).saveAll(List.of(assignment));
         }
 
         @Test
@@ -607,157 +572,12 @@ class MissionServiceTest {
         @Test
         @DisplayName("10. rejectMission throws exception when status is invalid")
         void rejectMission_wrongStatus_throws() {
-            Mission mission = buildMission("m-2", MissionStatus.IN_FLIGHT);
+            Mission mission = buildMission("m-2", MissionStatus.IN_PROGRESS);
             when(missionRepository.findById("m-2")).thenReturn(Optional.of(mission));
 
             assertThatThrownBy(() -> missionService.rejectMission("m-2", "op-01", "Trùng lịch"))
                     .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("waiting for crew confirmation");
-        }
-    }
-
-    // =========================================================================
-    // F3.2 – GCS Connect & Digital Pre-flight Gate
-    // =========================================================================
-    @Nested
-    @DisplayName("F3.2 - GCS Connect & Pre-flight Gate")
-    class F3_2_GcsConnectAndPreflightGate {
-
-        @Test
-        @DisplayName("1. connectGcs success from SCHEDULED status")
-        void connectGcs_success_fromScheduled() {
-            Mission mission = buildMission("m-gcs", MissionStatus.SCHEDULED);
-            Device device = buildDevice("DEV-01", DeviceStatus.AVAILABLE);
-            MissionDeviceAssignment mda = new MissionDeviceAssignment();
-            mda.setDevice(device);
-            mda.setIsCurrent(true);
-
-            User staff = new User();
-            staff.setId("staff-01");
-            MissionStaffAssignment msa = new MissionStaffAssignment();
-            msa.setStaff(staff);
-            msa.setIsCurrent(true);
-            msa.setAssignedRole(MissionStaffRole.OPERATOR);
-            msa.setResponseStatus(MissionStaffAssignmentStatus.ACCEPTED);
-
-            when(missionRepository.findById("m-gcs")).thenReturn(Optional.of(mission));
-            when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("m-gcs"))
-                    .thenReturn(List.of(mda));
-            when(missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue("m-gcs"))
-                    .thenReturn(List.of(msa));
-            when(deviceConnectionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse result = missionService.connectGcs("m-gcs");
-
-            assertThat(result.getStatus()).isEqualTo(MissionStatus.CONNECTED);
-            assertThat(device.getStatus()).isEqualTo(DeviceStatus.PREFLIGHT);
-        }
-
-        @Test
-        @DisplayName("2. connectGcs success from CONNECTED status")
-        void connectGcs_success_fromConnected() {
-            Mission mission = buildMission("m-gcs2", MissionStatus.CONNECTED);
-            Device device = buildDevice("DEV-02", DeviceStatus.PREFLIGHT);
-            MissionDeviceAssignment deviceAssignment = new MissionDeviceAssignment();
-            deviceAssignment.setDevice(device);
-            deviceAssignment.setIsCurrent(true);
-            when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("m-gcs2"))
-                    .thenReturn(List.of(deviceAssignment));
-            when(missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue("m-gcs2"))
-                    .thenReturn(List.of(staffAssignment(mission, "staff-01", MissionStaffRole.OPERATOR, "ACCEPTED")));
-            when(deviceConnectionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(missionRepository.findById("m-gcs2")).thenReturn(Optional.of(mission));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse result = missionService.connectGcs("m-gcs2");
-
-            assertThat(result.getStatus()).isEqualTo(MissionStatus.CONNECTED);
-        }
-
-        @Test
-        @DisplayName("3. connectGcs throws exception when status is invalid (e.g. IN_FLIGHT)")
-        void connectGcs_invalidStatus_throws() {
-            Mission mission = buildMission("m-gcs3", MissionStatus.IN_FLIGHT);
-            when(missionRepository.findById("m-gcs3")).thenReturn(Optional.of(mission));
-
-            assertThatThrownBy(() -> missionService.connectGcs("m-gcs3"))
-                    .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("SCHEDULED state");
-        }
-
-        @Test
-        @DisplayName("3b. disconnectGcs updates active GCS session status to DISCONNECTED")
-        void disconnectGcs_success_updatesSessionToDisconnected() {
-            Mission mission = buildMission("m-disc", MissionStatus.CONNECTED);
-            DeviceConnection session = new DeviceConnection();
-            session.setConnectionStatus("CONNECTED");
-            session.setTelemetryActive(true);
-
-            when(missionRepository.findById("m-disc")).thenReturn(Optional.of(mission));
-            when(deviceConnectionRepository.findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc("m-disc",
-                    "CONNECTED"))
-                    .thenReturn(Optional.of(session));
-            when(deviceConnectionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse response = missionService.disconnectGcs("m-disc", "OPERATOR_EXIT");
-
-            assertThat(response).isNotNull();
-            assertThat(session.getConnectionStatus()).isEqualTo("DISCONNECTED");
-            assertThat(session.getTelemetryActive()).isFalse();
-            assertThat(session.getDisconnectReason()).isEqualTo("OPERATOR_EXIT");
-        }
-
-        @Test
-        @DisplayName("3c. handleGcsSessionLost updates GCS session status to LOST and triggers RTL (RETURNING)")
-        void handleGcsSessionLost_updatesSessionToLost_andTriggersRTL() {
-            Mission mission = buildMission("m-lost", MissionStatus.IN_FLIGHT);
-            Device device = buildDevice("DEV-01", DeviceStatus.ACTIVE_MISSION);
-            MissionDeviceAssignment mda = new MissionDeviceAssignment();
-            mda.setDevice(device);
-            mda.setIsCurrent(true);
-            when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("m-lost"))
-                    .thenReturn(List.of(mda));
-
-            DeviceConnection session = new DeviceConnection();
-            session.setConnectionStatus("CONNECTED");
-            session.setTelemetryActive(true);
-
-            when(missionRepository.findById("m-lost")).thenReturn(Optional.of(mission));
-            when(deviceConnectionRepository.findTopByMissionIdAndConnectionStatusOrderByConnectedAtDesc("m-lost",
-                    "CONNECTED"))
-                    .thenReturn(Optional.of(session));
-            when(deviceConnectionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse response = missionService.handleGcsSessionLost("m-lost", "SIGNAL_LOSS");
-
-            assertThat(response).isNotNull();
-            assertThat(session.getConnectionStatus()).isEqualTo("LOST");
-            assertThat(session.getTelemetryActive()).isFalse();
-            assertThat(session.getDisconnectReason()).isEqualTo("SIGNAL_LOSS");
-            assertThat(mission.getStatus()).isEqualTo(MissionStatus.RETURNING);
-            assertThat(device.getStatus()).isEqualTo(DeviceStatus.RETURNING);
-        }
-
-        @Test
-        void telemetryReadinessUsesCurrentMissionDevice() {
-            Mission mission = buildMission("m-ready", MissionStatus.CONNECTED);
-            Device device = buildDevice("DEV-01", DeviceStatus.PREFLIGHT);
-            device.setDeviceCode("DEV-01");
-            MissionDeviceAssignment assignment = new MissionDeviceAssignment();
-            assignment.setDevice(device);
-
-            when(missionRepository.findById("m-ready")).thenReturn(Optional.of(mission));
-            when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("m-ready"))
-                    .thenReturn(List.of(assignment));
-
-            var readiness = missionService.getTelemetryReadiness("m-ready");
-
-            assertThat(readiness.deviceId()).isEqualTo(device.getId());
-            assertThat(readiness.ready()).isFalse();
+                    .hasMessageContaining("awaiting staff confirmation");
         }
     }
 
@@ -769,40 +589,29 @@ class MissionServiceTest {
     class ControlHandoverTests {
 
         @Test
-        @DisplayName("5. handoverControl success when READY_TO_FLY")
+        @DisplayName("5. handoverControl moves confirmed crew with passed preflight to READY")
         void handoverControl_success() {
-            Mission mission = buildMission("m-5", MissionStatus.READY_TO_FLY);
-            User staff = new User();
-            staff.setId("op-new");
-            MissionStaffAssignment msa = new MissionStaffAssignment();
-            msa.setStaff(staff);
-            msa.setIsCurrent(true);
-
-            when(missionRepository.findById("m-5")).thenReturn(Optional.of(mission));
-            PersistedPreDeviceCheck preflight = new PersistedPreDeviceCheck();
-            preflight.setStatus(com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus.PASSED);
-            when(preDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-5"))
-                    .thenReturn(Optional.of(preflight));
-            msa.setAssignedRole(MissionStaffRole.OPERATOR);
-            msa.setResponseStatus(MissionStaffAssignmentStatus.ACCEPTED);
-            when(missionStaffAssignmentRepository.findAllByMissionIdAndStaffIdAndIsCurrentTrueOrderByAssignedAtDesc("m-5", "op-new"))
-                    .thenReturn(List.of(msa));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse result = missionService.handoverControl("m-5", "op-new");
-
-            verify(controlHandoverRepository, atLeastOnce()).save(any());
+            Mission mission = buildMission("m-5", MissionStatus.PENDING_CONFIRMATION);
+            var crew = readyForHandover(mission);
+            when(missionRepository.findById(mission.getId())).thenReturn(Optional.of(mission));
+            when(missionRepository.save(mission)).thenReturn(mission);
+            var operator = crew.stream().filter(a -> a.getAssignedRole() == MissionStaffRole.OPERATOR).findFirst().orElseThrow();
+            assertThat(missionService.handoverControl(mission.getId(), operator.getStaff().getId()).getStatus())
+                    .isEqualTo(MissionStatus.READY);
+            verify(controlHandoverRepository).save(argThat(h -> h.getStaffAssignment() == operator
+                    && h.getMissionDeviceAssignment().getDeviceRole() == com.ondemandmonitoring.mission.enums.DeviceRole.MAIN
+                    && "CONFIRMED".equals(h.getStatus()) && h.getConfirmedAt() != null));
         }
 
         @Test
-        @DisplayName("6. handoverControl throws when status is not READY_TO_FLY")
+        @DisplayName("6. handoverControl rejects a mission outside confirmation")
         void handoverControl_invalidStatus_throws() {
-            Mission mission = buildMission("m-5", MissionStatus.SCHEDULED);
+            Mission mission = buildMission("m-5", MissionStatus.IN_PROGRESS);
             when(missionRepository.findById("m-5")).thenReturn(Optional.of(mission));
-
             assertThatThrownBy(() -> missionService.handoverControl("m-5", "op-new"))
-                    .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("must be READY_TO_FLY");
+                    .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+            verify(controlHandoverRepository, never()).save(any());
         }
     }
 
@@ -816,10 +625,12 @@ class MissionServiceTest {
         @Test
         @DisplayName("startMission is blocked until the flight permit is approved")
         void startMission_withoutApprovedPermit_throws() {
-            Mission mission = buildMission("m-no-permit", MissionStatus.READY_TO_FLY);
+            Mission mission = buildMission("m-no-permit", MissionStatus.READY);
             mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
             mission.getOrder().getExecutionPlan().setRevision(1L);
             FlightPermit.pendingFor(mission).setStatus(FlightPermitStatus.PENDING);
+            doThrow(new ApiException(ErrorCode.INVALID_REQUEST, "Flight permit must be approved before the mission can start"))
+                    .when(flightPermitService).requireApprovedForExecution(mission);
             when(missionRepository.findById("m-no-permit")).thenReturn(Optional.of(mission));
 
             assertThatThrownBy(() -> missionService.startMission("m-no-permit"))
@@ -830,32 +641,16 @@ class MissionServiceTest {
         @Test
         @DisplayName("startMission succeeds after permit and preflight are ready")
         void startMission_successAfterPreflight() {
-            Mission mission = buildMission("m-7", MissionStatus.SCHEDULED);
-            mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
-            mission.getOrder().getExecutionPlan().setRevision(1L);
-            Device device = buildDevice("DEV-01", DeviceStatus.PREFLIGHT);
-            MissionDeviceAssignment mda = new MissionDeviceAssignment();
-            mda.setMission(mission);
-            mda.setDevice(device);
-            mda.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.READY_TO_FLY);
-            mda.setIsCurrent(true);
-
-            when(missionRepository.findById("m-7")).thenReturn(Optional.of(mission));
-            MissionWeatherCheck weather = new MissionWeatherCheck();
-            weather.setSafeToFly(true);
-            weather.setCheckedAt(Instant.now());
-            when(missionWeatherCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-7"))
-                    .thenReturn(Optional.of(weather));
-            when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("m-7"))
-                    .thenReturn(List.of(mda));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse result = missionService.startMission("m-7");
-
+            Mission mission = buildMission("m-7", MissionStatus.READY);
+            var assignment = readyToStart(mission);
+            when(missionRepository.findById(mission.getId())).thenReturn(Optional.of(mission));
+            when(missionRepository.save(mission)).thenReturn(mission);
+            MissionResponse result = missionService.startMission(mission.getId());
             assertThat(result.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
             assertThat(mission.getActualStartAt()).isNotNull();
-            assertThat(device.getStatus()).isEqualTo(DeviceStatus.ACTIVE_MISSION);
+            assertThat(assignment.getStatus()).isEqualTo(MissionDeviceAssignmentStatus.IN_PROGRESS);
+            assertThat(assignment.getDevice().getStatus()).isEqualTo(DeviceStatus.ACTIVE_MISSION);
+            verify(flightPermitService).requireApprovedForExecution(mission);
         }
     }
 
@@ -869,30 +664,33 @@ class MissionServiceTest {
         @Test
         @DisplayName("1. startPostflightChecking success when RETURNING")
         void startPostflightChecking_success() {
-            Mission mission = buildMission("m-pf", MissionStatus.RETURNING);
-            when(missionRepository.findById("m-pf")).thenReturn(Optional.of(mission));
-            when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            MissionResponse result = missionService.startPostDeviceChecking("m-pf");
-
-            assertThat(result.getStatus()).isEqualTo(MissionStatus.POSTFLIGHT_CHECKING);
+            Mission mission = buildMission("m-pf", MissionStatus.IN_PROGRESS);
+            var device = currentDevice(mission, buildDevice("DEV", DeviceStatus.RETURNING), MissionDeviceAssignmentStatus.RETURNING);
+            when(missionRepository.findById(mission.getId())).thenReturn(Optional.of(mission));
+            when(missionRepository.save(mission)).thenReturn(mission);
+            assertThat(missionService.startPostDeviceChecking(mission.getId()).getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
+            assertThat(device.getStatus()).isEqualTo(MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING);
+            verify(postDeviceCheckRepository, never()).save(any());
         }
 
         @Test
         @DisplayName("2. startPostflightChecking throws exception when status is not RETURNING")
         void startPostflightChecking_invalidStatus_throws() {
-            Mission mission = buildMission("m-pf", MissionStatus.IN_FLIGHT);
-            when(missionRepository.findById("m-pf")).thenReturn(Optional.of(mission));
-
-            assertThatThrownBy(() -> missionService.startPostDeviceChecking("m-pf"))
-                    .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("must be RETURNING");
+            Mission mission = buildMission("m-pf", MissionStatus.IN_PROGRESS);
+            mission.setActualStartAt(Instant.now());
+            var device = currentDevice(mission, buildDevice("DEV", DeviceStatus.ACTIVE_MISSION), MissionDeviceAssignmentStatus.IN_PROGRESS);
+            when(missionRepository.findById(mission.getId())).thenReturn(Optional.of(mission));
+            assertThatThrownBy(() -> missionService.startPostDeviceChecking(mission.getId()))
+                    .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                    .isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+            assertThat(device.getStatus()).isEqualTo(MissionDeviceAssignmentStatus.IN_PROGRESS);
         }
 
         @Test
         @DisplayName("3. completeMission success after postcheck is ready for review")
         void completeMission_success() {
-            Mission mission = buildMission("m-8", MissionStatus.PENDING_REVIEW);
+            Mission mission = buildMission("m-8", MissionStatus.IN_PROGRESS);
+            mission.setActualEndAt(Instant.now());
             Device device = buildDevice("DEV-01", DeviceStatus.AVAILABLE);
             MissionDeviceAssignment mda = new MissionDeviceAssignment();
             mda.setDevice(device);
@@ -901,6 +699,7 @@ class MissionServiceTest {
 
             when(missionRepository.findById("m-8")).thenReturn(Optional.of(mission));
             when(missionRepository.findByIdForUpdate("m-8")).thenReturn(Optional.of(mission));
+            currentDevice(mission, device, MissionDeviceAssignmentStatus.COMPLETED);
             when(postDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-8"))
                     .thenReturn(Optional.of(new PersistedPostDeviceCheck()));
             when(missionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -908,14 +707,15 @@ class MissionServiceTest {
 
             MissionResponse result = missionService.completeMission("m-8");
 
-            assertThat(result.getStatus()).isEqualTo(MissionStatus.COMPLETED);
+            assertThat(result.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
             assertThat(mission.getCompletedAt()).isNotNull();
             assertThat(device.getStatus()).isEqualTo(DeviceStatus.AVAILABLE);
         }
 
         @Test
         void incompleteBusinessChecklistBlocksAcceptanceWithoutReleasingReportingAssignments() {
-            Mission mission = buildMission("m-business", MissionStatus.PENDING_REVIEW);
+            Mission mission = buildMission("m-business", MissionStatus.IN_PROGRESS);
+            mission.setActualEndAt(Instant.now());
             var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("o"); mission.setOrder(order);
             order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
             order.getExecutionPlan().setRevision(1);
@@ -943,9 +743,10 @@ class MissionServiceTest {
             var item = new com.ondemandmonitoring.order.domain.OrderChecklistItem(); item.setId("pending-item"); item.setOrder(order);
             when(itemRepository.findAllByOrderIdInOrderByDisplayOrderAscIdAsc(List.of("o"))).thenReturn(List.of(item));
             var checklist = new com.ondemandmonitoring.mission.service.impl.MissionChecklistExecutionServiceImpl(
-                    missionRepository, mock(com.ondemandmonitoring.mission.service.IMissionChecklistScopeService.class), executionRepository, resultRepository, auth, authenticatedUserResolver,
+                    missionRepository, ScopeTestFixture.validScope(), executionRepository, resultRepository, auth, authenticatedUserResolver,
                     org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.mission.mapper.MissionChecklistExecutionMapper.class), com.ondemandmonitoring.mission.service.EvidenceTestFixture.emptyService(),
                     mock(com.ondemandmonitoring.finance.service.IAcceptedChecklistGuidanceService.class));
+            ReflectionTestUtils.setField(checklist, "inspectionCorrections", mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class));
             assertThat(checklist.isReadyForSubmission(mission)).isFalse();
             var results = new com.ondemandmonitoring.mission.service.impl.MissionResultService(
                     resultRepository, missionRepository, mock(com.ondemandmonitoring.media.repository.MediaAssetRepository.class),
@@ -966,24 +767,25 @@ class MissionServiceTest {
             assertThat(deviceAssignment.getReleasedAt()).isNull();
             assertThat(staffAssignment.getReleasedAt()).isNull();
             verify(resultRepository, never()).save(any());
-            assertThat(mission.getStatus()).isEqualTo(MissionStatus.PENDING_REVIEW);
+            assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
         }
 
         @Test
-        @DisplayName("4. completeMission throws exception when status is SCHEDULED (fully invalid for completion)")
+        @DisplayName("4. completeMission rejects a mission awaiting crew confirmation")
         void completeMission_invalidStatus_throws() {
-            Mission mission = buildMission("m-8", MissionStatus.SCHEDULED);
+            Mission mission = buildMission("m-8", MissionStatus.PENDING_CONFIRMATION);
             when(missionRepository.findById("m-8")).thenReturn(Optional.of(mission));
             when(missionRepository.findByIdForUpdate("m-8")).thenReturn(Optional.of(mission));
 
             assertThatThrownBy(() -> missionService.completeMission("m-8"))
                     .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("PENDING_REVIEW");
+                    .hasMessageContaining("recorded post-flight inspection");
         }
 
         @Test
         void completeMission_rejectsMissingPostflightInspection() {
-            Mission mission = buildMission("m-8", MissionStatus.PENDING_REVIEW);
+            Mission mission = buildMission("m-8", MissionStatus.IN_PROGRESS);
+            mission.setActualEndAt(Instant.now());
             when(missionRepository.findById("m-8")).thenReturn(Optional.of(mission));
             when(missionRepository.findByIdForUpdate("m-8")).thenReturn(Optional.of(mission));
             when(postDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-8"))
@@ -997,7 +799,7 @@ class MissionServiceTest {
         @Test
         @DisplayName("5. failMission rejects an airborne mission")
         void failMission_airborneMissionMustCloseFlightOperationsFirst() {
-            Mission mission = buildMission("m-9", MissionStatus.IN_FLIGHT);
+            Mission mission = buildMission("m-9", MissionStatus.IN_PROGRESS);
             Device device = buildDevice("DEV-01", DeviceStatus.ACTIVE_MISSION);
             MissionDeviceAssignment mda = new MissionDeviceAssignment();
             mda.setDevice(device);
@@ -1011,22 +813,17 @@ class MissionServiceTest {
             assertThatThrownBy(() -> missionService.failMission("m-9", "GPS lost"))
                     .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
                     .isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.MISSION_STATUS_INVALID);
-            assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_FLIGHT);
+            assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
             assertThat(device.getStatus()).isEqualTo(DeviceStatus.ACTIVE_MISSION);
             verify(resourceTimeLockRepository,never()).saveAllAndFlush(anyIterable());
         }
 
         @Test
-        @DisplayName("6. updatePostFlightStatus success updates device status and completes mission")
+        @DisplayName("6. updatePostFlightStatus closes device operations and preserves Inspector acceptance")
         void updatePostFlightStatus_success() {
-            Mission mission = buildMission("m-post", MissionStatus.POSTFLIGHT_CHECKING);
+            Mission mission = buildMission("m-post", MissionStatus.IN_PROGRESS);
             Device device = buildDevice("DEV-01", DeviceStatus.RETURNING);
-            MissionDeviceAssignment mda = new MissionDeviceAssignment();
-            mda.setDevice(device);
-            when(missionDeviceAssignmentRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-post"))
-                    .thenReturn(Optional.of(mda));
-            mda.setIsCurrent(true);
-            when(missionDeviceAssignmentRepository.findByMissionId("m-post")).thenReturn(List.of(mda));
+            var mda = currentDevice(mission, device, MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING);
             var crew = new MissionStaffAssignment(); crew.setIsCurrent(true); var staff = new User(); staff.setId("postflight-staff"); crew.setStaff(staff);
             when(missionStaffAssignmentRepository.findByMissionId("m-post")).thenReturn(List.of(crew));
             var schedule = new com.ondemandmonitoring.userschedule.domain.UserSchedule();
@@ -1045,7 +842,7 @@ class MissionServiceTest {
                     "Cánh quạt bình thường");
 
             assertThat(device.getStatus()).isEqualTo(DeviceStatus.AVAILABLE);
-            assertThat(result.getStatus()).isEqualTo(MissionStatus.PENDING_REVIEW);
+            assertThat(result.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
             assertThat(deviceLock.getReleasedAt()).isNotNull(); assertThat(staffLock.getReleasedAt()).isNotNull();
             assertThat(deviceLock.getReleaseReason()).isEqualTo("POSTFLIGHT_COMPLETE");
             verify(resourceTimeLockRepository,never()).deleteAll(anyIterable());
@@ -1057,7 +854,7 @@ class MissionServiceTest {
         @Test
         @DisplayName("7. updatePostFlightStatus throws exception if mission has no assigned device")
         void updatePostFlightStatus_noDeviceAssigned_throws() {
-            Mission mission = buildMission("m-nodev", MissionStatus.POSTFLIGHT_CHECKING);
+            Mission mission = buildMission("m-nodev", MissionStatus.IN_PROGRESS);
             when(missionDeviceAssignmentRepository.findFirstByMissionIdOrderByCreatedAtDesc("m-nodev"))
                     .thenReturn(Optional.empty());
 
@@ -1065,7 +862,7 @@ class MissionServiceTest {
 
             assertThatThrownBy(() -> missionService.updatePostFlightStatus("m-nodev", DeviceStatus.AVAILABLE, "Notes"))
                     .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("has no assigned");
+                    .hasMessageContaining("no current main device assignment");
         }
     }
 
@@ -1097,27 +894,6 @@ class MissionServiceTest {
                     .hasMessageContaining("MAINTENANCE");
         }
 
-        @Test
-        @DisplayName("Resource changes are blocked while final payment is in progress")
-        void resourceChanges_blockedDuringActiveFinalPayment() {
-            Mission mission = buildMission("m-active-final-payment", MissionStatus.PLANNING);
-            String orderId = mission.getOrder().getId();
-            when(missionPaymentEligibilityService.hasActiveFinalPayment(orderId)).thenReturn(true);
-
-            AssignDeviceRequest assignment = new AssignDeviceRequest();
-            assignment.setDeviceId("device-1");
-            ReplaceDeviceRequest replacement = new ReplaceDeviceRequest();
-            replacement.setDeviceId("device-2");
-            replacement.setReason("Equipment change");
-
-            assertThatThrownBy(() -> missionService.assignDevice(mission.getId(), assignment))
-                    .isInstanceOf(ApiException.class)
-                    .extracting("errorCode").isEqualTo(ErrorCode.ACTIVE_PAYMENT_EXISTS);
-            assertThatThrownBy(() -> missionService.replaceDevice(mission.getId(), "assignment-1", replacement))
-                    .isInstanceOf(ApiException.class)
-                    .extracting("errorCode").isEqualTo(ErrorCode.ACTIVE_PAYMENT_EXISTS);
-            verify(missionRepository, never()).findByIdForUpdate(mission.getId());
-        }
     }
 
     // =========================================================================
@@ -1149,33 +925,45 @@ class MissionServiceTest {
         return m;
     }
 
+    @Test
+    void technicalIsNotRequiredForControlHandover() {
+        var mission = buildMission("crew", MissionStatus.PENDING_CONFIRMATION);
+        readyForHandover(mission);
+        when(missionRepository.findById("crew")).thenReturn(Optional.of(mission));
+        when(missionRepository.save(mission)).thenReturn(mission);
+        assertThat(missionService.handoverControl("crew", MissionStaffRole.OPERATOR.name()).getStatus())
+                .isEqualTo(MissionStatus.READY);
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(MissionStaffRole.class)
-    void missingAnyOperationalRolePreventsScheduling(MissionStaffRole missing) {
-        var mission = buildMission("crew", MissionStatus.READY);
-        var crew = java.util.Arrays.stream(MissionStaffRole.values())
-                .filter(role -> role != missing)
-                .map(role -> staffAssignment(mission, role.name(), role, "ACCEPTED")).toList();
-        when(missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue("crew")).thenReturn(crew);
-        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                missionService, "hasRequiredCrewAssigned", "crew")).isFalse();
-        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                missionService, "isRequiredCrewAccepted", "crew")).isFalse();
+    @org.junit.jupiter.params.provider.EnumSource(value = MissionStaffRole.class,
+            names = {"PILOT", "OPERATOR", "MAINTAINER", "INSPECTOR"})
+    void missingAnyOperationalRolePreventsHandover(MissionStaffRole missing) {
+        var mission = buildMission("crew", MissionStatus.PENDING_CONFIRMATION);
+        var crew = readyForHandover(mission).stream().filter(actor -> actor.getAssignedRole() != missing).toList();
+        when(missionStaffAssignmentRepository.findByMissionId("crew")).thenReturn(crew);
+        when(missionRepository.findById("crew")).thenReturn(Optional.of(mission));
+        assertThatThrownBy(() -> missionService.handoverControl("crew", MissionStaffRole.OPERATOR.name()))
+                .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                .isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+        assertThat(mission.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
+        verify(controlHandoverRepository, never()).save(any());
     }
 
     @Test
-    void allFourRolesMustAcceptBeforeScheduling() {
-        var mission = buildMission("crew", MissionStatus.READY);
-        var crew = java.util.Arrays.stream(MissionStaffRole.values())
-                .map(role -> staffAssignment(mission, role.name(), role, "ACCEPTED")).toList();
-        when(missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue("crew")).thenReturn(crew);
-        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                missionService, "hasRequiredCrewAssigned", "crew")).isTrue();
-        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                missionService, "isRequiredCrewAccepted", "crew")).isTrue();
+    void allFourRolesMustAcceptBeforeHandover() {
+        var mission = buildMission("crew", MissionStatus.PENDING_CONFIRMATION);
+        var crew = readyForHandover(mission);
+        when(missionRepository.findById("crew")).thenReturn(Optional.of(mission));
+        when(missionRepository.save(mission)).thenReturn(mission);
+        assertThat(missionService.handoverControl("crew", MissionStaffRole.OPERATOR.name()).getStatus())
+                .isEqualTo(MissionStatus.READY);
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         crew.getFirst().setResponseStatus(MissionStaffAssignmentStatus.PENDING);
-        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                missionService, "isRequiredCrewAccepted", "crew")).isFalse();
+        assertThatThrownBy(() -> missionService.handoverControl("crew", MissionStaffRole.OPERATOR.name()))
+                .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                .isEqualTo(ErrorCode.MISSION_STATUS_INVALID);
+        verify(controlHandoverRepository, times(1)).save(any());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -1210,15 +998,17 @@ class MissionServiceTest {
 
     @Test
     void postflightAcceptanceReleaseAndNonCompliantBusinessReportRemainSeparate() {
-        var mission = buildMission("integrated", MissionStatus.POSTFLIGHT_CHECKING);
+        var mission = buildMission("integrated", MissionStatus.IN_PROGRESS);
         var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("order");
         order.setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.APPROVED); mission.setOrder(order);
         when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
         when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(missionRepository.findOrderIdByMissionId(mission.getId())).thenReturn(Optional.of(order.getId()));
+        when(missionRepository.findIdsByOrderIdOrderById(order.getId())).thenReturn(List.of(mission.getId()));
         order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
         order.getExecutionPlan().setRevision(1);
         var device = buildDevice("device", DeviceStatus.RETURNING);
-        var deviceAssignment = new MissionDeviceAssignment(); deviceAssignment.setDevice(device); deviceAssignment.setIsCurrent(true);
+        var deviceAssignment = currentDevice(mission, device, MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING);
         var crew = java.util.Arrays.stream(MissionStaffRole.values()).map(role -> {
             var entry = staffAssignment(mission, role.name(), role, "ACCEPTED");
             entry.getStaff().setIsActive(true);
@@ -1238,6 +1028,11 @@ class MissionServiceTest {
                 .thenReturn(Optional.of(new PersistedPostDeviceCheck()));
         var policy = new com.ondemandmonitoring.mission.service.impl.MissionAuthorizationServiceImpl(
                 missionStaffAssignmentRepository, missionRepository, authenticatedUserResolver, mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class), ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
+        var handoff = new com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy(
+                mock(com.ondemandmonitoring.mission.repository.MissionEvidenceSubmissionRepository.class),
+                mock(com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository.class));
+        ReflectionTestUtils.setField(policy, "evidenceHandoff", handoff);
+        var correctionPolicy = mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class);
         var items = mock(com.ondemandmonitoring.order.repository.OrderChecklistItemRepository.class);
         var executions = mock(com.ondemandmonitoring.mission.repository.MissionChecklistExecutionRepository.class);
         var resultRepo = mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class);
@@ -1274,15 +1069,23 @@ class MissionServiceTest {
                 missionRepository, ScopeTestFixture.validScope(), executions, resultRepo, policy, authenticatedUserResolver,
                 org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.mission.mapper.MissionChecklistExecutionMapper.class), com.ondemandmonitoring.mission.service.EvidenceTestFixture.emptyService(),
                 mock(com.ondemandmonitoring.finance.service.IAcceptedChecklistGuidanceService.class));
+        ReflectionTestUtils.setField(checklist, "inspectionCorrections", correctionPolicy);
+        ReflectionTestUtils.setField(checklist, "inspectionMutation", mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard.class));
+        var planAssignments = mock(com.ondemandmonitoring.mission.repository.MissionChecklistAssignmentRepository.class);
+        when(planAssignments.findActiveByOrderId(order.getId())).thenReturn(List.of(execution.getMissionChecklistAssignment()));
         var resultMapper = mock(com.ondemandmonitoring.mission.mapper.MissionResultMapper.class);
         var results = new com.ondemandmonitoring.mission.service.impl.MissionResultService(
                 resultRepo, missionRepository, mock(com.ondemandmonitoring.media.repository.MediaAssetRepository.class),
                 mock(com.ondemandmonitoring.media.service.IMediaAssetService.class), resultMapper,
                 new com.ondemandmonitoring.order.service.impl.OrderExecutionCompletionPolicy(orderRepository, missionRepository, resultRepo, checklist,
-                        mock(com.ondemandmonitoring.order.repository.OrderChecklistItemRepository.class),
-                        mock(com.ondemandmonitoring.mission.repository.MissionChecklistAssignmentRepository.class),
+                        items, planAssignments,
                         new com.ondemandmonitoring.mission.service.impl.ExecutionPlanCoverageService()),
                 checklist, authenticatedUserResolver, policy);
+        var delivery = mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class);
+        ReflectionTestUtils.setField(results, "inspectionCorrections", correctionPolicy);
+        ReflectionTestUtils.setField(results, "evidenceHandoff", handoff);
+        ReflectionTestUtils.setField(results, "deliveryWorkflow", delivery);
+        when(resultRepo.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
         when(resultRepo.save(any())).thenAnswer(call -> {
             com.ondemandmonitoring.mission.domain.MissionResult result = call.getArgument(0); result.setId("result");
             when(resultRepo.findByMissionId(mission.getId())).thenReturn(Optional.of(result));
@@ -1291,11 +1094,12 @@ class MissionServiceTest {
             when(resultRepo.findMissionIdByResultId("result")).thenReturn(Optional.of(mission.getId())); return result;
         });
         org.springframework.test.util.ReflectionTestUtils.setField(missionService, "missionResultService", results);
+        org.springframework.test.util.ReflectionTestUtils.setField(missionService, "checklistExecutionService", checklist);
         var maintainer = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.MAINTAINER).findFirst().orElseThrow();
         when(authenticatedUserResolver.getCurrentUser()).thenReturn(maintainer.getStaff());
         // Actual postflight service path; result must not exist before Inspector acceptance.
         missionService.updatePostFlightStatus(mission.getId(), DeviceStatus.AVAILABLE, "Inspection passed");
-        assertThat(mission.getStatus()).isEqualTo(MissionStatus.PENDING_REVIEW);
+        assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
         assertThat(deviceAssignment.getReleasedAt()).isNull(); verify(resultRepo, never()).save(any());
         // The operator owns the reporting checklist; the inspector owns final acceptance.
         var operator = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.OPERATOR).findFirst().orElseThrow();
@@ -1306,7 +1110,7 @@ class MissionServiceTest {
         update.setExecutionStatus(com.ondemandmonitoring.mission.enums.ChecklistExecutionStatus.COMPLETED);
         update.setAssessmentStatus(com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.NOT_ASSESSED);
         checklist.update(mission.getId(), execution.getId(), update);
-        assertThat(mission.getStatus()).isEqualTo(MissionStatus.PENDING_REVIEW);
+        assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
         var inspector = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.INSPECTOR).findFirst().orElseThrow();
         when(authenticatedUserResolver.getCurrentUser()).thenReturn(inspector.getStaff());
         when(authenticatedUserResolver.getCurrentUserId()).thenReturn(inspector.getStaff().getId());
@@ -1314,8 +1118,19 @@ class MissionServiceTest {
         assessment.setExpectedVersion(1L);
         assessment.setExecutionStatus(com.ondemandmonitoring.mission.enums.ChecklistExecutionStatus.COMPLETED);
         assessment.setAssessmentStatus(com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.NON_COMPLIANT);
+        assessment.setAssessmentNote("Evidence needs correction");
         checklist.update(mission.getId(), execution.getId(), assessment);
-        assertThat(policy.canCompleteMission(mission.getId())).isTrue(); missionService.completeMission(mission.getId());
+        assertThat(policy.canCompleteMission(mission.getId())).isTrue();
+        assertThatThrownBy(() -> missionService.completeMission(mission.getId()))
+                .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                .isEqualTo(ErrorCode.CHECKLIST_NOT_READY);
+        verify(resultRepo, never()).save(any());
+        assertThat(deviceAssignment.getReleasedAt()).isNull();
+        assessment.setExpectedVersion(2L);
+        assessment.setAssessmentStatus(com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.COMPLIANT);
+        assessment.setAssessmentNote("Corrected evidence verified");
+        checklist.update(mission.getId(), execution.getId(), assessment);
+        missionService.completeMission(mission.getId());
         var result = resultRepo.findByMissionId(mission.getId()).orElseThrow();
         assertThat(result.getApprovalStatus()).isEqualTo(com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.DRAFT);
         assertThat(result.getSubmittedAt()).isNull(); assertThat(deviceAssignment.getReleasedAt()).isNotNull();
@@ -1325,18 +1140,59 @@ class MissionServiceTest {
         when(authenticatedUserResolver.getCurrentUser()).thenReturn(operator.getStaff());
         assertThatThrownBy(() -> results.upsert(mission.getId(), new com.ondemandmonitoring.mission.dto.request.MissionResultRequest()))
                 .isInstanceOf(ApiException.class);
-        assertThat(result.getApprovalStatus()).isEqualTo(com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        assertThat(order.getOrderStatus()).isEqualTo(com.ondemandmonitoring.order.enums.OrderStatus.APPROVED);
-        var manager = User.builder().isActive(true).role(Role.builder().code(RoleCode.MANAGER).active(true).build()).build();
-        manager.setId("manager"); when(authenticatedUserResolver.getCurrentUser()).thenReturn(manager);
-        when(authenticatedUserResolver.getCurrentUserId()).thenReturn(manager.getId());
-        when(resultRepo.findOrderIdByResultId(result.getId())).thenReturn(Optional.of(order.getId()));
-        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
-        when(missionRepository.findIdsByOrderIdOrderById(order.getId())).thenReturn(List.of(mission.getId()));
-        when(resultRepo.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
-        results.approve(result.getId(), new com.ondemandmonitoring.mission.dto.request.MissionResultReviewRequest());
+        assertThat(result.getApprovalStatus()).isEqualTo(com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED);
+        assertThat(result.isInspectorConfirmed()).isTrue();
+        verify(delivery).publishInspectedResults(order.getId());
+        // The retired manager approval route must not be used by the current inspection workflow.
+        assertThatThrownBy(() -> results.approve(result.getId(), new com.ondemandmonitoring.mission.dto.request.MissionResultReviewRequest()))
+                .isInstanceOf(ApiException.class).extracting(e -> ((ApiException)e).getErrorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
         assertThat(order.getOrderStatus()).isEqualTo(com.ondemandmonitoring.order.enums.OrderStatus.COMPLETED);
         assertThat(mission.getStatus()).isEqualTo(MissionStatus.COMPLETED);
+    }
+
+    private MissionDeviceAssignment currentDevice(Mission mission, Device device, MissionDeviceAssignmentStatus status) {
+        var assignment = new MissionDeviceAssignment(); assignment.setId("device-assignment-" + mission.getId());
+        assignment.setMission(mission); assignment.setDevice(device); assignment.setIsCurrent(true);
+        assignment.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
+        assignment.setCheckupStatus(com.ondemandmonitoring.mission.enums.MissionDeviceCheckStatus.PASSED);
+        assignment.setStatus(status);
+        when(missionDeviceAssignmentRepository.findFirstByMissionIdOrderByCreatedAtDesc(mission.getId())).thenReturn(Optional.of(assignment));
+        when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId())).thenReturn(List.of(assignment));
+        when(missionDeviceAssignmentRepository.findByMissionId(mission.getId())).thenReturn(List.of(assignment));
+        when(missionDeviceAssignmentRepository.findByMissionIdAndDeviceIdAndIsCurrentTrue(mission.getId(), device.getId())).thenReturn(Optional.of(assignment));
+        return assignment;
+    }
+
+    private List<MissionStaffAssignment> readyForHandover(Mission mission) {
+        var crew = java.util.stream.Stream.of(MissionStaffRole.PILOT, MissionStaffRole.OPERATOR,
+                MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR)
+                .map(role -> staffAssignment(mission, role.name(), role, "ACCEPTED")).toList();
+        when(missionStaffAssignmentRepository.findByMissionId(mission.getId())).thenReturn(crew);
+        for (var actor : crew) {
+            when(missionStaffAssignmentRepository.findAllByMissionIdAndStaffIdAndIsCurrentTrueOrderByAssignedAtDesc(
+                    mission.getId(), actor.getStaff().getId())).thenReturn(List.of(actor));
+        }
+        var device = currentDevice(mission, buildDevice("READY", DeviceStatus.PREFLIGHT), MissionDeviceAssignmentStatus.READY_TO_FLY);
+        var preflight = new PersistedPreDeviceCheck(); preflight.setMissionDeviceAssignment(device);
+        preflight.setStatus(com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus.PASSED);
+        var item = new com.ondemandmonitoring.devicecheck.domain.PersistedPreDeviceCheckItem();
+        item.setRequired(true); item.setCheckType("device_connection");
+        item.setStatus(com.ondemandmonitoring.devicecheck.enums.PreDeviceItemStatus.PASSED);
+        preflight.getItems().add(item);
+        when(preDeviceCheckRepository.findByMissionIdOrderByCreatedAtDesc(mission.getId())).thenReturn(List.of(preflight));
+        return crew;
+    }
+
+    private MissionDeviceAssignment readyToStart(Mission mission) {
+        readyForHandover(mission);
+        var handover = new com.ondemandmonitoring.mission.domain.ControlHandover(); handover.setStatus("CONFIRMED");
+        when(controlHandoverRepository.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc(mission.getId(), "CONFIRMED"))
+                .thenReturn(Optional.of(handover));
+        var weather = new MissionWeatherCheck(); weather.setCheckedAt(Instant.now()); weather.setSafeToFly(true);
+        weather.setInspectorAccepted(true);
+        when(missionWeatherCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc(mission.getId())).thenReturn(Optional.of(weather));
+        return missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId()).getFirst();
     }
 
     private MissionStaffAssignment staffAssignment(Mission mission, String staffId, String status) {
@@ -1352,6 +1208,7 @@ class MissionServiceTest {
         assignment.setMission(mission);
         User staff = new User();
         staff.setId(staffId);
+        staff.setIsActive(true);
         assignment.setStaff(staff);
         assignment.setAssignedRole(role);
         assignment.setResponseStatus(MissionStaffAssignmentStatus.valueOf(status));

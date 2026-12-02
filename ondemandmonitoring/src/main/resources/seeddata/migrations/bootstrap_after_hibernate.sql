@@ -27,7 +27,8 @@ DO $$ DECLARE t text; occupied boolean; BEGIN
     FOREACH t IN ARRAY ARRAY['orders','order_execution_plans','order_flight_compliance','order_flight_area_reviews','missions','order_checklist_items',
         'mission_checklist_assignments','mission_checklist_executions',
         'mission_checklist_evidence','drone_media','mission_results',
-        'resource_time_locks','mission_device_assignments','users','services','checklist_definitions'] LOOP
+        'resource_time_locks','mission_device_assignments','users','services','checklist_definitions',
+        'checklist_device_requirements','mission_templates','mission_template_items'] LOOP
         IF to_regclass('public.' || t) IS NULL THEN
             RAISE EXCEPTION 'Hibernate prerequisite missing: public.%', t;
         END IF;
@@ -47,26 +48,17 @@ LOCK TABLE public.orders, public.order_execution_plans, public.order_flight_comp
     public.resource_time_locks, public.mission_device_assignments IN ACCESS EXCLUSIVE MODE;
 
 -- These columns need no migration DDL in current JPA. Still reject incomplete
--- prerequisites: failure-request and safe-stop/release audit are operational state.
+-- prerequisites: failure-request and release audit are operational state.
 DO $$ DECLARE entry record; BEGIN
     FOR entry IN SELECT * FROM (VALUES
         ('missions','failure_requested_at','timestamp with time zone'),
         ('missions','failure_reason','character varying(1000)'),
-        ('missions','safe_stop_status','character varying(40)'),
-        ('missions','safe_stop_requested_at','timestamp with time zone'),
-        ('missions','safe_stop_requested_by','character varying(255)'),
-        ('missions','safe_stop_reason','character varying(1000)'),
-        ('missions','safe_stop_requires_landing','boolean'),
-        ('missions','safe_stop_confirmed_at','timestamp with time zone'),
-        ('missions','safe_stop_confirmed_by','character varying(255)'),
-        ('missions','safe_stop_confirmation','character varying(1000)'),
-        ('missions','safe_stop_cleaned_at','timestamp with time zone'),
-        ('missions','safe_stop_failure_reason','character varying(1000)'),
         ('resource_time_locks','resource_type','character varying(20)'),
         ('resource_time_locks','released_at','timestamp with time zone'),
         ('resource_time_locks','release_reason','character varying(500)'),
         ('resource_time_locks','reserved_by','character varying(255)'),
-        ('resource_time_locks','released_by','character varying(255)')
+        ('resource_time_locks','released_by','character varying(255)'),
+        ('mission_templates','scope_label','character varying(255)')
     ) AS columns(table_name,column_name,column_type) LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_attribute
             WHERE attrelid=to_regclass('public.' || entry.table_name)
@@ -77,6 +69,13 @@ DO $$ DECLARE entry record; BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- Durable seed-once identity; deliberately no FK to services and no deletion cascade.
+-- JPA creates this on a fresh schema; keep the consolidated bootstrap self-describing/rerunnable.
+CREATE TABLE IF NOT EXISTS public.service_catalog_bootstrap (
+    id varchar(80) PRIMARY KEY,
+    initialized_at timestamp with time zone NOT NULL
+);
 
 -- Additional prerequisites: bootstrap markers and Phase 5/6 execution/evidence.
 -- JPA already owns base columns/tables and enum/reason/timing checks.
@@ -92,6 +91,9 @@ ALTER TABLE public.services ALTER COLUMN checklist_defaults_initialized SET DEFA
 ALTER TABLE public.order_checklist_items ALTER COLUMN evidence_policy_version SET DEFAULT 0;
 ALTER TABLE public.order_checklist_items ALTER COLUMN minimum_evidence_count SET DEFAULT 0;
 ALTER TABLE public.order_checklist_items ALTER COLUMN required_evidence_type SET DEFAULT 'IMAGE_OR_VIDEO';
+ALTER TABLE public.missions
+    ALTER COLUMN scheduled_start_at DROP NOT NULL,
+    ALTER COLUMN scheduled_end_at DROP NOT NULL;
 
 -- SECTION 1: Current multi-Mission identity and planning invariants.
 ALTER TABLE public.order_execution_plans ALTER COLUMN status SET DEFAULT 'DRAFT';
@@ -102,7 +104,7 @@ ALTER TABLE public.order_execution_plans ALTER COLUMN revision SET DEFAULT 0;
 -- This also validates every constraint and refuses same-name incorrect schemas.
 DO $$ DECLARE entry record; actual text; expected text; BEGIN
     FOR entry IN SELECT * FROM (VALUES
-        ('services','ck_services_base_price_positive','CHECK (base_price > 0)'),
+        ('services','ck_services_base_price_positive','CHECK (base_price >= 0)'),
         ('order_execution_plans','ck_order_execution_plan',
          'CHECK (status IN (''DRAFT'',''FINALIZED'') AND revision >= 0 AND (status <> ''FINALIZED'' OR (revision > 0 AND finalized_at IS NOT NULL)) AND (finalized_by IS NULL OR finalized_at IS NOT NULL))'),
         ('missions','uk_mission_id_order','UNIQUE (id, order_id)'),
@@ -130,9 +132,23 @@ DO $$ DECLARE entry record; actual text; expected text; BEGIN
         ('order_checklist_items','ck_snapshot_evidence_policy',
          'CHECK ((evidence_policy_version = 0 AND minimum_evidence_count = 0 AND minimum_image_count = 0 AND minimum_video_count = 0) OR (evidence_policy_version = 1 AND minimum_evidence_count = 1 AND required_evidence_type = ''IMAGE_OR_VIDEO'' AND minimum_image_count = 0 AND minimum_video_count = 0) OR (evidence_policy_version = 2 AND minimum_evidence_count BETWEEN 1 AND 50 AND required_evidence_type IN (''IMAGE'',''VIDEO'',''IMAGE_OR_VIDEO'') AND minimum_image_count = 0 AND minimum_video_count = 0) OR (evidence_policy_version = 3 AND minimum_image_count >= 0 AND minimum_video_count >= 0 AND minimum_evidence_count = minimum_image_count + minimum_video_count AND minimum_evidence_count BETWEEN 1 AND 1000 AND required_evidence_type IN (''IMAGE'',''VIDEO'',''IMAGE_AND_VIDEO'',''IMAGE_OR_VIDEO'')))'),
         ('checklist_definitions','ck_checklist_pricing',
-         'CHECK (base_price >= 0 AND included_image_count BETWEEN 0 AND 500 AND included_video_count BETWEEN 0 AND 500 AND (standard_video_duration_seconds IS NULL OR standard_video_duration_seconds BETWEEN 1 AND 7200))'),
+         'CHECK (base_price >= 0 AND (standard_area_m2 IS NULL OR standard_area_m2 > 0) AND included_image_count BETWEEN 0 AND 500 AND included_video_count BETWEEN 0 AND 500 AND (standard_video_duration_seconds IS NULL OR standard_video_duration_seconds BETWEEN 1 AND 7200))'),
+        ('checklist_device_requirements','uk_checklist_device_requirement',
+         'UNIQUE (checklist_definition_id,device_type_id)'),
+        ('checklist_device_requirements','fk_checklist_device_requirement_checklist',
+         'FOREIGN KEY (checklist_definition_id) REFERENCES public.checklist_definitions(id)'),
+        ('checklist_device_requirements','fk_checklist_device_requirement_type',
+         'FOREIGN KEY (device_type_id) REFERENCES public.device_types(id)'),
+        ('mission_templates','fk_mission_template_service',
+         'FOREIGN KEY (service_id) REFERENCES public.services(id)'),
+        ('mission_template_items','uk_mission_template_item',
+         'UNIQUE (mission_template_id,checklist_definition_id)'),
+        ('mission_template_items','fk_mission_template_item_template',
+         'FOREIGN KEY (mission_template_id) REFERENCES public.mission_templates(id)'),
+        ('mission_template_items','fk_mission_template_item_checklist',
+         'FOREIGN KEY (checklist_definition_id) REFERENCES public.checklist_definitions(id)'),
         ('service_checklists','ck_service_checklist_overrides',
-         'CHECK ((base_price_override IS NULL OR base_price_override >= 0) AND (included_image_count_override IS NULL OR included_image_count_override BETWEEN 0 AND 500) AND (included_video_count_override IS NULL OR included_video_count_override BETWEEN 0 AND 500))'),
+         'CHECK ((included_image_count_override IS NULL OR included_image_count_override BETWEEN 0 AND 500) AND (included_video_count_override IS NULL OR included_video_count_override BETWEEN 0 AND 500))'),
         ('pricing_rules','ck_pricing_rule_media',
          'CHECK ((category = ''MEDIA'' AND pricing_profile IS NOT NULL AND media_component IS NOT NULL AND fixed_amount IS NOT NULL AND fixed_amount >= 0 AND (included_quantity IS NULL OR included_quantity BETWEEN 0 AND 500) AND (media_component NOT IN (''EXTRA_IMAGE'',''EXTRA_VIDEO'') OR (unit_size >= 1 AND COALESCE(min_value,0) >= 0 AND (max_value IS NULL OR max_value > COALESCE(min_value,0))))) OR (category <> ''MEDIA'' AND pricing_profile IS NULL AND media_component IS NULL AND included_quantity IS NULL AND rounding_mode IS NULL))'),
         ('services','ck_services_default_price',
@@ -140,7 +156,7 @@ DO $$ DECLARE entry record; actual text; expected text; BEGIN
         ('order_checklist_items','ck_order_checklist_manager_quote',
          'CHECK (manager_quoted_price IS NULL OR (manager_quote_required AND manager_quoted_price >= 0))'),
         ('order_checklist_items','ck_order_checklist_pricing_snapshot',
-         'CHECK (pricing_snapshot_version IN (0, 1) AND base_price_snapshot >= 0 AND included_image_count_snapshot BETWEEN 0 AND 500 AND included_video_count_snapshot BETWEEN 0 AND 500 AND requested_image_count BETWEEN 0 AND 500 AND requested_video_count BETWEEN 0 AND 500 AND (pricing_snapshot_version = 1 OR (base_price_snapshot = 0 AND included_image_count_snapshot = 0 AND included_video_count_snapshot = 0 AND requested_image_count = 0 AND requested_video_count = 0)))'),
+         'CHECK (pricing_snapshot_version IN (0, 1, 2, 3) AND base_price_snapshot >= 0 AND included_image_count_snapshot BETWEEN 0 AND 500 AND included_video_count_snapshot BETWEEN 0 AND 500 AND requested_image_count BETWEEN 0 AND 500 AND requested_video_count BETWEEN 0 AND 500 AND (pricing_snapshot_version IN (1, 2, 3) OR (base_price_snapshot = 0 AND included_image_count_snapshot = 0 AND included_video_count_snapshot = 0 AND requested_image_count = 0 AND requested_video_count = 0)))'),
         ('mission_checklist_executions','uk_execution_id_mission','UNIQUE(id,mission_id)'),
         ('drone_media','uk_media_id_mission','UNIQUE(id,mission_id)'),
         ('mission_checklist_evidence','fk_evidence_execution_mission',
@@ -648,20 +664,148 @@ CREATE INDEX IF NOT EXISTS ix_review_evidence_source
 CREATE INDEX IF NOT EXISTS ix_review_evidence_replaced
     ON result_review_round_evidence(supersedes_round_evidence_id) WHERE supersedes_round_evidence_id IS NOT NULL;
 
-ALTER TABLE public.drone_media
-    ADD COLUMN IF NOT EXISTS derivative_status varchar(24) NOT NULL DEFAULT 'PENDING',
-    ADD COLUMN IF NOT EXISTS thumbnail_key varchar(1000),
-    ADD COLUMN IF NOT EXISTS preview_key varchar(1000),
-    ADD COLUMN IF NOT EXISTS thumbnail_size_bytes bigint,
-    ADD COLUMN IF NOT EXISTS preview_size_bytes bigint,
-    ADD COLUMN IF NOT EXISTS derivative_attempt_count integer NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS derivative_processed_at timestamptz,
-    ADD COLUMN IF NOT EXISTS derivative_error_code varchar(80);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.mission_inspection_correction_items'::regclass AND conname='ck_inspection_rejection_snapshot') THEN
+        ALTER TABLE public.mission_inspection_correction_items ADD CONSTRAINT ck_inspection_rejection_snapshot
+            CHECK (rejection_snapshot IS NULL OR (jsonb_typeof(rejection_snapshot) = 'object' AND rejection_snapshot ? 'files' AND jsonb_typeof(rejection_snapshot->'files') = 'array'));
+    END IF;
+END $$;
 
-DROP INDEX IF EXISTS public.ix_drone_media_derivative_queue;
-CREATE INDEX IF NOT EXISTS ix_drone_media_derivative_queue_v2
-    ON public.drone_media (created_at, id)
-    WHERE storage_provider = 'S3' AND storage_status = 'AVAILABLE'
-      AND media_type IN ('IMAGE', 'VIDEO') AND derivative_status IN ('PENDING', 'FAILED', 'PROCESSING');
+-- Upload policy context is immutable once the upload is authorized. Hibernate supplies the column.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass AND conname='fk_capture_metadata_correction') THEN
+        ALTER TABLE public.media_capture_metadata ADD CONSTRAINT fk_capture_metadata_correction
+            FOREIGN KEY (inspection_correction_id) REFERENCES public.mission_inspection_corrections(id);
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS ix_capture_metadata_correction
+    ON public.media_capture_metadata(inspection_correction_id, media_id)
+    WHERE inspection_correction_id IS NOT NULL;
+
+-- Media details: tables, columns and shared PK/FK are created by current JPA.
+-- Bootstrap supplies checks absent from mapping and the PostgreSQL partial queue index.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_capture_metadata'::regclass AND conname='ck_media_capture_time_source') THEN
+        ALTER TABLE public.media_capture_metadata ADD CONSTRAINT ck_media_capture_time_source
+            CHECK (capture_time_source IN ('METADATA', 'STAFF_CONFIRMED'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.media_derivatives'::regclass AND conname='ck_media_derivative_state') THEN
+        ALTER TABLE public.media_derivatives ADD CONSTRAINT ck_media_derivative_state
+            CHECK (derivative_status IN ('PENDING','PROCESSING','READY','FAILED','UNSUPPORTED')
+                AND derivative_attempt_count >= 0 AND (thumbnail_size_bytes IS NULL OR thumbnail_size_bytes >= 0)
+                AND (preview_size_bytes IS NULL OR preview_size_bytes >= 0));
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS ix_drone_media_derivative_queue_v3 ON public.drone_media(created_at,id)
+    WHERE storage_provider='S3' AND storage_status='AVAILABLE' AND media_type IN ('IMAGE','VIDEO');
+
+-- Upload channel: columns/index are created by current JPA; retain the named policy check.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid='public.media_upload_attempts'::regclass AND conname='ck_media_upload_channel') THEN
+        ALTER TABLE public.media_upload_attempts ADD CONSTRAINT ck_media_upload_channel
+            CHECK (upload_channel IN ('FLIGHT_CONTROLLER', 'STAFF_FILE'));
+    END IF;
+END $$;
+
+
+-- Independent delivery/review state per original Mission. NULL retains historical order-level deliveries.
+ALTER TABLE order_deliveries ADD COLUMN IF NOT EXISTS mission_id varchar(255);
+ALTER TABLE checklist_delivery_drafts ADD COLUMN IF NOT EXISTS mission_id varchar(255);
+ALTER TABLE result_review_rounds ADD COLUMN IF NOT EXISTS mission_id varchar(255);
+
+DO $$
+DECLARE table_name text;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY['order_deliveries', 'checklist_delivery_drafts', 'result_review_rounds'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = table_name::regclass AND conname = 'fk_' || table_name || '_mission') THEN
+            EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I FOREIGN KEY (mission_id) REFERENCES missions(id)',
+                table_name, 'fk_' || table_name || '_mission');
+        END IF;
+    END LOOP;
+END $$;
+
+DO $$
+DECLARE row record;
+BEGIN
+    FOR row IN
+        SELECT c.conrelid::regclass AS table_name, c.conname
+        FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attname = 'order_id'
+        WHERE c.contype = 'u' AND c.conrelid IN ('order_deliveries'::regclass, 'checklist_delivery_drafts'::regclass)
+          AND c.conkey = ARRAY[a.attnum]::smallint[]
+    LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', row.table_name, row.conname);
+    END LOOP;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_legacy_order ON order_deliveries(order_id) WHERE mission_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_mission ON order_deliveries(mission_id) WHERE mission_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_draft_legacy_order ON checklist_delivery_drafts(order_id) WHERE mission_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_delivery_draft_mission ON checklist_delivery_drafts(mission_id) WHERE mission_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_review_round_mission_number ON result_review_rounds(order_id, mission_id, round_number DESC);
+
+-- SECTION: Cross-domain Admin audit log (ADM-06).
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id VARCHAR(255) PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL,
+    actor_id VARCHAR(255) NOT NULL,
+    actor_name VARCHAR(255) NOT NULL,
+    action VARCHAR(30) NOT NULL CHECK (action IN ('CREATE','UPDATE','DELETE','APPROVE','STATUS_CHANGE')),
+    entity_type VARCHAR(80) NOT NULL,
+    entity_id VARCHAR(255) NOT NULL,
+    ip VARCHAR(64),
+    user_agent VARCHAR(512),
+    before_json JSONB,
+    after_json JSONB
+);
+CREATE INDEX IF NOT EXISTS ix_admin_audit_logs_created_at ON admin_audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS ix_admin_audit_logs_actor_id ON admin_audit_logs(actor_id);
+CREATE INDEX IF NOT EXISTS ix_admin_audit_logs_entity_type ON admin_audit_logs(entity_type);
+
+-- Checklist image assessment criteria and order snapshots.
+ALTER TABLE public.checklist_definitions
+    ADD COLUMN IF NOT EXISTS image_assessment_criteria jsonb;
+ALTER TABLE public.order_checklist_items
+    ADD COLUMN IF NOT EXISTS image_assessment_criteria_snapshot jsonb;
+
+ALTER TABLE public.checklist_definitions
+    ADD COLUMN IF NOT EXISTS image_assessment_enabled boolean NOT NULL DEFAULT true;
+
+CREATE TABLE IF NOT EXISTS public.checklist_image_ai_settings (
+    id varchar(36) PRIMARY KEY,
+    enabled boolean NOT NULL DEFAULT true,
+    version bigint NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    updated_by varchar(255) NOT NULL DEFAULT 'system'
+);
+INSERT INTO public.checklist_image_ai_settings (id, enabled, version, updated_at, updated_by)
+VALUES ('default', true, 0, now(), 'system') ON CONFLICT (id) DO NOTHING;
+
+-- Durable object deletion intents: deliberately independent of service/media owner foreign keys.
+CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox (
+    id varchar(36) PRIMARY KEY,
+    object_hash varchar(64) NOT NULL,
+    bucket varchar(255) NOT NULL,
+    object_key varchar(1024) NOT NULL,
+    guard_type varchar(64) NOT NULL,
+    owner_id varchar(255) NOT NULL,
+    status varchar(20) NOT NULL,
+    attempts integer NOT NULL,
+    next_attempt_at timestamptz NOT NULL,
+    lease_token varchar(36),
+    lease_until timestamptz,
+    last_error varchar(100),
+    completed_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT uq_object_cleanup_hash UNIQUE(object_hash)
+);
+CREATE INDEX IF NOT EXISTS ix_object_cleanup_ready ON public.object_cleanup_outbox(status,next_attempt_at,lease_until);
+CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention ON public.object_cleanup_outbox(status,completed_at);
+
+-- Permit lead-time anchor; existing finalized missions remain readable without a fabricated timestamp.
+ALTER TABLE public.missions ADD COLUMN IF NOT EXISTS planning_finalized_at timestamptz;
 
 COMMIT;

@@ -7,6 +7,7 @@ import com.ondemandmonitoring.media.service.IMediaObjectStorage;
 import com.ondemandmonitoring.mission.domain.*;
 import com.ondemandmonitoring.mission.dto.request.BatchChecklistEvidenceRequest;
 import com.ondemandmonitoring.order.enums.RequiredEvidenceType;
+import com.ondemandmonitoring.mission.dto.request.TransferChecklistEvidenceRequest;
 import com.ondemandmonitoring.mission.enums.*;
 import com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper;
 import com.ondemandmonitoring.mission.repository.*;
@@ -33,9 +34,14 @@ class ChecklistEvidenceServiceTest {
     IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
     ChecklistEvidencePolicy policy = new ChecklistEvidencePolicy();
     ChecklistEvidenceServiceImpl service = new ChecklistEvidenceServiceImpl(missions, executions, links, media, results, auth, actor,
-            policy, org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class), storage, mock(com.ondemandmonitoring.order.repository.OrderRepository.class), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
+            policy, org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class), storage,
+            mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+            mock(com.ondemandmonitoring.order.repository.OrderRepository.class),
+            mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class),
+            mock(ChecklistDeliverySuggestionPolicy.class));
     Mission mission; MissionChecklistExecution execution; MediaAsset asset;
     @BeforeEach void setup() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"inspectionMutation",mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard.class));
         var order = new Order(); order.setId("o"); mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.PENDING_REVIEW);
         order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
         order.getExecutionPlan().setRevision(1);
@@ -61,8 +67,8 @@ class ChecklistEvidenceServiceTest {
         assertEquals("note", response.getFirst().getNote()); verify(executions).saveAndFlush(execution);
     }
     @Test void duplicateIsIdempotentEvenWithOldVersion() {
-        when(links.findByMissionChecklistExecution_IdAndMediaAsset_IdAndDetachedAtIsNull("e","a")).thenReturn(Optional.of(link())); execution.setVersion(8L);
-        assertEquals("link", service.attach("m",request()).getFirst().getEvidenceId()); verify(links,never()).saveAndFlush(any()); verify(executions,never()).saveAndFlush(any());
+        when(links.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "a")).thenReturn(List.of(link())); execution.setVersion(8L);
+        assertEquals("link", service.attach("m",new BatchChecklistEvidenceRequest("a", List.of(new BatchChecklistEvidenceRequest.Target("e", 0L)), null)).getFirst().getEvidenceId()); verify(links,never()).saveAndFlush(any()); verify(executions,never()).saveAndFlush(any());
     }
     @Test void rejectsWrongMediaMission() { asset.setMissionId("other"); error(ErrorCode.ACCESS_DENIED,()->service.attach("m",request())); }
     @Test void rejectsWrongExecutionMission() { execution.setMissionId("other"); error(ErrorCode.CHECKLIST_EXECUTION_PARENT_MISMATCH,()->service.attach("m",request())); }
@@ -86,18 +92,98 @@ class ChecklistEvidenceServiceTest {
         asset.setMediaStatus(MediaStatus.UPLOAD_PENDING); asset.setValidatedAt(null);
         assertEquals(1,service.attach("m",request()).size()); assertFalse(service.ready(execution,List.of(link()),false));
     }
-    @Test void supportsOneMediaAcrossMultipleItems() {
+    MissionChecklistExecution secondExecution() {
         var second=new MissionChecklistExecution(); second.setId("e2"); second.setMissionId("m"); second.setOrderId("o"); second.setOrderChecklistItem(execution.getOrderChecklistItem()); second.setVersion(0L);
         var secondItem=new OrderChecklistItem(); secondItem.setId("i2"); secondItem.setOrder(mission.getOrder());
         secondItem.setEvidencePolicyVersion(2); secondItem.setMinimumEvidenceCount(1); secondItem.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_OR_VIDEO);
         second.setOrderChecklistItem(secondItem); second.setOrderChecklistItemId(secondItem.getId()); ScopeTestFixture.link(second, mission);
         when(executions.findById("e2")).thenReturn(Optional.of(second));
-        assertEquals(2,service.attach("m",new BatchChecklistEvidenceRequest("a",List.of(new BatchChecklistEvidenceRequest.Target("e",execution.getVersion()),new BatchChecklistEvidenceRequest.Target("e2",0L)),null)).size());
+        return second;
+    }
+
+    @Test void rejectsMultipleTargetsAndConflictingOwner() {
+        var second = secondExecution();
+        error(ErrorCode.INVALID_REQUEST, () -> service.attach("m", new BatchChecklistEvidenceRequest("a",
+                List.of(new BatchChecklistEvidenceRequest.Target("e", 0L), new BatchChecklistEvidenceRequest.Target("e2", 0L)), null)));
+        var other = link();
+        other.setMissionChecklistExecution(second);
+        when(links.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "a")).thenReturn(List.of(other));
+        error(ErrorCode.EVIDENCE_ALREADY_ATTACHED, () -> service.attach("m", request()));
+        verify(links, never()).saveAndFlush(any());
+    }
+
+    @Test void grandfatheredSharedMediaAllowsExistingAttachButBlocksTransfer() {
+        var second = secondExecution();
+        var firstLink = link();
+        var secondLink = link();
+        secondLink.setId("second-link");
+        secondLink.setMissionChecklistExecution(second);
+        when(links.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "a")).thenReturn(List.of(secondLink, firstLink));
+        assertEquals(firstLink.getId(), service.attach("m", request()).getFirst().getEvidenceId());
+        error(ErrorCode.EVIDENCE_ALREADY_ATTACHED, () -> service.transfer("m",
+                new TransferChecklistEvidenceRequest("a", "e", "e2", 0L, 0L)));
+        verify(links, never()).saveAndFlush(any());
+    }
+
+    @Test void transferFlushesHistoricalDetachBeforeNewUnselectedLinkAndInvalidatesBothAssessments() {
+        var second = secondExecution();
+        var old = link();
+        old.setSelectedForCustomer(true);
+        when(links.findByMissionIdAndMediaAsset_IdAndDetachedAtIsNull("m", "a")).thenReturn(List.of(old));
+        var cleanup = mock(com.ondemandmonitoring.media.service.IMediaOrphanCleanupService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "orphanCleanup", cleanup);
+        execution.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        second.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        service.transfer("m", new TransferChecklistEvidenceRequest("a","e","e2",0L,0L));
+        var saved = org.mockito.ArgumentCaptor.forClass(MissionChecklistEvidence.class);
+        verify(links, times(2)).saveAndFlush(saved.capture());
+        assertSame(old, saved.getAllValues().getFirst());
+        assertNotNull(old.getDetachedAt());
+        assertEquals("actor", old.getDetachedBy());
+        var attached = saved.getValue();
+        assertNotSame(old, attached);
+        assertSame(second, attached.getMissionChecklistExecution());
+        assertSame(asset, attached.getMediaAsset());
+        assertFalse(attached.isSelectedForCustomer());
+        for (var changed : List.of(execution, second)) {
+            verify(executions).saveAndFlush(changed);
+            assertEquals(ChecklistAssessmentStatus.NOT_ASSESSED, changed.getAssessmentStatus());
+        }
+        verifyNoInteractions(cleanup, storage);
+    }
+
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"sourceVersion","targetVersion","attach","detach","sourceGuard","targetGuard","wrongType","missingLink","sameExecution"})
+    @ParameterizedTest void transferValidatesBothSidesBeforeWriting(String failure) {
+        var second = secondExecution();
+        var request = new TransferChecklistEvidenceRequest("a","e",failure.equals("sameExecution") ? "e" : "e2",0L,0L);
+        var guard = (com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard)
+                org.springframework.test.util.ReflectionTestUtils.getField(service, "inspectionMutation");
+        var expected = switch (failure) {
+            case "sourceVersion" -> { execution.setVersion(1L); yield ErrorCode.CONCURRENT_UPDATE; }
+            case "targetVersion" -> { second.setVersion(1L); yield ErrorCode.CONCURRENT_UPDATE; }
+            case "attach" -> { when(auth.canAttachChecklistEvidence("m")).thenReturn(false); yield ErrorCode.ACCESS_DENIED; }
+            case "detach" -> { when(auth.canDetachChecklistEvidence("m")).thenReturn(false); yield ErrorCode.ACCESS_DENIED; }
+            case "sourceGuard", "targetGuard" -> {
+                doThrow(new ApiException(ErrorCode.CHECKLIST_EXECUTION_LOCKED)).when(guard)
+                        .requireDossierEditable("m", failure.equals("sourceGuard") ? "e" : "e2");
+                yield ErrorCode.CHECKLIST_EXECUTION_LOCKED;
+            }
+            case "wrongType" -> { second.getOrderChecklistItem().setRequiredEvidenceType(RequiredEvidenceType.VIDEO); yield ErrorCode.EVIDENCE_NOT_ELIGIBLE; }
+            case "sameExecution" -> ErrorCode.INVALID_REQUEST;
+            default -> ErrorCode.EVIDENCE_NOT_FOUND;
+        };
+        error(expected, () -> service.transfer("m", request));
+        verify(links, never()).saveAndFlush(any());
+        verify(executions, never()).saveAndFlush(any());
     }
     @Test void softDetachPreservesHistoryAndReattachCreatesNewRow() {
+        var cleanup=mock(com.ondemandmonitoring.media.service.IMediaOrphanCleanupService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"orphanCleanup",cleanup);
         var old=link(); when(links.findById("link")).thenReturn(Optional.of(old)); service.detach("m","e","link",0L," replace ");
         assertNotNull(old.getDetachedAt()); assertEquals("actor",old.getDetachedBy()); assertEquals("replace",old.getDetachReason()); verify(links,never()).delete(any());
+        verify(cleanup).request("a");
         assertNotEquals("link",service.attach("m",request()).getFirst().getEvidenceId());
+        verify(cleanup).cancel("a");
     }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"mission", "execution"})
@@ -181,17 +267,12 @@ class ChecklistEvidenceServiceTest {
         assertFalse(service.ready(execution, List.of(), false));
     }
 
-    @Test void sameMediaCannotInflateCountAndMayStillBeReusedAcrossChecklistItems() {
+    @Test void sameMediaCannotInflateCount() {
         var item = execution.getOrderChecklistItem(); item.setEvidencePolicyVersion(2); item.setMinimumEvidenceCount(2);
         item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_OR_VIDEO);
         var one = link(); var duplicate = link();
         assertFalse(service.ready(execution, List.of(one, duplicate), false));
-        var second = new MissionChecklistExecution(); second.setId("e2"); second.setMissionId("m"); second.setOrderId("o");
-        second.setOrderChecklistItem(item); second.setOrderChecklistItemId(item.getId()); second.setVersion(0L); ScopeTestFixture.link(second, mission);
-        when(executions.findById("e2")).thenReturn(Optional.of(second));
-        assertEquals(2, service.attach("m", new BatchChecklistEvidenceRequest("a", List.of(
-                new BatchChecklistEvidenceRequest.Target("e", execution.getVersion()),
-                new BatchChecklistEvidenceRequest.Target("e2", 0L)), null)).size());
+
     }
 
     @Test void countsPolicyOneAsLegacyImageOrVideoAndRejectsNullUnsupportedType() {
@@ -217,4 +298,18 @@ class ChecklistEvidenceServiceTest {
         assertFalse(service.ready(execution,List.of(one,two),false));
     }
     @Test void technicalValidationRequiredEvenWhenAvailable() { asset.setMediaStatus(MediaStatus.AVAILABLE); asset.setValidatedAt(null); assertFalse(service.ready(execution,List.of(link()),true)); }
+
+    @Test void nonCompliantAndUnassessedChecklistsCannotSelectCustomerEvidenceViaApi() {
+        var orders=(com.ondemandmonitoring.order.repository.OrderRepository)org.springframework.test.util.ReflectionTestUtils.getField(service,"orders");
+        when(missions.findOrderIdByMissionId("m")).thenReturn(Optional.of("o"));
+        when(orders.findByIdForUpdate("o")).thenReturn(Optional.of(mission.getOrder()));
+        when(executions.findByIdForUpdate("e")).thenReturn(Optional.of(execution));
+        when(auth.canSelectCustomerEvidence("m")).thenReturn(true);
+        for(var status:List.of(ChecklistAssessmentStatus.NON_COMPLIANT,ChecklistAssessmentStatus.NOT_ASSESSED)){
+            execution.setAssessmentStatus(status);
+            var failure=assertThrows(ApiException.class,()->service.selectForCustomer("m","e",new com.ondemandmonitoring.mission.dto.request.ChecklistCustomerSelectionRequest(0L,List.of(),false)));
+            assertEquals(ErrorCode.CHECKLIST_NOT_READY,failure.getErrorCode());
+        }
+        verify(links,never()).saveAllAndFlush(any());
+    }
 }

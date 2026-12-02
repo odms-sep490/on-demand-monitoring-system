@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.ondemandmonitoring.media.domain.MediaAsset;
+import com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox;
 import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
@@ -26,10 +27,13 @@ class MediaDerivativeServiceTest {
     private final MediaAssetRepository media = mock(MediaAssetRepository.class);
     private final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
-    private final MediaDerivativeService service = new MediaDerivativeService(media, storage, transactions);
+    private final ObjectCleanupOutbox cleanup = mock(ObjectCleanupOutbox.class);
+    private final MediaDerivativeService service = new MediaDerivativeService(media, storage, transactions, cleanup);
     private MediaAsset asset;
 
     @BeforeEach void setUp() {
+        when(cleanup.reserveUpload(anyString(), anyString(), anyString(), anyString()))
+                .thenAnswer(call -> call.getArgument(1, String.class));
         ReflectionTestUtils.setField(service, "batchSize", 8);
         ReflectionTestUtils.setField(service, "staleMinutes", 15);
         ReflectionTestUtils.setField(service, "maxAttempts", 5);
@@ -84,13 +88,12 @@ class MediaDerivativeServiceTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.EnumSource(value = MediaDerivativeStatus.class, names = {"FAILED", "UNSUPPORTED"})
-    void failedDisplayCopiesUseOriginalViewingUrl(MediaDerivativeStatus state) {
+    void failedDisplayCopiesNeverExposeOriginal(MediaDerivativeStatus state) {
         asset.setStorageProvider("S3");
         asset.setDerivativeStatus(state);
-        when(storage.createPresignedGetUrl("bucket", "original.jpg")).thenReturn("original-view");
-        assertThat(service.thumbnailUrl(asset)).isEqualTo("original-view");
-        assertThat(service.previewUrl(asset)).isEqualTo("original-view");
-        verify(storage, times(1)).createPresignedGetUrl("bucket", "original.jpg");
+        assertThat(service.thumbnailUrl(asset)).isNull();
+        assertThat(service.previewUrl(asset)).isNull();
+        verify(storage, never()).createPresignedGetUrl("bucket", "original.jpg");
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -138,16 +141,15 @@ class MediaDerivativeServiceTest {
         assertThat(service.viewingDerivativeKeys(asset)).containsExactly("preview.mp4");
     }
 
-    @Test void missingReadyThumbnailUsesPreviewAndMissingPreviewUsesOriginal() {
+    @Test void missingReadyThumbnailUsesPreviewButNeverOriginal() {
         asset.setStorageProvider("S3");
         asset.setDerivativeStatus(MediaDerivativeStatus.READY);
         asset.setPreviewKey("preview");
         when(storage.createPresignedGetUrl("bucket", "preview")).thenReturn("preview-url");
-        when(storage.createPresignedGetUrl("bucket", "original.jpg")).thenReturn("original-view");
         assertThat(service.thumbnailUrl(asset)).isEqualTo("preview-url");
         asset.setPreviewKey(null);
-        assertThat(service.thumbnailUrl(asset)).isEqualTo("original-view");
-        assertThat(service.previewUrl(asset)).isEqualTo("original-view");
+        assertThat(service.thumbnailUrl(asset)).isNull();
+        assertThat(service.previewUrl(asset)).isNull();
     }
 
     @Test void imagePreviewFallsBackToAvailableThumbnailBeforeOriginal() {
@@ -160,20 +162,27 @@ class MediaDerivativeServiceTest {
         verify(storage, never()).createPresignedGetUrl("bucket", "original.jpg");
     }
 
-    @Test void videoOriginalIsPlayableButNeverUsedAsAPoster() {
+    @Test void failedVideoDoesNotExposeOriginalAsPreviewOrPoster() {
         asset.setStorageProvider("S3"); asset.setType("VIDEO");
         asset.setDerivativeStatus(MediaDerivativeStatus.FAILED);
-        when(storage.createPresignedGetUrl("bucket", "original.jpg")).thenReturn("original-video");
         assertThat(service.thumbnailUrl(asset)).isNull();
-        assertThat(service.previewUrl(asset)).isEqualTo("original-video");
+        assertThat(service.previewUrl(asset)).isNull();
     }
 
-    @Test void retryDoesNotHideAnAlreadyAvailableOriginalFallback() {
+    @Test void retryDoesNotExposeOriginal() {
         asset.setStorageProvider("S3"); asset.setDerivativeStatus(MediaDerivativeStatus.PROCESSING);
         asset.setDerivativeAttemptCount(2);
-        when(storage.createPresignedGetUrl("bucket", "original.jpg")).thenReturn("original-view");
-        assertThat(service.previewUrl(asset)).isEqualTo("original-view");
-        assertThat(service.thumbnailUrl(asset)).isEqualTo("original-view");
+        assertThat(service.previewUrl(asset)).isNull();
+        assertThat(service.thumbnailUrl(asset)).isNull();
+    }
+
+    @Test void corruptDerivativeKeysCannotExposeOriginalEvenWhenReady() {
+        asset.setDerivativeStatus(MediaDerivativeStatus.READY);
+        asset.setThumbnailKey(asset.getS3Key()); asset.setPreviewKey(asset.getS3Key());
+        assertThat(service.thumbnailUrl(asset)).isNull();
+        assertThat(service.previewUrl(asset)).isNull();
+        assertThat(service.viewingDerivativeKeys(asset)).isEmpty();
+        verifyNoInteractions(storage);
     }
 
     @Test void deletedMediaHasNoOriginalFallback() {
@@ -197,7 +206,77 @@ class MediaDerivativeServiceTest {
         }).when(storage).put(eq("bucket"), anyString(), anyString(), anyLong(), any(), anyString());
         assertThat(service.processBatch()).isZero();
         assertThat(asset.getThumbnailKey()).isEqualTo("new-thumbnail");
-        verify(storage).deleteQuietly("bucket", "media/derived/media/v1/attempt-1/thumbnail.jpg");
+        verify(cleanup).reserveUpload("bucket", "media/derived/media/v1/attempt-1/thumbnail.jpg", "MEDIA_DERIVATIVE", "media");
+        verify(cleanup, never()).cancelReservation(any());
+        verify(storage, never()).deleteQuietly(anyString(), anyString());
         verify(storage, never()).deleteQuietly("bucket", "new-thumbnail");
     }
+    private void readableImage() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(20, 10, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        when(storage.open("bucket", "original.jpg")).thenReturn(new IMediaObjectStorage.StoredObjectStream(
+                new ByteArrayInputStream(bytes.toByteArray()), (long) bytes.size(), "image/png"));
+    }
+
+    @Test void reservesEachKeyBeforePutAndCancelsOnlyAfterSavingReady() throws Exception {
+        readableImage();
+        assertThat(service.processBatch()).isEqualTo(1);
+        var ordered = inOrder(cleanup, storage, media);
+        String thumb = "media/derived/media/v1/attempt-1/thumbnail.jpg";
+        String preview = "media/derived/media/v1/attempt-1/preview.jpg";
+        ordered.verify(cleanup).reserveUpload("bucket", thumb, "MEDIA_DERIVATIVE", "media");
+        ordered.verify(cleanup).reserveUpload("bucket", preview, "MEDIA_DERIVATIVE", "media");
+        ordered.verify(cleanup).protectReservation(thumb);
+        ordered.verify(cleanup).protectReservation(preview);
+        ordered.verify(storage).put(eq("bucket"), eq(thumb), anyString(), anyLong(), any(), anyString());
+        ordered.verify(storage).put(eq("bucket"), eq(preview), anyString(), anyLong(), any(), anyString());
+        ordered.verify(media).save(asset);
+        ordered.verify(cleanup).cancelReservation(thumb);
+        ordered.verify(cleanup).cancelReservation(preview);
+        verify(storage, never()).deleteQuietly(anyString(), anyString());
+    }
+
+    @Test void partialUploadFailureLeavesBothDurableCandidates() throws Exception {
+        readableImage();
+        doThrow(new IllegalStateException("S3 unavailable")).when(storage).put(
+                eq("bucket"), endsWith("preview.jpg"), anyString(), anyLong(), any(), anyString());
+        assertThat(service.processBatch()).isZero();
+        assertThat(asset.getDerivativeStatus()).isEqualTo(MediaDerivativeStatus.FAILED);
+        verify(cleanup, times(2)).reserveUpload(anyString(), anyString(), eq("MEDIA_DERIVATIVE"), eq("media"));
+        verify(cleanup, never()).cancelReservation(any());
+        verify(storage, never()).deleteQuietly(anyString(), anyString());
+    }
+
+    @Test void reservationFailurePreventsUntrackedS3Write() throws Exception {
+        readableImage();
+        when(cleanup.reserveUpload(anyString(), anyString(), anyString(), anyString()))
+                .thenThrow(new IllegalStateException("database unavailable"));
+        assertThat(service.processBatch()).isZero();
+        verify(storage, never()).put(anyString(), anyString(), anyString(), anyLong(), any(), anyString());
+        verify(cleanup, never()).cancelReservation(any());
+    }
+
+    @Test void expirationDuringPutCannotPublishReadyOrCancelCleanup() throws Exception {
+        readableImage();
+        doAnswer(call -> {
+            asset.setDerivativeProcessedAt(Instant.now().minusSeconds(3600));
+            return null;
+        }).when(storage).put(eq("bucket"), endsWith("preview.jpg"), anyString(), anyLong(), any(), anyString());
+        assertThat(service.processBatch()).isZero();
+        assertThat(asset.getThumbnailKey()).isNull();
+        verify(cleanup, never()).cancelReservation(any());
+    }
+
+    @Test void secondReservationProtectionFailurePreventsBothPutsAndPublication() throws Exception {
+        readableImage();
+        doThrow(new IllegalStateException("reservation already claimed")).when(cleanup)
+                .protectReservation("media/derived/media/v1/attempt-1/preview.jpg");
+        assertThat(service.processBatch()).isZero();
+        verify(cleanup, times(2)).reserveUpload(anyString(), anyString(), anyString(), anyString());
+        verify(storage, never()).put(anyString(), anyString(), anyString(), anyLong(), any(), anyString());
+        verify(cleanup, never()).cancelReservation(any());
+        assertThat(asset.getThumbnailKey()).isNull();
+        assertThat(asset.getDerivativeStatus()).isEqualTo(MediaDerivativeStatus.FAILED);
+    }
+
 }

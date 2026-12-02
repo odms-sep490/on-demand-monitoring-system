@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.delivery.service.impl;
 
+import com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.delivery.domain.OrderDelivery;
@@ -16,8 +18,10 @@ import com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemReposito
 import com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService;
 import com.ondemandmonitoring.finance.domain.Invoice;
 import com.ondemandmonitoring.finance.enums.InvoiceStatus;
+import com.ondemandmonitoring.finance.enums.DepositStatus;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
 import com.ondemandmonitoring.finance.repository.InvoiceRepository;
+import com.ondemandmonitoring.finance.service.impl.MissionPaymentMilestoneService;
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
@@ -55,17 +59,18 @@ import org.springframework.transaction.annotation.Transactional;
  * Transactional implementation of the order delivery state machine.
  *
  * <p>The service is the single authority for advancing delivery state. It also
- * prevents original media from being exposed before final payment and customer
+ * prevents original media from being exposed before the Mission payment allocation and customer
  * acceptance, and retains explicit release for legacy recovery.</p>
  */
 @Service
-@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     private final OrderDeliveryRepository deliveries;
     private final OrderRepository orders;
     private final MissionRepository missions;
     private final MissionResultRepository missionResults;
     private final InvoiceRepository invoices;
+    private final MissionPaymentMilestoneService paymentMilestones;
     private final MediaAssetRepository media;
     private final MediaDerivativeService derivatives;
     private final IResultRetentionAccessService retentionAccess;
@@ -82,6 +87,10 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     private final ResultRevisionCaseItemRepository revisionCaseItems;
     @Autowired @NonFinal
     private com.ondemandmonitoring.support.service.impl.SupportTicketService supportTickets;
+    @Autowired @NonFinal private DeliveryMissionScope missionScope;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy inspectionCorrections;
 
     @Override
     @Transactional
@@ -106,12 +115,25 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Override
     @Transactional
     public boolean publishInspectedResults(String orderId) {
+        var legacy = deliveries.findByOrderId(orderId).orElse(null);
+        if (legacy != null && legacy.getCurrentReviewRoundId() != null) return publishInspectedScope(orderId, null);
+        boolean published = false;
+        for (var mission : missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(orderId)) {
+            if (mission.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK
+                    && com.ondemandmonitoring.mission.service.impl.ExecutionPlanCoverageService.effective(mission))
+                published |= publishInspectedScope(orderId, mission.getId());
+        }
+        return published;
+    }
+
+    private boolean publishInspectedScope(String orderId, String missionId) {
         // Order -> all Missions serializes the last two confirmations and publication retries.
         var aggregate = completionPolicy.lockAggregate(orderId);
         Order order = aggregate.order();
         var effective = aggregate.missions().stream()
                 .filter(com.ondemandmonitoring.mission.service.impl.ExecutionPlanCoverageService::effective).toList();
-        var originals = effective.stream().filter(m -> m.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK).toList();
+        var originals = effective.stream().filter(m -> m.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK)
+                .filter(m -> missionId == null || missionId.equals(m.getId())).toList();
         if (originals.isEmpty()) return false;
         var inspectedPackages = missionResults.findByMissionIds(effective.stream().map(Mission::getId).toList());
         var approved = inspectedPackages.stream()
@@ -120,8 +142,8 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 .map(r -> r.getMission().getId()).collect(Collectors.toSet());
         if (originals.stream().anyMatch(m -> m.getStatus() != MissionStatus.COMPLETED || !approved.contains(m.getId())))
             return false;
-        OrderDelivery delivery = deliveries.findByOrderIdForUpdate(orderId).orElse(null);
-        var revisionCase = revisionCases.findByOrderIdAndActiveTrueForUpdate(orderId).orElse(null);
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, true).orElse(null);
+        var revisionCase = activeCaseForScope(orderId, missionId, true);
         var inspected = inspectedPackages.stream()
                 .filter(com.ondemandmonitoring.mission.domain.MissionResult::isInspectorConfirmed)
                 .map(r -> r.getMission().getId()).collect(Collectors.toSet());
@@ -130,13 +152,15 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (delivery != null && (delivery.getStatus() == DeliveryStatus.CUSTOMER_REVIEW
                 || delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY
                 || delivery.getStatus() == DeliveryStatus.DELIVERED
+                || delivery.getStatus() == DeliveryStatus.AWAITING_MISSION_PAYMENT
                 || delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING)) return false;
         if (revisionCase == null && delivery != null && delivery.getCurrentReviewRoundId() != null) return false;
-        var items = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
+        var items = scopedChecklistItems(orderId, missionId);
         if (items.isEmpty()) return false;
         Map<String, com.ondemandmonitoring.delivery.domain.ResultRevisionCaseItem> reworkByItem = new LinkedHashMap<>();
         if (revisionCase != null) {
             for (var item : revisionCaseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(revisionCase.getId())) {
+                if (missionId != null && !missionScope.checklistIds(orderId, missionId).contains(item.getOrderChecklistItem().getId())) continue;
                 if (item.getStatus() == com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.RESOLVED
                         || item.getStatus() == com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.OUT_OF_SCOPE_ACKNOWLEDGED)
                     continue;
@@ -144,28 +168,54 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 if (item.getScopeDecision() != com.ondemandmonitoring.delivery.enums.ResultRevisionScope.IN_SCOPE
                         || item.getStrategy() != com.ondemandmonitoring.delivery.enums.ResultRevisionStrategy.REWORK
                         || item.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.IN_PROGRESS
-                        || item.getAssignedReworkMissionId() == null) return false;
+                        || item.getAssignedReworkMissionId() == null) continue;
                 var mission = effective.stream().filter(m -> m.getId().equals(item.getAssignedReworkMissionId())).findFirst().orElse(null);
                 if (mission == null || mission.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK
                         || !revisionCase.getId().equals(mission.getResultRevisionCaseId())
                         || mission.getStatus() != MissionStatus.COMPLETED || !approved.contains(mission.getId())
-                        || !inspected.contains(mission.getId())) return false;
+                        || !inspected.contains(mission.getId())) continue;
                 reworkByItem.put(item.getOrderChecklistItem().getId(), item);
             }
             if (reworkByItem.isEmpty()) return false;
-        } else if (order.getOrderStatus() != OrderStatus.COMPLETED && !completionPolicy.completeIfReady(aggregate)) {
+        } else if (missionId == null && order.getOrderStatus() != OrderStatus.COMPLETED && !completionPolicy.completeIfReady(aggregate)) {
             return false;
         }
         Map<String, List<MissionChecklistEvidence>> selected = new LinkedHashMap<>();
         for (var mission : effective) {
             if (mission.getStatus() != MissionStatus.COMPLETED || !approved.contains(mission.getId())) continue;
             if (revisionCase == null && mission.getPurpose() == com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK) continue;
+            Set<String> delegated = inspectionCorrections == null ? Set.of()
+                    : inspectionCorrections.delegatedExecutions(mission.getId()).keySet();
             for (var link : missionEvidence.findActiveByMissionId(mission.getId())) {
+                if (!ReworkDeliveryEvidencePolicy.isEligibleChecklistEvidence(link, delegated)) continue;
                 String itemId = link.getMissionChecklistExecution().getOrderChecklistItemId();
                 if (!link.isSelectedForCustomer() || link.getDetachedAt() != null) continue;
                 if (revisionCase != null && (!reworkByItem.containsKey(itemId)
                         || !ReworkDeliveryEvidencePolicy.allows(reworkByItem.get(itemId), mission.getId()))) continue;
                 selected.computeIfAbsent(itemId, ignored -> new ArrayList<>()).add(link);
+            }
+        }
+        if(revisionCase==null && inspectionCorrections != null) {
+            for(var original:originals) {
+                inspectionCorrections.requireResolved(original.getId());
+                var delegated=inspectionCorrections.delegatedExecutions(original.getId());
+                for(var replacement:delegated.values())selected.put(replacement.getOrderChecklistItemId(),new ArrayList<>());
+                for(var link:inspectionCorrections.selectedSupplementalEvidence(original.getId())) {
+                    if (!ReworkDeliveryEvidencePolicy.isEligibleChecklistEvidence(link, Set.of())) continue;
+                    selected.computeIfAbsent(link.getMissionChecklistExecution().getOrderChecklistItemId(),ignored->new ArrayList<>()).add(link);
+                }
+            }
+        }
+        if (revisionCase != null && inspectionCorrections != null) {
+            for (var caseItem : reworkByItem.values()) {
+                String assignedId = caseItem.getAssignedReworkMissionId();
+                inspectionCorrections.requireResolved(assignedId);
+                var supplements = inspectionCorrections.selectedSupplementalEvidence(assignedId).stream()
+                        .filter(link -> ReworkDeliveryEvidencePolicy.isEligibleChecklistEvidence(link, Set.of()))
+                        .filter(link -> caseItem.getOrderChecklistItem().getId().equals(
+                                link.getMissionChecklistExecution().getOrderChecklistItemId())).toList();
+                if (!supplements.isEmpty())
+                    selected.put(caseItem.getOrderChecklistItem().getId(), new ArrayList<>(supplements));
             }
         }
         String baseRoundId = delivery == null ? null : delivery.getCurrentReviewRoundId();
@@ -197,7 +247,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                     newIds.subList(paired, newIds.size()), old.subList(paired, old.size()).stream().map(com.ondemandmonitoring.delivery.domain.ResultReviewRoundEvidence::getId).toList(), replacements));
         }
         if (operations.isEmpty()) return false;
-        if (revisionCase == null) {
+        if (revisionCase == null && missionId == null) {
             validateSelectedOrderQuantity(order, selected.values().stream().flatMap(List::stream)
                     .map(MissionChecklistEvidence::getMediaAsset).toList());
         }
@@ -213,7 +263,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         String fingerprint = checklistPublishFingerprint(orderId, draft);
         var command = new ChecklistDeliveryPublishRequest(draft.clientRequestId(), draft.expectedDeliveryVersion(),
                 draft.baseReviewRoundId(), draft.expectedReviewRoundVersion(), null, true, fingerprint, operations);
-        releaseChecklistPreview(orderId, command);
+        releaseChecklistPreview(orderId, command, missionId);
         return true;
     }
 
@@ -221,6 +271,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Transactional
     public DeliveryResponse releasePreview(String orderId, ReleasePreviewRequest request) {
         List<Mission> effective = completedMissions(orderId);
+        requireLegacyPublicationScope(orderId);
         if (!isResultApproved(orderId) || !completionPolicy.completeIfReady(completionPolicy.lockAggregate(orderId))) {
             throw new ApiException(ErrorCode.DELIVERY_NOT_READY,
                     "Approve the mission result before releasing a customer preview");
@@ -247,6 +298,16 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (selected.stream().anyMatch(id -> assets.stream().noneMatch(a -> a.getId().equals(id)))) {
             throw new ApiException(ErrorCode.MEDIA_ACCESS_DENIED);
         }
+        var legacyItems = scopedChecklistItems(orderId, null).stream().filter(DeliveryMediaQuantityPolicy::executable).toList();
+        var selectedAssets = assets.stream().filter(a -> selected.contains(a.getId())).toList();
+        var eligible = eligibleEvidenceByChecklist(legacyItems, effective);
+        Map<String, Set<String>> bundles = new LinkedHashMap<>();
+        for (var item : legacyItems) bundles.put(item.getId(), selectedAssets.stream()
+                .filter(a -> eligible.getOrDefault(item.getId(), Map.of()).isEmpty()
+                        || eligible.get(item.getId()).containsKey(a.getId()))
+                .map(MediaAsset::getId).collect(Collectors.toSet()));
+        validateDeliveryQuantity(delivery.getOrder(), legacyItems, bundles, selectedAssets.stream()
+                .collect(Collectors.toMap(MediaAsset::getId, a -> a)));
         assets.forEach(asset -> asset.setPreviewSelected(selected.contains(asset.getId())));
         media.saveAll(assets);
         Instant now = Instant.now();
@@ -265,21 +326,27 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Override
     @Transactional
     public DeliveryResponse releaseChecklistPreview(String orderId, ChecklistDeliveryPublishRequest request) {
+        return releaseChecklistPreview(orderId, request, null);
+    }
+
+    @Override @Transactional
+    public DeliveryResponse releaseChecklistPreview(String orderId, ChecklistDeliveryPublishRequest request, String missionId) {
         if (request == null || request.clientRequestId() == null || request.checklists() == null)
             throw new ApiException(ErrorCode.VALIDATION_ERROR);
         Order order = orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
-        List<Mission> allEffectiveMissions = effectiveMissions(orderId);
-        List<Mission> publishableMissions = checklistPublicationMissions(orderId);
-        if (order.getOrderStatus() != OrderStatus.COMPLETED
+        if (missionId == null) requireLegacyPublicationScope(orderId);
+        List<Mission> allEffectiveMissions = scopedMissions(orderId, missionId);
+        List<Mission> publishableMissions = checklistPublicationMissions(orderId, missionId);
+        if (missionId == null && order.getOrderStatus() != OrderStatus.COMPLETED
                 && !completionPolicy.completeIfReady(completionPolicy.lockAggregate(orderId)))
             throw new ApiException(ErrorCode.DELIVERY_NOT_READY, "Approve every original Mission result before delivery");
-        OrderDelivery delivery = deliveries.findByOrderIdForUpdate(orderId).orElse(null);
-        var activeRevisionCase = revisionCases.findByOrderIdAndActiveTrueForUpdate(orderId).orElse(null);
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, true).orElse(null);
+        var activeRevisionCase = activeCaseForScope(orderId, missionId, true);
         String fingerprint = checklistPublishFingerprint(orderId, request);
         if (delivery != null && Objects.equals(delivery.getLastChecklistPublishRequestId(), request.clientRequestId())) {
             if (!Objects.equals(delivery.getLastChecklistPublishFingerprint(), fingerprint))
                 throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
-            return response(delivery, allEffectiveMissions, releasableAssets(allEffectiveMissions), false);
+            return response(delivery, allEffectiveMissions, currentAssets(delivery, allEffectiveMissions), false);
         }
         if (delivery != null && !Objects.equals(delivery.getVersion(), request.expectedDeliveryVersion()))
             throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED);
@@ -296,7 +363,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED);
 
         if (delivery == null) {
-            delivery = create(order);
+            delivery = create(order, missionId);
             delivery.setStatus(DeliveryStatus.READY_FOR_MANAGER_REVIEW);
         }
         if (delivery.getStatus() != DeliveryStatus.READY_FOR_MANAGER_REVIEW
@@ -304,7 +371,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 && !(delivery.getStatus() == DeliveryStatus.CUSTOMER_REVIEW && currentRoundId == null))
             throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
 
-        List<OrderChecklistItem> orderItems = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
+        List<OrderChecklistItem> orderItems = scopedChecklistItems(orderId, missionId);
         Map<String, OrderChecklistItem> itemById = orderItems.stream()
                 .collect(Collectors.toMap(OrderChecklistItem::getId, item -> item));
         Map<String, Map<String, MissionChecklistEvidence>> eligibleByChecklist = eligibleEvidenceByChecklist(orderItems, publishableMissions);
@@ -340,14 +407,12 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             Set<String> candidate = new LinkedHashSet<>();
             for (var prior : priorEvidence) {
                 String mediaId = prior.getMediaAsset().getId();
-                if (!eligibleByChecklist.getOrDefault(itemId, Map.of()).containsKey(mediaId))
-                    throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED,
-                            "A previously delivered file is no longer eligible; replace it or refresh the delivery");
                 candidate.add(mediaId);
-                    sourceEvidenceByMedia.put(provenanceKey(itemId, mediaId), prior.getId());
+                sourceEvidenceByMedia.put(provenanceKey(itemId, mediaId), prior.getId());
                 selectedAssetsById.put(mediaId, prior.getMediaAsset());
             }
             var operation = operations.get(itemId);
+            Map<String, MissionChecklistEvidence> eligible = eligibleByChecklist.getOrDefault(itemId, Map.of());
             if (operation != null) {
                 Set<String> replacedEvidenceIds = new HashSet<>();
                 Set<String> removedEvidenceIds = new HashSet<>();
@@ -367,7 +432,6 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                         throw new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
                     var old = priorEvidence.stream().filter(row -> row.getId().equals(replacement.sourceRoundEvidenceId())).findFirst()
                             .orElseThrow(() -> new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID));
-                    Map<String, MissionChecklistEvidence> eligible = eligibleByChecklist.getOrDefault(itemId, Map.of());
                     MissionChecklistEvidence newLink = eligible.get(replacement.newMediaAssetId());
                     if (newLink == null || candidate.contains(replacement.newMediaAssetId()))
                         throw new ApiException(ErrorCode.MEDIA_ACCESS_DENIED);
@@ -385,12 +449,19 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 for (String mediaId : additions) {
                     if (!addedIds.add(mediaId) || candidate.contains(mediaId))
                         throw new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
-                    MissionChecklistEvidence link = eligibleByChecklist.getOrDefault(itemId, Map.of()).get(mediaId);
+                    MissionChecklistEvidence link = eligible.get(mediaId);
                     if (link == null) throw new ApiException(ErrorCode.MEDIA_ACCESS_DENIED);
                     candidate.add(mediaId);
                     selectedAssetsById.put(mediaId, link.getMediaAsset());
                     changedChecklistIds.add(itemId);
                 }
+            }
+            for (String mediaId : candidate) {
+                MissionChecklistEvidence link = eligible.get(mediaId);
+                if (link == null)
+                    throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED,
+                            "A previously delivered file is no longer eligible; replace it or refresh the delivery");
+                selectedAssetsById.put(mediaId, link.getMediaAsset());
             }
             candidateByChecklist.put(itemId, candidate);
         }
@@ -415,9 +486,13 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                             || !activeRevisionCase.getId().equals(rework.getResultRevisionCaseId())
                             || rework.getStatus() != MissionStatus.COMPLETED || !isMissionResultApproved(rework))
                         throw new ApiException(ErrorCode.INVALID_DELIVERY_STATE);
+                    List<MissionChecklistEvidence> supplementalEvidence = inspectionCorrections == null ? List.of()
+                            : inspectionCorrections.selectedSupplementalEvidence(rework.getId()).stream()
+                                    .filter(link -> ReworkDeliveryEvidencePolicy.isEligibleChecklistEvidence(link, Set.of()))
+                                    .toList();
                     for (String mediaId : candidateByChecklist.getOrDefault(changedChecklistId, Set.of())) {
                         MediaAsset asset = selectedAssetsById.get(mediaId);
-                        if (asset == null || !ReworkDeliveryEvidencePolicy.allows(caseItem, asset.getMissionId()))
+                        if (asset == null || !ReworkDeliveryEvidencePolicy.allows(caseItem, asset, supplementalEvidence))
                             throw new ApiException(ErrorCode.MEDIA_ACCESS_DENIED,
                                     "Rework delivery requires newly accepted media from its assigned rework Mission");
                     }
@@ -438,19 +513,22 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             validateChecklistMinimum(item, selectedForItem);
             surplus |= exceedsChecklistMinimum(item, selectedForItem);
         }
+        validateDeliveryQuantity(order, orderItems, candidateByChecklist, selectedAssetsById);
         if (surplus && (!request.confirmSurplus()
                 || !Objects.equals(request.surplusConfirmationFingerprint(), fingerprint)))
             throw new ApiException(ErrorCode.DELIVERY_SURPLUS_CONFIRMATION_REQUIRED);
 
         Instant now = Instant.now();
         Set<String> allSelectedIds = candidateByChecklist.values().stream().flatMap(Set::stream).collect(Collectors.toSet());
-        List<MediaAsset> allAssets = assets(allEffectiveMissions);
+        List<MediaAsset> allAssets = assets(publishableMissions);
         allAssets.forEach(asset -> asset.setPreviewSelected(allSelectedIds.contains(asset.getId())));
         media.saveAll(allAssets);
         var reviewRound = reviewRoundPublisher.publishByChecklist(order, delivery, publishableMissions, candidateByChecklist,
                 now, currentUser.getCurrentUser(), sourceEvidenceByMedia, supersededEvidenceByMedia,
                 previousRound == null ? itemById.keySet() : changedChecklistIds, previousRound == null);
         delivery.setCurrentReviewRoundId(reviewRound.getId());
+        delivery.setCustomerAcceptedAt(null);
+        delivery.setOriginalsReleasedAt(null);
         delivery.setStatus(DeliveryStatus.CUSTOMER_REVIEW);
         delivery.setDeliveryNotes(trim(request.notes()));
         delivery.setPreviewReleasedAt(now);
@@ -477,24 +555,31 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     public DeliveryResponse acceptResult(String orderId, String expectedReviewRoundId, Long expectedRoundVersion) {
         assertOwner(orderId);
         orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
-        var activeRevisionCase = revisionCases.findByOrderIdAndActiveTrueForUpdate(orderId).orElse(null);
-        List<Mission> effective = activeRevisionCase == null ? completedMissions(orderId) : effectiveMissions(orderId);
-        OrderDelivery delivery = locked(orderId);
-        var round = delivery.getCurrentReviewRoundId() == null ? null : reviewRounds.findByIdForUpdate(delivery.getCurrentReviewRoundId()).orElse(null);
+        var round = expectedReviewRoundId == null ? null : reviewRounds.findByIdForUpdate(expectedReviewRoundId).orElse(null);
+        if (round == null || !orderId.equals(round.getOrder().getId())) throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED);
+        OrderDelivery delivery = deliveries.findByIdForUpdate(round.getDeliveryId()).orElseThrow(() -> new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED));
+        if (!Objects.equals(delivery.getCurrentReviewRoundId(), round.getId())) throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED);
+        String missionId = delivery.getMissionId();
+        var activeRevisionCase = activeCaseForScope(orderId, missionId, true);
+        List<Mission> effective = missionId == null && activeRevisionCase == null ? completedMissions(orderId) : scopedMissions(orderId, missionId);
         if (round == null || expectedReviewRoundId == null || expectedRoundVersion == null
                 || !round.getId().equals(expectedReviewRoundId))
             throw new ApiException(ErrorCode.RESULT_REVIEW_REFRESH_REQUIRED);
         Invoice invoice = invoice(orderId);
         if (delivery.getCustomerAcceptedAt() != null
                 && round.getStatus() == com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.ACCEPTED
-                && (delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING
+                && (delivery.getStatus() == DeliveryStatus.AWAITING_MISSION_PAYMENT
+                    || delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING
                     || delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY
                     || delivery.getStatus() == DeliveryStatus.READY_FOR_MANAGER_REVIEW
                     || delivery.getStatus() == DeliveryStatus.DELIVERED)) {
-            if (delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING && isInvoiceFullyPaid(invoice))
+            if ((delivery.getStatus() == DeliveryStatus.AWAITING_MISSION_PAYMENT
+                    || delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING)
+                    && ensureHandoverPaymentReady(orderId, missionId, invoice))
                 delivery.setStatus(DeliveryStatus.READY_FOR_DELIVERY);
-            if (delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY && isInvoiceFullyPaid(invoice))
-                return releaseOriginals(orderId);
+            if (delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY
+                    && ensureHandoverPaymentReady(orderId, missionId, invoice))
+                return releaseOriginals(orderId, missionId);
             return response(delivery, effective, List.of(), false);
         }
         if (!Objects.equals(round.getVersion(), expectedRoundVersion))
@@ -509,10 +594,12 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         // A customer can accept the checklist changes currently published while a
         // different checklist is still being reworked. Keep the case open and return
         // delivery to Manager until every case item has reached a terminal decision.
-        delivery.setStatus(activeRevisionCase != null && !caseResolved
+        delivery.setStatus(activeRevisionCase != null && !caseResolved && hasBlockingCase(orderId, missionId)
                 ? DeliveryStatus.READY_FOR_MANAGER_REVIEW
-                : isInvoiceFullyPaid(invoice) ? DeliveryStatus.READY_FOR_DELIVERY : DeliveryStatus.FINAL_PAYMENT_PENDING);
-        if (delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY) return releaseOriginals(orderId);
+                : ensureHandoverPaymentReady(orderId, missionId, invoice)
+                    ? DeliveryStatus.READY_FOR_DELIVERY : DeliveryStatus.AWAITING_MISSION_PAYMENT);
+        if (delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY) return releaseOriginals(orderId, missionId);
+        if (delivery.getStatus() == DeliveryStatus.READY_FOR_MANAGER_REVIEW) publishInspectedResults(orderId);
         return response(delivery, effective, List.of(), false);
     }
 
@@ -520,6 +607,15 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Transactional
     public void completeAcceptedRevisionCase(String orderId) {
         orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        for (var scoped : deliveries.findByOrderIdIn(List.of(orderId))) {
+            if (scoped.getMissionId() != null && hasCustomerAcceptedCurrentReview(scoped)
+                    && !hasBlockingCase(orderId, scoped.getMissionId()) && scoped.getStatus() != DeliveryStatus.DELIVERED) {
+                var lockedScope = deliveries.findScopedForUpdate(orderId, scoped.getMissionId()).orElseThrow();
+                lockedScope.setStatus(ensureHandoverPaymentReady(orderId, scoped.getMissionId(), invoice(orderId))
+                        ? DeliveryStatus.READY_FOR_DELIVERY : DeliveryStatus.AWAITING_MISSION_PAYMENT);
+                if (lockedScope.getStatus() == DeliveryStatus.READY_FOR_DELIVERY) releaseOriginals(orderId, scoped.getMissionId());
+            }
+        }
         if (revisionCases.findByOrderIdAndActiveTrue(orderId).isPresent()) return;
 
         OrderDelivery delivery = deliveries.findByOrderIdForUpdate(orderId).orElse(null);
@@ -533,9 +629,9 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             return;
 
         Invoice invoice = invoice(orderId);
-        delivery.setStatus(isInvoiceFullyPaid(invoice)
+        delivery.setStatus(isHandoverPaymentReady(orderId, null, invoice)
                 ? DeliveryStatus.READY_FOR_DELIVERY
-                : DeliveryStatus.FINAL_PAYMENT_PENDING);
+                : DeliveryStatus.AWAITING_MISSION_PAYMENT);
         if (delivery.getStatus() == DeliveryStatus.READY_FOR_DELIVERY) releaseOriginals(orderId);
     }
 
@@ -571,63 +667,108 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
 
     @Override
     @Transactional
-    public DeliveryResponse releaseOriginals(String orderId) {
-        List<Mission> effective = completedMissions(orderId);
+    public DeliveryResponse releaseOriginals(String orderId) { return releaseOriginals(orderId, null); }
+
+    @Override @Transactional
+    public DeliveryResponse releaseOriginals(String orderId, String missionId) {
+        orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        List<Mission> effective = missionId == null ? completedMissions(orderId) : scopedMissions(orderId, missionId);
         Invoice invoice = invoice(orderId);
-        if (!isInvoiceFullyPaid(invoice)) throw new ApiException(ErrorCode.FINAL_PAYMENT_REQUIRED);
-        OrderDelivery delivery = locked(orderId);
+        if (!ensureHandoverPaymentReady(orderId, missionId, invoice))
+            throw new ApiException(ErrorCode.MISSION_PAYMENT_REQUIRED,
+                    missionId == null ? null : "Deposit and an agreed Mission payment allocation are required before handover");
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, true).orElseThrow(() -> new ApiException(ErrorCode.DELIVERY_NOT_READY));
         if (!hasCustomerAcceptedCurrentReview(delivery)
-                || revisionCases.findByOrderIdAndActiveTrue(orderId).isPresent())
+                || hasBlockingCase(orderId, missionId))
             throw new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED);
         if (delivery.getStatus() == DeliveryStatus.DELIVERED) {
-            return response(delivery, effective, releasableAssets(effective), true);
+            return response(delivery, effective, currentAssets(delivery, effective), true);
         }
         // Legacy deliveries accepted before the assignment-first payment gate
         // can proceed after an external reconciliation updates the invoice.
-        if (delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING
+        if ((delivery.getStatus() == DeliveryStatus.AWAITING_MISSION_PAYMENT
+                || delivery.getStatus() == DeliveryStatus.FINAL_PAYMENT_PENDING)
                 && delivery.getCustomerAcceptedAt() != null) {
             delivery.setStatus(DeliveryStatus.READY_FOR_DELIVERY);
         }
         if (delivery.getStatus() != DeliveryStatus.READY_FOR_DELIVERY) throw new ApiException(ErrorCode.DELIVERY_NOT_READY);
-        List<MediaAsset> assets = releasableAssets(effective);
+        List<MediaAsset> assets = currentAssets(delivery, effective);
         if (assets.isEmpty()) throw new ApiException(ErrorCode.DELIVERY_NOT_READY, "No approved originals exist");
+        var deliveryItems = scopedChecklistItems(orderId, missionId);
+        Map<String, Set<String>> publishedBundles = new LinkedHashMap<>();
+        if (delivery.getCurrentReviewRoundId() != null) {
+            var roundItemIds = reviewRoundItems.findByRoundIdOrderByDisplayOrderAsc(delivery.getCurrentReviewRoundId())
+                    .stream().map(com.ondemandmonitoring.delivery.domain.ResultReviewRoundItem::getId).toList();
+            if (!roundItemIds.isEmpty()) for (var row : roundEvidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(roundItemIds))
+                publishedBundles.computeIfAbsent(row.getRoundItem().getOrderChecklistItem().getId(), ignored -> new HashSet<>()).add(row.getMediaAsset().getId());
+        } else {
+            for (var item : deliveryItems) publishedBundles.put(item.getId(), assets.stream().map(MediaAsset::getId).collect(Collectors.toSet()));
+        }
+        validateDeliveryQuantity(delivery.getOrder(), deliveryItems, publishedBundles,
+                assets.stream().collect(Collectors.toMap(MediaAsset::getId, asset -> asset, (left, right) -> left)));
         Instant handedOverAt = Instant.now();
         delivery.setStatus(DeliveryStatus.DELIVERED);
         delivery.setOriginalsReleasedAt(handedOverAt);
         delivery.setOriginalsReleasedBy(currentUser.getCurrentUser());
+        if (missionId != null) paymentMilestones.markHandedOver(orderId, missionId, handedOverAt);
         Order order = delivery.getOrder();
-        if (order.getResultExpiresAt() == null) {
+        if (order.getResultExpiresAt() == null && (missionId == null || allMissionResultsAccepted(orderId))) {
             order.setResultExpiresAt(handedOverAt.plus(order.getDataRetentionDays(), java.time.temporal.ChronoUnit.DAYS));
         }
-        if (!completionPolicy.completeIfReady(completionPolicy.lockAggregate(orderId)))
+        if (missionId == null && !completionPolicy.completeIfReady(completionPolicy.lockAggregate(orderId)))
             throw new ApiException(ErrorCode.DELIVERY_NOT_READY);
-        return response(delivery, effective, assets, true);
+        boolean originalsPaid = missionId == null
+                ? isInvoiceFullyPaid(invoice)
+                : paymentMilestones.isPaidForMission(orderId, missionId);
+        return response(delivery, effective, assets, originalsPaid);
     }
 
     @Override @Transactional(readOnly = true)
-    public DeliveryResponse get(String orderId) {
+    public DeliveryResponse get(String orderId) { return get(orderId, null); }
+
+    @Override @Transactional(readOnly = true)
+    public DeliveryResponse get(String orderId, String missionId) {
         assertOwnerOrManager(orderId);
-        var effective = effectiveMissions(orderId);
-        OrderDelivery delivery = deliveries.findByOrderId(orderId).orElseGet(() -> {
+        var effective = scopedMissions(orderId, missionId);
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, false).orElseGet(() -> {
             OrderDelivery view = new OrderDelivery();
+            view.setMissionId(missionId);
             view.setOrder(orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND)));
             view.setStatus(isResultApproved(orderId) ? DeliveryStatus.READY_FOR_MANAGER_REVIEW : DeliveryStatus.PROCESSING);
             return view; // Unsaved read model: GET must never create/reconcile business state.
         });
+        if (missionId == null && delivery.getCurrentReviewRoundId() == null) {
+            var statuses = missionDeliveries(orderId).stream().map(summary -> summary.status()).toList();
+            if (!statuses.isEmpty()) {
+                // The order summary must not inherit the selected Mission's acceptance.
+                var summary = new OrderDelivery();
+                summary.setOrder(delivery.getOrder());
+                summary.setStatus(statuses.stream().allMatch(status -> status == DeliveryStatus.DELIVERED)
+                        ? DeliveryStatus.DELIVERED
+                        : statuses.contains(DeliveryStatus.CUSTOMER_REVIEW) ? DeliveryStatus.CUSTOMER_REVIEW
+                        : statuses.contains(DeliveryStatus.REVISION_REQUESTED) ? DeliveryStatus.REVISION_REQUESTED
+                        : DeliveryStatus.PROCESSING);
+                delivery = summary;
+            }
+        }
         List<MediaAsset> visible = isManager() ? assets(effective).stream()
                 .filter(a -> a.getMediaStatus() == MediaStatus.AVAILABLE).toList() : List.of();
         return response(delivery, effective, visible, false);
     }
 
     @Override @Transactional(readOnly = true)
-    public DeliveryResponse previews(String orderId) {
+    public DeliveryResponse previews(String orderId) { return previews(orderId, null); }
+
+    @Override @Transactional(readOnly = true)
+    public DeliveryResponse previews(String orderId, String missionId) {
         assertOwnerOrManager(orderId);
-        OrderDelivery delivery = deliveries.findByOrderId(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESULT_NOT_READY_FOR_REVIEW));
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, false).orElseThrow(() -> new ApiException(ErrorCode.RESULT_NOT_READY_FOR_REVIEW));
         if (delivery.getPreviewReleasedAt() == null || delivery.getStatus().ordinal() < DeliveryStatus.CUSTOMER_REVIEW.ordinal()) {
             throw new ApiException(ErrorCode.RESULT_NOT_READY_FOR_REVIEW);
         }
-        List<Mission> effective = effectiveMissions(orderId);
-        Set<String> visibleIds = publishedMediaAssetIds(effective.stream().map(Mission::getId).toList());
+        List<Mission> effective = scopedMissions(orderId, missionId);
+        Set<String> visibleIds = delivery.getCurrentReviewRoundId() == null
+                ? publishedMediaAssetIds(effective.stream().map(Mission::getId).toList()) : publishedIds(delivery);
         List<MediaAsset> assets = assets(effective).stream()
                 .filter(asset -> visibleIds.contains(asset.getId()))
                 .filter(a -> a.getMediaStatus() == MediaStatus.AVAILABLE).toList();
@@ -635,13 +776,25 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     }
 
     @Override @Transactional(readOnly = true)
-    public DeliveryResponse originals(String orderId) {
+    public DeliveryResponse originals(String orderId) { return originals(orderId, null); }
+
+    @Override @Transactional(readOnly = true)
+    public DeliveryResponse originals(String orderId, String missionId) {
         assertOwnerOrManager(orderId);
-        requireOriginalAccess(orderId);
-        OrderDelivery delivery = deliveries.findByOrderId(orderId).orElseThrow();
-        List<Mission> effective = effectiveMissions(orderId);
-        List<MediaAsset> assets = releasableAssets(effective);
-        return response(delivery, effective, assets, true);
+        if (missionId == null) requireOriginalAccess(orderId);
+        else {
+            var selected = scopedDelivery(orderId, missionId, false).orElseThrow(() -> new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED));
+            if (selected.getStatus() != DeliveryStatus.DELIVERED
+                    || !hasCustomerAcceptedCurrentReview(selected) || hasBlockingCase(orderId, missionId))
+                throw new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED);
+        }
+        OrderDelivery delivery = scopedDelivery(orderId, missionId, false).orElseThrow();
+        List<Mission> effective = scopedMissions(orderId, missionId);
+        List<MediaAsset> assets = currentAssets(delivery, effective);
+        boolean originalsPaid = missionId == null
+                ? isInvoiceFullyPaid(invoice(orderId))
+                : paymentMilestones.isPaidForMission(orderId, missionId);
+        return response(delivery, effective, assets, originalsPaid);
     }
 
     @Override @Transactional(readOnly = true)
@@ -649,7 +802,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (isManager()) return;
         assertOwner(orderId);
         Invoice invoice = invoice(orderId);
-        if (!isInvoiceFullyPaid(invoice)) throw new ApiException(ErrorCode.FINAL_PAYMENT_REQUIRED);
+        if (!isInvoiceFullyPaid(invoice)) throw new ApiException(ErrorCode.INVOICE_NOT_PAID);
         OrderDelivery delivery = deliveries.findByOrderId(orderId).orElseThrow(() -> new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED));
         if (delivery.getStatus() != DeliveryStatus.DELIVERED || !hasCustomerAcceptedCurrentReview(delivery)
                 || revisionCases.findByOrderIdAndActiveTrue(orderId).isPresent())
@@ -660,17 +813,43 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Transactional(readOnly = true)
     public List<String> originalAccessibleMissionIds(List<String> missionIds) {
         if (missionIds == null || missionIds.isEmpty()) return List.of();
-        String customerId = currentUser.getCurrentUserId();
-        return missionIds.stream().filter(missionId -> missions.findByIdWithOrder(missionId)
-                .map(Mission::getOrder)
-                .filter(order -> order.getCustomer().getId().equals(customerId))
-                .filter(order -> invoices.findByOrderId(order.getId())
-                        .filter(DeliveryWorkflowServiceImpl::isInvoiceFullyPaid).isPresent())
-                .filter(order -> deliveries.findByOrderId(order.getId())
-                        .filter(delivery -> delivery.getStatus() == DeliveryStatus.DELIVERED
-                                && hasCustomerAcceptedCurrentReview(delivery)).isPresent())
-                .filter(order -> revisionCases.findByOrderIdAndActiveTrue(order.getId()).isEmpty())
-                .isPresent()).toList();
+        return missionIds.stream().filter(id -> missions.findByIdWithOrder(id).map(mission -> {
+            String orderId = mission.getOrder().getId();
+            if (!mission.getOrder().getCustomer().getId().equals(currentUser.getCurrentUserId())) return false;
+            if (mission.getPurpose() == com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK)
+                return deliveries.findCurrentForMissionMedia(id).stream().anyMatch(d ->
+                        orderId.equals(d.getOrder().getId())
+                            && d.getStatus() == DeliveryStatus.DELIVERED && hasCustomerAcceptedCurrentReview(d)
+                            && !hasBlockingCase(orderId, d.getMissionId())
+                            && (d.getMissionId() == null ? isInvoiceFullyPaid(invoice(orderId))
+                                    : paymentMilestones.isPaidForMission(orderId, d.getMissionId())));
+            if (!paymentMilestones.isPaidForMission(orderId, id)) return false;
+            return deliveries.findByOrderIdIn(List.of(orderId)).stream()
+                    .anyMatch(d -> mission.getId().equals(d.getMissionId()) && d.getStatus() == DeliveryStatus.DELIVERED
+                            && hasCustomerAcceptedCurrentReview(d) && !hasBlockingCase(orderId, d.getMissionId())
+                            && scopedMissions(orderId, d.getMissionId()).stream().anyMatch(m -> m.getId().equals(id)));
+        }).orElse(false)).toList();
+    }
+
+    @Override @Transactional(readOnly = true)
+    public void requireOriginalAccessForMedia(String orderId, String mediaId) {
+        assertOwner(orderId);
+        boolean permitted = deliveries.findCurrentForMedia(mediaId).stream()
+                .filter(d -> orderId.equals(d.getOrder().getId()))
+                .anyMatch(d -> d.getStatus() == DeliveryStatus.DELIVERED
+                        && hasCustomerAcceptedCurrentReview(d) && !hasBlockingCase(orderId, d.getMissionId())
+                        && (d.getMissionId() == null
+                                ? isInvoiceFullyPaid(invoice(orderId))
+                                : paymentMilestones.isPaidForMission(orderId, d.getMissionId())));
+        if (!permitted) {
+            var legacy = deliveries.findByOrderId(orderId).orElse(null);
+            permitted = legacy != null && legacy.getCurrentReviewRoundId() == null
+                    && legacy.getStatus() == DeliveryStatus.DELIVERED && hasCustomerAcceptedCurrentReview(legacy)
+                    && !hasBlockingCase(orderId, null) && isInvoiceFullyPaid(invoice(orderId))
+                    && media.findById(mediaId).filter(MediaAsset::isPreviewSelected)
+                            .filter(a -> orderId.equals(a.getMission().getOrder().getId())).isPresent();
+        }
+        if (!permitted) throw new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED);
     }
 
     private boolean hasCustomerAcceptedCurrentReview(OrderDelivery delivery) {
@@ -709,8 +888,10 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     private OrderDelivery locked(String orderId) {
         return deliveries.findByOrderIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.DELIVERY_NOT_READY));
     }
-    private OrderDelivery create(Order order) {
-        OrderDelivery d = new OrderDelivery(); d.setOrder(order); d.setStatus(DeliveryStatus.PROCESSING); return deliveries.save(d);
+    private OrderDelivery create(Order order) { return create(order, null); }
+    private OrderDelivery create(Order order, String missionId) {
+        OrderDelivery d = new OrderDelivery(); d.setOrder(order); d.setMissionId(missionId);
+        d.setStatus(DeliveryStatus.PROCESSING); return deliveries.save(d);
     }
     private boolean isResultApproved(String orderId) {
         var effective = effectiveMissions(orderId);
@@ -738,10 +919,11 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             throw new ApiException(ErrorCode.MISSION_NOT_COMPLETED);
         return effective;
     }
-    private List<Mission> checklistPublicationMissions(String orderId) {
-        List<Mission> effective = effectiveMissions(orderId);
+    private List<Mission> checklistPublicationMissions(String orderId, String missionId) {
+        List<Mission> effective = scopedMissions(orderId, missionId);
         List<Mission> original = effective.stream()
                 .filter(mission -> mission.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK)
+                .filter(mission -> missionId == null || missionId.equals(mission.getId()))
                 .toList();
         if (original.isEmpty() || original.stream().anyMatch(mission ->
                 mission.getStatus() != MissionStatus.COMPLETED || !isMissionResultApproved(mission)))
@@ -773,7 +955,10 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         Map<String, Map<String, MissionChecklistEvidence>> byChecklist = new HashMap<>();
         Set<String> currentItemIds = items.stream().map(OrderChecklistItem::getId).collect(Collectors.toSet());
         for (Mission mission : effective) {
+            Set<String> delegated = inspectionCorrections == null ? Set.of()
+                    : inspectionCorrections.delegatedExecutions(mission.getId()).keySet();
             for (MissionChecklistEvidence link : missionEvidence.findActiveByMissionId(mission.getId())) {
+                if (!ReworkDeliveryEvidencePolicy.isEligibleChecklistEvidence(link, delegated)) continue;
                 String itemId = link.getMissionChecklistExecution().getOrderChecklistItemId();
                 if (!currentItemIds.contains(itemId) || link.getMediaAsset().getMediaStatus() != MediaStatus.AVAILABLE
                         || evidencePolicy.ineligibilityReason(link.getMediaAsset(), true) != null) continue;
@@ -785,11 +970,28 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 }
                 OrderChecklistItem item = items.stream().filter(row -> row.getId().equals(itemId)).findFirst().orElse(null);
                 if (item == null || !evidencePolicy.mediaTypeMatches(item.getRequiredEvidenceType(), link.getMediaAsset().getType())) continue;
+                if (link.getMediaAsset().getMissionId() == null && link.getMissionId() != null) {
+                    link.getMediaAsset().setMissionId(link.getMissionId());
+                }
                 byChecklist.computeIfAbsent(itemId, ignored -> new LinkedHashMap<>())
-                        .putIfAbsent(link.getMediaAsset().getId(), link);
+                        .put(link.getMediaAsset().getId(), link);
             }
         }
         return byChecklist;
+    }
+
+    private void validateDeliveryQuantity(Order order, List<OrderChecklistItem> items,
+            Map<String, Set<String>> selectedIds, Map<String, MediaAsset> assets) {
+        var context = DeliveryMediaQuantityPolicy.context(order,
+                checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(order.getId()), items,
+                roundEvidence.findCurrentForOrder(order.getId()));
+        Map<String, List<DeliveryMediaQuantityPolicy.File>> bundles = new LinkedHashMap<>();
+        selectedIds.forEach((id, ids) -> bundles.put(id, ids.stream().map(assets::get).filter(Objects::nonNull)
+                .map(DeliveryMediaQuantityPolicy::file).toList()));
+        var complete = new LinkedHashMap<>(context.fixedSelections()); complete.putAll(bundles);
+        if (DeliveryMediaQuantityPolicy.repeatedSelections(complete)) throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
+        if (!DeliveryMediaQuantityPolicy.evaluate(context, bundles).ready())
+            throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
     }
 
     private void validateChecklistMinimum(OrderChecklistItem item, List<MediaAsset> assets) {
@@ -847,8 +1049,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     }
 
     private static String contentKey(MediaAsset asset) {
-        String checksum = asset.getChecksumSha256();
-        return checksum == null || checksum.isBlank() ? "id:" + asset.getId() : "sha:" + checksum.toLowerCase(Locale.ROOT);
+        return DeliveryMediaQuantityPolicy.contentKey(asset);
     }
 
     private static String provenanceKey(String checklistItemId, String mediaAssetId) {
@@ -892,6 +1093,23 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return invoice.getStatus() == InvoiceStatus.PAID && invoice.getRemainingAmount() != null
                 && invoice.getRemainingAmount().signum() == 0;
     }
+
+    private boolean ensureHandoverPaymentReady(String orderId, String missionId, Invoice invoice) {
+        if (isHandoverPaymentReady(orderId, missionId, invoice)) return true;
+        if (missionId != null && invoice != null
+                && invoice.effectiveDepositStatus() == DepositStatus.DEPOSIT_PAID) {
+            paymentMilestones.ensureConfiguredFromChecklistPrices(orderId);
+            return isHandoverPaymentReady(orderId, missionId, invoice);
+        }
+        return false;
+    }
+
+    private boolean isHandoverPaymentReady(String orderId, String missionId, Invoice invoice) {
+        if (missionId == null) return isInvoiceFullyPaid(invoice);
+        return invoice != null && invoice.effectiveDepositStatus()
+                == DepositStatus.DEPOSIT_PAID
+                && paymentMilestones.isConfiguredForHandover(orderId, missionId);
+    }
     private void assertOwner(String orderId) {
         Order order = orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
         if (!order.getCustomer().getId().equals(currentUser.getCurrentUserId())) throw new ApiException(ErrorCode.ACCESS_DENIED);
@@ -920,7 +1138,79 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return new DeliveryResponse(d.getOrder().getId(), d.getStatus(), executionStatus(effective), d.getOrder().getOrderStatus(),
                 invoice.getStatus(), invoice.getTotalAmount(), invoice.getPaidAmount(), invoice.getRemainingAmount(),
                 d.getDeliveryNotes(), d.getPreviewReleasedAt(), d.getCustomerAcceptedAt(), d.getRevisionRequestedAt(),
-                d.getRevisionReason(), d.getRevisionCount(), d.getFinalPaymentConfirmedAt(), d.getOriginalsReleasedAt(), mapped);
+                d.getRevisionReason(), d.getRevisionCount(), d.getOriginalsReleasedAt(), mapped);
     }
+    private Optional<OrderDelivery> scopedDelivery(String orderId, String missionId, boolean lock) {
+        if (missionId == null) return lock ? deliveries.findByOrderIdForUpdate(orderId) : deliveries.findByOrderId(orderId);
+        return missionScope.find(orderId, missionId, lock);
+    }
+
+    private void requireLegacyPublicationScope(String orderId) {
+        if (deliveries.findByOrderIdIn(List.of(orderId)).stream().anyMatch(d -> d.getMissionId() != null))
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Select the Mission whose results are being published");
+    }
+
+    private List<Mission> scopedMissions(String orderId, String missionId) {
+        return missionId == null ? effectiveMissions(orderId) : missionScope.missions(orderId, missionId);
+    }
+
+    private List<OrderChecklistItem> scopedChecklistItems(String orderId, String missionId) {
+        var all = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
+        if (missionId == null) return all.stream().filter(DeliveryMediaQuantityPolicy::executable).toList();
+        var ids = missionScope.checklistIds(orderId, missionId);
+        return all.stream().filter(DeliveryMediaQuantityPolicy::executable).filter(item -> ids.contains(item.getId())).toList();
+    }
+
+    private com.ondemandmonitoring.delivery.domain.ResultRevisionCase activeCaseForScope(String orderId, String missionId, boolean lock) {
+        var revisionCase = (lock ? revisionCases.findByOrderIdAndActiveTrueForUpdate(orderId)
+                : revisionCases.findByOrderIdAndActiveTrue(orderId)).orElse(null);
+        if (revisionCase == null || missionId == null) return revisionCase;
+        var ids = missionScope.checklistIds(orderId, missionId);
+        return revisionCaseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(revisionCase.getId()).stream()
+                .anyMatch(item -> ids.contains(item.getOrderChecklistItem().getId())
+                        && item.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.RESOLVED
+                        && item.getStatus() != com.ondemandmonitoring.delivery.enums.ResultRevisionCaseItemStatus.OUT_OF_SCOPE_ACKNOWLEDGED)
+                ? revisionCase : null;
+    }
+
+    private boolean hasBlockingCase(String orderId, String missionId) {
+        return activeCaseForScope(orderId, missionId, false) != null;
+    }
+
+    private Set<String> publishedIds(OrderDelivery delivery) {
+        if (delivery.getCurrentReviewRoundId() == null) return Set.of();
+        var ids = reviewRoundItems.findByRoundIdOrderByDisplayOrderAsc(delivery.getCurrentReviewRoundId()).stream()
+                .map(com.ondemandmonitoring.delivery.domain.ResultReviewRoundItem::getId).toList();
+        if (ids.isEmpty()) return Set.of();
+        return roundEvidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(ids).stream()
+                .map(e -> e.getMediaAsset().getId()).collect(Collectors.toSet());
+    }
+
+    private List<MediaAsset> currentAssets(OrderDelivery delivery, List<Mission> effective) {
+        if (delivery.getMissionId() == null) return releasableAssets(effective);
+        var ids = publishedIds(delivery);
+        return assets(effective).stream().filter(a -> ids.contains(a.getId()) && a.getMediaStatus() == MediaStatus.AVAILABLE).toList();
+    }
+
+    private boolean allMissionResultsAccepted(String orderId) {
+        var originals = effectiveMissions(orderId).stream()
+                .filter(m -> m.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK).toList();
+        return !originals.isEmpty() && originals.stream().allMatch(m -> m.getStatus() == MissionStatus.COMPLETED
+                && deliveries.findScoped(orderId, m.getId()).filter(this::hasCustomerAcceptedCurrentReview).isPresent())
+                && revisionCases.findByOrderIdAndActiveTrue(orderId).isEmpty();
+    }
+
+    @Override @Transactional(readOnly = true)
+    public List<com.ondemandmonitoring.delivery.dto.response.MissionDeliverySummary> missionDeliveries(String orderId) {
+        assertOwnerOrManager(orderId);
+        var legacy = deliveries.findByOrderId(orderId).orElse(null);
+        if (legacy != null && legacy.getCurrentReviewRoundId() != null) return List.of();
+        return effectiveMissions(orderId).stream()
+                .filter(m -> m.getPurpose() != com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK)
+                .map(m -> new com.ondemandmonitoring.delivery.dto.response.MissionDeliverySummary(m.getId(), m.getMissionCode(),
+                        deliveries.findScoped(orderId, m.getId()).map(OrderDelivery::getStatus).orElse(DeliveryStatus.PROCESSING),
+                        scopedMissions(orderId, m.getId()).stream().map(Mission::getId).toList())).toList();
+    }
+
     private String trim(String value) { return value == null || value.isBlank() ? null : value.trim(); }
 }

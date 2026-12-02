@@ -1,0 +1,160 @@
+{"id": "geom-0000", "placeName": "BỆNH VIỆN MẮT", "centerLat": 10.7442536, "centerLon": 106.7274159, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0001", "placeName": "Coopmart Tam Bình", "centerLat": 10.8642107, "centerLon": 106.73419, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0002", "placeName": "Đường 659", "centerLat": 10.8033096, "centerLon": 106.7827277, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0003", "placeName": "Nguyễn Khuyến", "centerLat": 10.8460884, "centerLon": 106.771057, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0004", "placeName": "Iris 4", "centerLat": 10.7750051, "centerLon": 106.6784732, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0005", "placeName": "Khách Sạn Đất Phù Sa", "centerLat": 10.8270428, "centerLon": 106.7348122, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0006", "placeName": "Rạch Cầu Suối", "centerLat": 10.7997328, "centerLon": 106.5677753, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0007", "placeName": "Quận Phú Nhuận", "centerLat": 10.7995, "centerLon": 106.682, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0008", "placeName": "Đường T6", "centerLat": 10.8104208, "centerLon": 106.61794, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0009", "placeName": "Chung Cư Sunrise City South Tower- V1 Tower", "centerLat": 10.7387889, "centerLon": 106.6998495, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0010", "placeName": "Xóm Chiếu", "centerLat": 10.7568248, "centerLon": 106.7099941, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0011", "placeName": "Trường Đại Học Văn Lang - Cơ Sở 2", "centerLat": 10.8131239, "centerLon": 106.6947329, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0012", "placeName": "Khách Sạn Novotel Saigon Centre", "centerLat": 10.7845677, "centerLon": 106.6960555, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0013", "placeName": "Đường Số 10", "centerLat": 10.7498005, "centerLon": 106.6301021, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0014", "placeName": "Tân Hiệp 18A", "centerLat": 10.893677, "centerLon": 106.592494, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0015", "placeName": "Đường C1", "centerLat": 10.7124734, "centerLon": 106.7042809, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0016", "placeName": "Hoàng Đạo Thúy", "centerLat": 10.6986538, "centerLon": 106.6004126, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0017", "placeName": "Xí nghiệp Cao su Bình Lợi - Casumina", "centerLat": 10.8243489, "centerLon": 106.7121082, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0018", "placeName": "Khách Sạn PT", "centerLat": 10.7991889, "centerLon": 106.6843965, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0019", "placeName": "Coopmart Lý Thường Kiệt", "centerLat": 10.7598115, "centerLon": 106.6615013, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0020", "placeName": "Làn C Ga đến T1", "centerLat": 10.8134732, "centerLon": 106.6628566, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0021", "placeName": "Đường Nguyễn Văn Ràng", "centerLat": 10.7102196, "centerLon": 106.6868257, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0022", "placeName": "Trường Cao đẳng Công nghệ Thủ Đức", "centerLat": 10.8522658, "centerLon": 106.758729, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0023", "placeName": "Lô A", "centerLat": 10.7590721, "centerLon": 106.6659035, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0024", "placeName": "Công viên bờ sông Sài Gòn", "centerLat": 10.7716671, "centerLon": 106.7097359, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0025", "placeName": "Chợ Long Kiểng", "centerLat": 10.7530496, "centerLon": 106.7052273, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0026", "placeName": "Đường số 48", "centerLat": 10.8392116, "centerLon": 106.7253908, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0027", "placeName": "Xuân Thới Thượng 46", "centerLat": 10.8606204, "centerLon": 106.5760468, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0028", "placeName": "Đường số 3", "centerLat": 10.6925443, "centerLon": 106.7338843, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0029", "placeName": "Khu Công nghiệp Tân Thới Hiệp", "centerLat": 10.8826698, "centerLon": 106.6348529, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0030", "placeName": "Đường M1", "centerLat": 10.8245001, "centerLon": 106.6038175, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0031", "placeName": "Bệnh viện Đa khoa Bình Chánh", "centerLat": 10.6912666, "centerLon": 106.5862179, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0032", "placeName": "Circle K", "centerLat": 10.7694431, "centerLon": 106.7000459, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0033", "placeName": "Bách hóa XANH.COM", "centerLat": 10.8591365, "centerLon": 106.6179405, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0034", "placeName": "Khách Sạn California", "centerLat": 10.7625023, "centerLon": 106.6927382, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0035", "placeName": "Quận 11", "centerLat": 10.766, "centerLon": 106.6485, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0036", "placeName": "Nhat Anh hotel", "centerLat": 10.8110328, "centerLon": 106.6199531, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0037", "placeName": "Bluesky 3", "centerLat": 10.8152174, "centerLon": 106.6674498, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0038", "placeName": "Chợ hoa Hồ Thị Kỷ", "centerLat": 10.7657014, "centerLon": 106.6772919, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0039", "placeName": "Chợ Cây Quéo", "centerLat": 10.8094781, "centerLon": 106.6848458, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0040", "placeName": "Đường Phan Kế Bính", "centerLat": 10.8454758, "centerLon": 106.7748218, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0041", "placeName": "Circle K", "centerLat": 10.7697462, "centerLon": 106.633742, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0042", "placeName": "Trường Trung học cơ sở Lương Định Của", "centerLat": 10.7770364, "centerLon": 106.7530006, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0043", "placeName": "Phòng khám Nhi Khoa Nancy", "centerLat": 10.7563127, "centerLon": 106.6851589, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0044", "placeName": "Chợ Xóm Mới", "centerLat": 10.8500841, "centerLon": 106.6643054, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0045", "placeName": "Trường Đại học Tài chính - Marketing", "centerLat": 10.8111755, "centerLon": 106.6804432, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0046", "placeName": "Trung tâm Khai thác 3 Viettel", "centerLat": 10.8503257, "centerLon": 106.6216717, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0047", "placeName": "Trạm y tế xã An Phú Tây", "centerLat": 10.6829396, "centerLon": 106.6160066, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0048", "placeName": "Block Phoenix 2", "centerLat": 10.739219, "centerLon": 106.6788313, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0049", "placeName": "Đường Thạnh Xuân 33", "centerLat": 10.889753, "centerLon": 106.6749123, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0050", "placeName": "Cầu Cụt", "centerLat": 10.8552272, "centerLon": 106.6556327, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0051", "placeName": "Huyện Nhà Bè", "centerLat": 10.663, "centerLon": 106.736, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0052", "placeName": "Trường Mầm non Cát Lái", "centerLat": 10.77427, "centerLon": 106.7708972, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0053", "placeName": "Đường S7", "centerLat": 10.8131756, "centerLon": 106.6201472, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0054", "placeName": "Căn hộ Kingston Residence Novaland", "centerLat": 10.7997076, "centerLon": 106.6705439, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0055", "placeName": "Đường 30 Tháng 4", "centerLat": 10.7880958, "centerLon": 106.6356054, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0056", "placeName": "Đường Thới Tam Thôn 17", "centerLat": 10.8753087, "centerLon": 106.6186788, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0057", "placeName": "Trần Bá Giao", "centerLat": 10.8299779, "centerLon": 106.6913501, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0058", "placeName": "Thích Mật Thể", "centerLat": 10.7741378, "centerLon": 106.7633768, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0059", "placeName": "Trường Tiểu học Long Bình", "centerLat": 10.8517084, "centerLon": 106.8360665, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0060", "placeName": "Trường Tiểu Học Phan Chu Trinh- Cơ Sở 2", "centerLat": 10.8479385, "centerLon": 106.6619726, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0061", "placeName": "Lê Lai", "centerLat": 10.8886911, "centerLon": 106.5965695, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0062", "placeName": "Trường Đại học Nghệ thuật Quân đội", "centerLat": 10.8023892, "centerLon": 106.6565302, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0063", "placeName": "Bệnh viện Ngọc Phú", "centerLat": 10.7394843, "centerLon": 106.6691079, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0064", "placeName": "Tám Phàm", "centerLat": 10.7038357, "centerLon": 106.6805009, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0065", "placeName": "Trường tiểu học Nguyễn Thượng Hiền", "centerLat": 10.8146604, "centerLon": 106.6856712, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0066", "placeName": "Võ Thị Thừa", "centerLat": 10.8635593, "centerLon": 106.7084747, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0067", "placeName": "Đường Số 54", "centerLat": 10.7347306, "centerLon": 106.6258251, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0068", "placeName": "Phạm Thế Hiển", "centerLat": 10.7488728, "centerLon": 106.6829398, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0069", "placeName": "SASCO Duty Free", "centerLat": 10.8165586, "centerLon": 106.6626137, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0070", "placeName": "Lê Ngung", "centerLat": 10.7446871, "centerLon": 106.5811355, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0071", "placeName": "Trường Trung học cơ sở Bình Chánh", "centerLat": 10.663143, "centerLon": 106.5646329, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0072", "placeName": "Block A4", "centerLat": 10.7145737, "centerLon": 106.609214, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0073", "placeName": "Nguyễn Súy", "centerLat": 10.7929609, "centerLon": 106.6224779, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0074", "placeName": "Taste of The Soul", "centerLat": 10.7900777, "centerLon": 106.7027166, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0075", "placeName": "Khu công nghiệp Vĩnh Lộc", "centerLat": 10.824014, "centerLon": 106.5907861, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0076", "placeName": "Lê Đình Thám", "centerLat": 10.7971452, "centerLon": 106.6229661, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0077", "placeName": "Đường Trần Văn Trà", "centerLat": 10.7241529, "centerLon": 106.7193973, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0078", "placeName": "Đường Số 80", "centerLat": 10.7332513, "centerLon": 106.6286832, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0079", "placeName": "Đường N22", "centerLat": 10.8155482, "centerLon": 106.8267228, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0080", "placeName": "Celine Living", "centerLat": 10.7736925, "centerLon": 106.6856236, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0081", "placeName": "Trường Đại học Văn Lang", "centerLat": 10.8273088, "centerLon": 106.6994241, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0082", "placeName": "Trường liên cấp VinSchool", "centerLat": 10.8376499, "centerLon": 106.8424088, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0083", "placeName": "Đường số 8", "centerLat": 10.8307189, "centerLon": 106.7806286, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0084", "placeName": "Bay Hien Tower", "centerLat": 10.788274, "centerLon": 106.6497559, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0085", "placeName": "Trường Tiểu học Long Thạnh Mỹ", "centerLat": 10.8432346, "centerLon": 106.8268303, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0086", "placeName": "Công viên Lam Sơn", "centerLat": 10.7759655, "centerLon": 106.7025528, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0087", "placeName": "Cầu Nguyễn Văn Cừ", "centerLat": 10.7536489, "centerLon": 106.6877058, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0088", "placeName": "Trung tâm GD Nghề nghiệp - Giáo dục thường xuyên Quận 4", "centerLat": 10.7550974, "centerLon": 106.694496, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0089", "placeName": "Cầu Thị Nghè 2", "centerLat": 10.7874936, "centerLon": 106.7096326, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0090", "placeName": "Khách Sạn Saigon Sports 3", "centerLat": 10.7685951, "centerLon": 106.694409, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0091", "placeName": "Khách Sạn Compass Park View", "centerLat": 10.7723839, "centerLon": 106.6929389, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0092", "placeName": "Building 8", "centerLat": 10.7288896, "centerLon": 106.7263902, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0093", "placeName": "Trường Trung học cơ sở Minh Đức", "centerLat": 10.7663405, "centerLon": 106.6957688, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0094", "placeName": "Hotel Hưng Phú 3", "centerLat": 10.7529578, "centerLon": 106.6186216, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0095", "placeName": "Trường Trung học phổ thông Nguyễn An Ninh", "centerLat": 10.8752758, "centerLon": 106.7543973, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0096", "placeName": "Chợ Xóm Chiếu", "centerLat": 10.7635086, "centerLon": 106.7060968, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0097", "placeName": "Trường Tiểu học Ngô Quyền", "centerLat": 10.8035998, "centerLon": 106.592174, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0098", "placeName": "Trần Xuân Hòa", "centerLat": 10.7533202, "centerLon": 106.667226, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0099", "placeName": "Khách Sạn & Spa Alagon D'antique", "centerLat": 10.7718456, "centerLon": 106.6940841, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0100", "placeName": "Chợ Bình Chánh", "centerLat": 10.6656921, "centerLon": 106.5717637, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0101", "placeName": "Công viên Văn hóa Đầm Sen", "centerLat": 10.7643335, "centerLon": 106.6385329, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0102", "placeName": "Lô A", "centerLat": 10.7918039, "centerLon": 106.6215636, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0103", "placeName": "Khách Sạn Horizon", "centerLat": 10.763385, "centerLon": 106.6958906, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0104", "placeName": "Địa đạo Phú Thọ Hòa", "centerLat": 10.783678, "centerLon": 106.6309697, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0105", "placeName": "Khối D", "centerLat": 10.7551629, "centerLon": 106.5934405, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0106", "placeName": "Adora Hotel", "centerLat": 10.7745428, "centerLon": 106.6968579, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0107", "placeName": "Huyện Củ Chi", "centerLat": 11.038, "centerLon": 106.5095, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0108", "placeName": "Nhà máy Xử lý chất thải công nghiệp - nguy hại Mộc An Châu", "centerLat": 10.6719973, "centerLon": 106.6639177, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0109", "placeName": "Trung Học Cơ Sở Phú Hữu", "centerLat": 10.7817514, "centerLon": 106.7936805, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0110", "placeName": "Phân hiệu Học viện Tài chính tại Thành phố Hồ Chí Minh", "centerLat": 10.8489606, "centerLon": 106.7920989, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0111", "placeName": "Đông Hưng Thuận 31", "centerLat": 10.8368104, "centerLon": 106.6254368, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0112", "placeName": "Đường Liên Ấp 2-3-4", "centerLat": 10.837728, "centerLon": 106.5625365, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0113", "placeName": "C central hôtel de Tham bui vien walking street", "centerLat": 10.7676463, "centerLon": 106.6939116, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0114", "placeName": "Khách Sạn Trung Nam", "centerLat": 10.7489831, "centerLon": 106.6884727, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0115", "placeName": "Nghi ngho", "centerLat": 10.8777148, "centerLon": 106.7603215, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0116", "placeName": "Đường số 2A", "centerLat": 10.8875984, "centerLon": 106.8320399, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0117", "placeName": "Công viên Tầm Vu", "centerLat": 10.8166626, "centerLon": 106.7152866, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0118", "placeName": "Nhà lồng B", "centerLat": 10.70141, "centerLon": 106.6100964, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0119", "placeName": "Số 6", "centerLat": 10.7689695, "centerLon": 106.5625393, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0120", "placeName": "Chợ Phú Lâm", "centerLat": 10.7555562, "centerLon": 106.6314179, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0121", "placeName": "Khách Sạn Ramana", "centerLat": 10.787734, "centerLon": 106.6777247, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0122", "placeName": "Trần Văn Giàu", "centerLat": 10.7546114, "centerLon": 106.5899847, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0123", "placeName": "Chợ Phú Lạc", "centerLat": 10.6906895, "centerLon": 106.6537972, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0124", "placeName": "Võ Liêm Sơn", "centerLat": 10.7371234, "centerLon": 106.6755624, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0125", "placeName": "Nhà hát Bến Thành", "centerLat": 10.7840945, "centerLon": 106.700941, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0126", "placeName": "Tân Liêm", "centerLat": 10.6865834, "centerLon": 106.6438763, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0127", "placeName": "Đường Tổ 11-15", "centerLat": 10.6647687, "centerLon": 106.5623625, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0128", "placeName": "S1.02", "centerLat": 10.8375803, "centerLon": 106.8303298, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0129", "placeName": "Phan Tôn", "centerLat": 10.7899184, "centerLon": 106.6961409, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0130", "placeName": "Chợ Bình Thới", "centerLat": 10.7594191, "centerLon": 106.6425361, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0131", "placeName": "BS Mẫu Đơn", "centerLat": 10.8724302, "centerLon": 106.764772, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0132", "placeName": "Vincharm Spa", "centerLat": 10.7780045, "centerLon": 106.701891, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0133", "placeName": "Đường Trung Mỹ Tây 5B", "centerLat": 10.8643408, "centerLon": 106.6115273, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0134", "placeName": "Đường Trường Chinh", "centerLat": 10.8233705, "centerLon": 106.6298862, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0135", "placeName": "Đường Xóm Hố", "centerLat": 10.7041442, "centerLon": 106.5913911, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0136", "placeName": "Block 1A", "centerLat": 10.7294174, "centerLon": 106.7064955, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0137", "placeName": "Trường Mầm non Rạng đông 4", "centerLat": 10.7451244, "centerLon": 106.6459842, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0138", "placeName": "Khách Sạn Cherry", "centerLat": 10.7790247, "centerLon": 106.7050932, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0139", "placeName": "Nguyễn Thiện Thuật", "centerLat": 10.8054876, "centerLon": 106.6991824, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0140", "placeName": "Mssctv noi thai binh giay", "centerLat": 10.8774875, "centerLon": 106.7589029, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0141", "placeName": "Bệnh viện Đa Khoa Vạn Hạnh", "centerLat": 10.7713531, "centerLon": 106.670117, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0142", "placeName": "Đường D34", "centerLat": 10.694331, "centerLon": 106.6493746, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0143", "placeName": "Khách Sạn Hoàng Kim Vỹ", "centerLat": 10.825099, "centerLon": 106.5887477, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0144", "placeName": "Chợ Kiến Đức 2", "centerLat": 10.7288181, "centerLon": 106.6198563, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0145", "placeName": "Trung Tâm Bảo Vệ Sức Khoẻ Lao Động", "centerLat": 10.7905774, "centerLon": 106.6978689, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0146", "placeName": "Chợ Tân Quy", "centerLat": 10.7449265, "centerLon": 106.7067222, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0147", "placeName": "Tổng Công Ty 28", "centerLat": 10.8302067, "centerLon": 106.6764842, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0148", "placeName": "Nguyễn Trung Nguyệt", "centerLat": 10.7861879, "centerLon": 106.7713478, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0149", "placeName": "Cửa Hàng Sữa Dony", "centerLat": 10.8863298, "centerLon": 106.6478838, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0150", "placeName": "Phòng Khám Cao Bá Nhạ", "centerLat": 10.7629993, "centerLon": 106.6903313, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0151", "placeName": "Trường Mầm Non Tomoe House", "centerLat": 10.7789772, "centerLon": 106.6801958, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}
+{"id": "geom-0152", "placeName": "Bệnh viện Phước An", "centerLat": 10.7532099, "centerLon": 106.7000398, "shape": "SQUARE", "targetAreaM2": 5000, "label": "5000 m²"}
+{"id": "geom-0153", "placeName": "Chợ Ngã Ba Bầu", "centerLat": 10.8701553, "centerLon": 106.615238, "shape": "SQUARE", "targetAreaM2": 10000, "label": "1 ha"}
+{"id": "geom-0154", "placeName": "Quận 6", "centerLat": 10.7465, "centerLon": 106.6375, "shape": "SQUARE", "targetAreaM2": 25000, "label": "2.5 ha"}
+{"id": "geom-0155", "placeName": "Đường nội khu Riviera Point", "centerLat": 10.7328488, "centerLon": 106.7284638, "shape": "CIRCLE", "targetAreaM2": 10000, "label": "1 ha circle"}
+{"id": "geom-0156", "placeName": "Đường 119", "centerLat": 10.798084, "centerLon": 106.7945118, "shape": "CIRCLE", "targetAreaM2": 31416, "label": "r=100m circle"}
+{"id": "geom-0157", "placeName": "Dương Công Khi", "centerLat": 10.8948372, "centerLon": 106.5723512, "shape": "CIRCLE", "targetAreaM2": 282743, "label": "r=300m circle"}
+{"id": "geom-0158", "placeName": "Huỳnh Thị Ngạn", "centerLat": 10.8234122, "centerLon": 106.6000081, "shape": "RECTANGLE", "targetAreaM2": 60000, "label": "200m x 300m"}
+{"id": "geom-0159", "placeName": "Đường Nội khu Nam Thông 2A", "centerLat": 10.7167473, "centerLon": 106.7299423, "shape": "RECTANGLE", "targetAreaM2": 50000, "label": "5 ha rect"}

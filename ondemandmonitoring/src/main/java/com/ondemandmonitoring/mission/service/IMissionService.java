@@ -32,6 +32,11 @@ public interface IMissionService {
 
     MissionResponse createAdditionalMission(String orderId, MissionCreateRequest request);
 
+    /** Creates planning Missions from the service templates after an Order deposit is paid. */
+    List<MissionResponse> createMissionsFromTemplates(String orderId);
+
+    void ensureResultRevisionReworkDrafts(String caseId, boolean replaceTerminal);
+
     MissionResponse createResultRevisionReworkMission(String caseId,
             com.ondemandmonitoring.mission.dto.request.CreateResultRevisionReworkMissionRequest request);
 
@@ -40,7 +45,7 @@ public interface IMissionService {
 
     MissionResponse confirmMissionPlanning(String missionId);
 
-    /** Opens resource confirmation for every Mission of an Order after final payment. */
+    /** Opens resource confirmation after the Deposit and Mission payment allocations are ready. */
     List<MissionResponse> transitionToPendingConfirmation(String orderId);
 
     MissionResponse cancelMission(String missionId, String reason);
@@ -60,6 +65,8 @@ public interface IMissionService {
     MissionResponse replaceDevice(String missionId, String assignmentId, ReplaceDeviceRequest request);
 
     MissionResponse requestDeviceReplacement(String missionId, RequestDeviceReplacementRequest request);
+
+    MissionResponse cancelDeviceReplacementRequest(String missionId, String assignmentId);
 
     MissionResponse assignStaff(String missionId, AssignStaffRequest request);
 
@@ -154,33 +161,6 @@ public interface IMissionService {
 //    MissionResponse assignResources(String missionId, String deviceId, String staffId);
 
     /**
-     * Connects GCS app for the mission (Delegated to IGcsConnectionService).
-     *
-     * @param missionId Mission ID
-     * @return {@link MissionResponse} Updated mission DTO
-     */
-    MissionResponse connectGcs(String missionId);
-
-    /**
-     * Disconnects GCS session cleanly (Delegated to IGcsConnectionService).
-     *
-     * @param missionId        Mission ID
-     * @param disconnectReason Disconnect reason
-     * @return {@link MissionResponse} Updated mission DTO
-     */
-    MissionResponse disconnectGcs(String missionId, String disconnectReason);
-
-    /**
-     * Handles GCS session signal loss and triggers RTL (Delegated to
-     * IGcsConnectionService).
-     *
-     * @param missionId Mission ID
-     * @param reason    Cause of signal loss
-     * @return {@link MissionResponse} Updated mission DTO
-     */
-    MissionResponse handleGcsSessionLost(String missionId, String reason);
-
-    /**
      * Executes digital pre-device safety check before takeoff.
      * Passed -> Sets status to READY_TO_FLY.
      * Failed -> Logs battery/hardware diagnostics, creates maintenance ticket, and
@@ -218,6 +198,8 @@ public interface IMissionService {
      * @param missionId Mission ID
      * @return {@link MissionResponse} Mission set to RETURNING
      */
+    MissionResponse openCockpit(String missionId);
+
     MissionResponse markReturning(String missionId);
 
     /**
@@ -235,6 +217,8 @@ public interface IMissionService {
      * @return {@link MissionResponse} Mission set to COMPLETED
      */
     MissionResponse completeMission(String missionId);
+
+    MissionResponse completeMissionAfterSupplement(com.ondemandmonitoring.mission.domain.Mission child);
 
     /**
      * Marks mission as failed due to technical or environmental issues.
@@ -255,6 +239,10 @@ public interface IMissionService {
      * @return {@link MissionResponse} Updated mission DTO
      */
     MissionResponse updatePostFlightStatus(String missionId, DeviceStatus newDeviceStatus, String notes);
+
+    MissionResponse recordPostFlightInspection(String missionId, String deviceId, DeviceStatus newDeviceStatus,
+            String notes, java.util.Map<String, com.ondemandmonitoring.mission.enums.InspectionResult> results,
+            com.ondemandmonitoring.mission.dto.request.PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot);
 
     MissionResponse recordPostFlightInspection(
             String missionId,

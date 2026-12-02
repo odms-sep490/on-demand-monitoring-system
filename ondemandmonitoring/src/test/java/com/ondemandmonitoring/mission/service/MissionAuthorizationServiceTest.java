@@ -26,12 +26,19 @@ class MissionAuthorizationServiceTest {
     private final MissionStaffAssignmentRepository assignments = mock(MissionStaffAssignmentRepository.class);
     private final MissionRepository missions = mock(MissionRepository.class);
     private final AuthenticatedUserResolver resolver = mock(AuthenticatedUserResolver.class);
-    private final IMissionAuthorizationService policy = new MissionAuthorizationServiceImpl(assignments, missions, resolver, mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class), com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
+    private final com.ondemandmonitoring.mission.repository.MissionResultRepository results = mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class);
+    private final IMissionAuthorizationService policy = new MissionAuthorizationServiceImpl(assignments, missions, resolver, results, com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
     private User staff;
     private Mission mission;
 
     @BeforeEach
     void setup() {
+        var handoff = mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
+        when(handoff.editable(anyString())).thenReturn(true);
+        when(handoff.reviewable(anyString())).thenReturn(true);
+        when(handoff.submitted(anyString())).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "evidenceHandoff", handoff);
+
         staff = User.builder().role(Role.builder().code(RoleCode.STAFF).active(true).build()).isActive(true).build();
         staff.setId("staff-1");
         mission = new Mission();
@@ -43,6 +50,68 @@ class MissionAuthorizationServiceTest {
         when(resolver.getCurrentUser()).thenReturn(staff);
         when(resolver.getCurrentUserId()).thenReturn(staff.getId());
         when(missions.findById(mission.getId())).thenReturn(Optional.of(mission));
+    }
+
+    private java.util.ArrayList<MissionStaffAssignment> startCrew() {
+        var devices = mock(com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository.class);
+        var handovers = mock(com.ondemandmonitoring.mission.repository.ControlHandoverRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "deviceAssignments", devices);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "handovers", handovers);
+        var device = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        device.setDevice(new com.ondemandmonitoring.device.domain.Device());
+        device.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.READY_TO_FLY);
+        when(devices.findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc("mission-1", com.ondemandmonitoring.mission.enums.DeviceRole.MAIN))
+                .thenReturn(List.of(device));
+        when(handovers.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc("mission-1", "CONFIRMED"))
+                .thenReturn(Optional.of(new com.ondemandmonitoring.mission.domain.ControlHandover()));
+        var crew = new java.util.ArrayList<MissionStaffAssignment>();
+        for (var role : List.of(MissionStaffRole.PILOT, MissionStaffRole.OPERATOR, MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR)) {
+            crew.add(MissionStaffAssignment.builder().staff(staff).mission(mission).assignedRole(role)
+                    .responseStatus(MissionStaffAssignmentStatus.ACCEPTED).isCurrent(true).build());
+        }
+        when(assignments.findAllByMissionIdAndIsCurrentTrue("mission-1")).thenReturn(crew);
+        return crew;
+    }
+
+    @Test void inspectorCanStartWithFourAcceptedRolesWithoutTechnical() {
+        startCrew();
+        assertThat(policy.canStartMission("mission-1")).isTrue();
+        assertThat(policy.canStartMission("another-mission")).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MissionStaffRole.class, names = {"PILOT", "OPERATOR", "MAINTAINER", "INSPECTOR"})
+    void eachCoreRoleIsStillRequiredForStart(MissionStaffRole missing) {
+        var crew = startCrew(); crew.removeIf(entry -> entry.getAssignedRole() == missing);
+        assertThat(policy.canStartMission("mission-1")).isFalse();
+    }
+
+    @Test void startStillRequiresAllAssignedCrewAcceptanceAndCurrentInspector() {
+        var crew = startCrew(); crew.getFirst().setResponseStatus(MissionStaffAssignmentStatus.PENDING);
+        assertThat(policy.canStartMission("mission-1")).isFalse();
+        crew.getFirst().setResponseStatus(MissionStaffAssignmentStatus.ACCEPTED);
+        crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.INSPECTOR)
+                .forEach(entry -> entry.setReleasedAt(Instant.now()));
+        assertThat(policy.canStartMission("mission-1")).isFalse();
+    }
+
+    @Test void startStillRequiresReadyDeviceConfirmedHandoverAndReadyMission() {
+        startCrew();
+        var devices = (com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository)
+                org.springframework.test.util.ReflectionTestUtils.getField(policy, "deviceAssignments");
+        var handovers = (com.ondemandmonitoring.mission.repository.ControlHandoverRepository)
+                org.springframework.test.util.ReflectionTestUtils.getField(policy, "handovers");
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        assertThat(policy.canStartMission("mission-1")).isFalse();
+        mission.setStatus(MissionStatus.READY);
+        when(handovers.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc("mission-1", "CONFIRMED"))
+                .thenReturn(Optional.empty());
+        assertThat(policy.canStartMission("mission-1")).isFalse();
+        when(handovers.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc("mission-1", "CONFIRMED"))
+                .thenReturn(Optional.of(new com.ondemandmonitoring.mission.domain.ControlHandover()));
+        when(devices.findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc("mission-1", com.ondemandmonitoring.mission.enums.DeviceRole.MAIN))
+                .thenReturn(List.of());
+        assertThat(policy.canStartMission("mission-1")).isFalse();
     }
 
     @ParameterizedTest
@@ -165,6 +234,18 @@ class MissionAuthorizationServiceTest {
     }
 
     @Test
+    void staffCannotReadDraftMissionEvenWhenAlreadyAssigned() {
+        assign(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.PLANNING);
+        mission.setStatus(MissionStatus.PLANNING);
+        assertThat(policy.canViewMission("mission-1")).isFalse();
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
+        mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.DRAFT);
+        assertThat(policy.canViewMission("mission-1")).isFalse();
+        mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+        assertThat(policy.canViewMission("mission-1")).isTrue();
+    }
+
+    @Test
     void staffCannotQueryAnotherStaffsMissions() {
         assertThat(policy.canViewStaffMissions("staff-1")).isTrue();
         assertThat(policy.canViewStaffMissions("staff-2")).isFalse();
@@ -257,6 +338,52 @@ class MissionAuthorizationServiceTest {
     }
 
     @Test
+    void inspectorCanAssessImmediatelyAfterPostflightWithoutCrewHandoffButNotDuringCorrection() {
+        mission.setStatus(MissionStatus.IN_PROGRESS); mission.setActualEndAt(Instant.now());
+        assign(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
+        var submissions = mock(com.ondemandmonitoring.mission.repository.MissionEvidenceSubmissionRepository.class);
+        var corrections = mock(com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository.class);
+        var handoff = new com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy(submissions, corrections);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "evidenceHandoff", handoff);
+        assertThat(mission.getCompletedAt()).isNull();
+        assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
+        assertThat(policy.canRequestInspectionCorrection("mission-1")).isTrue();
+        assertThat(policy.canAccessMissionInspection("mission-1")).isTrue();
+        var correction = new com.ondemandmonitoring.mission.inspection.domain.InspectionCorrection();
+        correction.setStatus(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.OPEN);
+        when(corrections.findByMission_IdOrderByRequestedAtDescIdDesc("mission-1")).thenReturn(List.of(correction));
+        assertThat(policy.canAssessMonitoringChecklist("mission-1")).isFalse();
+        correction.setStatus(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.SUBMITTED);
+        assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RoleCode.class, names = {"STAFF", "MANAGER", "ADMIN"})
+    void acceptedInspectionKeepsQualityReadableButLocksEveryReviewer(RoleCode role) {
+        staff.setRole(Role.builder().code(role).active(true).build());
+        mission.setStatus(MissionStatus.COMPLETED);
+        mission.setActualEndAt(Instant.now()); mission.setCompletedAt(Instant.now());
+        var entry = assign(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
+        entry.setReleasedAt(Instant.now()); entry.setReleaseReason("MISSION_COMPLETE"); entry.setIsCurrent(false);
+        when(assignments.existsByMissionIdAndStaffId("mission-1", "staff-1")).thenReturn(true);
+        var result = new com.ondemandmonitoring.mission.domain.MissionResult();
+        result.setApprovalStatus(com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED);
+        result.setInspectorConfirmed(false);
+        when(results.findByMissionId("mission-1")).thenReturn(Optional.of(result));
+        assertThat(policy.canReviewImageQuality("mission-1")).isTrue();
+        result.setInspectorConfirmed(true);
+        assertThat(policy.canViewMissionMedia("mission-1")).isTrue();
+        assertThat(policy.canReviewImageQuality("mission-1")).isFalse();
+    }
+
+    @Test
+    void anUnrelatedStaffMemberCannotReadOrReviewImageQuality() {
+        mission.setStatus(MissionStatus.COMPLETED); mission.setActualEndAt(Instant.now());
+        assertThat(policy.canViewMissionMedia("mission-1")).isFalse();
+        assertThat(policy.canReviewImageQuality("mission-1")).isFalse();
+    }
+
+    @Test
     void inspectorReviewsAndSubmitsButNeverReportsOrUploadsWithoutReporterAssignment() {
         mission.setStatus(MissionStatus.IN_PROGRESS); mission.setActualEndAt(Instant.now());
         var entry = assign(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
@@ -326,4 +453,16 @@ class MissionAuthorizationServiceTest {
         operator.setReleaseReason("REPLACED");
         assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isFalse();
     }
+    @Test
+    void postflightClosesPilotControlWithoutRemovingInspectorAccess() {
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        assign(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.ACCEPTED);
+        assertThat(policy.canControlFlight("mission-1")).isTrue();
+        mission.setActualEndAt(Instant.now());
+        assertThat(policy.canControlFlight("mission-1")).isFalse();
+        assign(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
+        assertThat(policy.canAccessMissionInspection("mission-1")).isTrue();
+        assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
+    }
+
 }

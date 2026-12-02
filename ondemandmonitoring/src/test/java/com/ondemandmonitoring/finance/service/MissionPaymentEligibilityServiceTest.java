@@ -9,11 +9,7 @@ import com.ondemandmonitoring.device.enums.DeviceStatus;
 import com.ondemandmonitoring.finance.domain.Invoice;
 import com.ondemandmonitoring.finance.domain.Quote;
 import com.ondemandmonitoring.finance.enums.InvoiceStatus;
-import com.ondemandmonitoring.finance.enums.PaymentStatus;
-import com.ondemandmonitoring.finance.enums.PaymentType;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
-import com.ondemandmonitoring.finance.repository.InvoiceRepository;
-import com.ondemandmonitoring.finance.repository.PaymentRepository;
 import com.ondemandmonitoring.finance.service.impl.MissionPaymentEligibilityService;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
@@ -36,24 +32,29 @@ import com.ondemandmonitoring.user.domain.User;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class MissionPaymentEligibilityServiceTest {
-    InvoiceRepository invoices = mock(InvoiceRepository.class);
-    PaymentRepository payments = mock(PaymentRepository.class);
     MissionRepository missions = mock(MissionRepository.class);
     MissionStaffAssignmentRepository staff = mock(MissionStaffAssignmentRepository.class);
     MissionDeviceAssignmentRepository devices = mock(MissionDeviceAssignmentRepository.class);
     ResourceTimeLockRepository locks = mock(ResourceTimeLockRepository.class);
     MissionPaymentEligibilityService service = new MissionPaymentEligibilityService(
-            invoices, payments, missions, staff, devices, locks);
+            missions, staff, devices, locks);
     Invoice invoice;
     Mission mission;
     List<MissionStaffAssignment> crew;
     MissionDeviceAssignment mainDevice;
+
+    @Test void zeroDepositStillRequiresConfirmedContract() {
+        invoice.setContractRequired(true);
+        invoice.setDepositAmount(BigDecimal.ZERO);
+        assertThat(service.isDepositSatisfied(invoice)).isFalse();
+        invoice.setContractConfirmedAt(Instant.parse("2026-11-14T00:00:00Z"));
+        assertThat(service.isDepositSatisfied(invoice)).isTrue();
+    }
 
     @BeforeEach void setUp() {
         var order = new Order();
@@ -68,10 +69,10 @@ class MissionPaymentEligibilityServiceTest {
         invoice.setStatus(InvoiceStatus.PARTIALLY_PAID);
 
         mission = new Mission(); mission.setId("m1"); mission.setOrder(order);
-        mission.setStatus(MissionStatus.PENDING_PAYMENT);
+        mission.setStatus(MissionStatus.PLANNING);
         mission.setScheduledStartAt(Instant.parse("2026-11-10T02:00:00Z"));
         mission.setScheduledEndAt(Instant.parse("2026-11-10T04:00:00Z"));
-        crew = java.util.Arrays.stream(MissionStaffRole.values()).map(role -> {
+        crew = List.of(MissionStaffRole.PILOT, MissionStaffRole.OPERATOR, MissionStaffRole.MAINTAINER, MissionStaffRole.INSPECTOR).stream().map(role -> {
             User user = new User(); user.setId("staff-" + role.name()); user.setIsActive(true);
             return MissionStaffAssignment.builder().mission(mission).staff(user).assignedRole(role)
                     .responseStatus(MissionStaffAssignmentStatus.PENDING).isCurrent(true).build();
@@ -95,71 +96,36 @@ class MissionPaymentEligibilityServiceTest {
         assertThat(service.isDepositSatisfied(invoice)).isFalse();
     }
 
-    @Test void opensFinalPaymentOnlyAfterEveryMissionHasACompleteReservedAssignment() {
-        assertThat(service.isFinalPaymentEligible(invoice)).isTrue();
+    @Test void missionExecutionEligibilityRequiresDepositPlanAndReadyResourcesButNotFinalPaymentAllocation() {
+        assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
         verify(locks).findConflictingResourceIds(anySet(), eq("m1"), eq(mission.getScheduledStartAt()),
                 eq(mission.getScheduledEndAt()));
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
+        assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
     }
 
-    @Test void blocksFinalPaymentWhenCrewOrMainDeviceIsMissing() {
-        when(staff.findByMissionId("m1")).thenReturn(crew.subList(1, crew.size()));
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
-        when(staff.findByMissionId("m1")).thenReturn(crew);
-        when(devices.findByMissionId("m1")).thenReturn(List.of());
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
+    @Test void signedAndPaidIsNotEnoughForMissionExecutionWithoutConfirmation() {
+        invoice.setContractRequired(true);
+        invoice.setContractSubmittedAt(Instant.parse("2026-11-14T00:00:00Z"));
+        assertThat(invoice.isContractPaymentReady()).isFalse();
+        assertThat(service.isDepositSatisfied(invoice)).isFalse();
+        assertThat(service.isMissionExecutionEligible(invoice)).isFalse();
+        invoice.setContractConfirmedAt(Instant.parse("2026-11-14T01:00:00Z"));
+        assertThat(service.isDepositSatisfied(invoice)).isTrue();
+        assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
     }
 
-    @Test void blocksFinalPaymentWhenReservationIsMissingOrConflicting() {
-        when(locks.findByMissionId("m1")).thenReturn(List.of());
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
+    @Test void optionalTechnicalStaffStillRequiresItsOwnResourceLock() {
+        var extra = new User(); extra.setId("staff-TECHNICAL"); extra.setIsActive(true);
+        var expanded = new java.util.ArrayList<>(crew);
+        expanded.add(MissionStaffAssignment.builder().mission(mission).staff(extra)
+                .assignedRole(MissionStaffRole.TECHNICAL).responseStatus(MissionStaffAssignmentStatus.PENDING).isCurrent(true).build());
+        when(staff.findByMissionId("m1")).thenReturn(expanded);
+        assertThat(service.isMissionExecutionEligible(invoice)).isFalse();
         when(locks.findByMissionId("m1")).thenReturn(List.of(
                 lock("staff-PILOT"), lock("staff-OPERATOR"), lock("staff-MAINTAINER"),
-                lock("staff-INSPECTOR"), lock("device-1")));
-        when(locks.findConflictingResourceIds(anySet(), eq("m1"), any(), any())).thenReturn(Set.of("device-1"));
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
-    }
-
-    @Test void blocksFinalPaymentForIncompletePlanOrderOrDeposit() {
-        mission.setStatus(MissionStatus.PLANNING);
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
-        mission.setStatus(MissionStatus.PENDING_PAYMENT);
-        invoice.getOrder().setOrderStatus(OrderStatus.CANCELLED);
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
-        invoice.getOrder().setOrderStatus(OrderStatus.APPROVED);
-        invoice.setPaidAmount(new BigDecimal("200"));
-        assertThat(service.isFinalPaymentEligible(invoice)).isFalse();
-    }
-
-    @Test void confirmsActivationOnlyForFullyPaidInvoiceWithSuccessfulFinalPayment() {
-        invoice.setStatus(InvoiceStatus.PAID); invoice.setPaidAmount(invoice.getTotalAmount());
-        invoice.setRemainingAmount(BigDecimal.ZERO);
-        when(payments.existsByInvoiceIdAndPaymentTypeAndStatus("i1", PaymentType.FINAL_PAYMENT, PaymentStatus.SUCCESS))
-                .thenReturn(true);
-        assertThat(service.isFinalPaymentConfirmed(invoice)).isTrue();
-        when(payments.existsByInvoiceIdAndPaymentTypeAndStatus("i1", PaymentType.FINAL_PAYMENT, PaymentStatus.SUCCESS))
-                .thenReturn(false);
-        assertThat(service.isFinalPaymentConfirmed(invoice)).isFalse();
-    }
-
-    @Test void detectsAnActiveFinalPaymentForAnOrder() {
-        when(invoices.findByOrderId("o1")).thenReturn(Optional.of(invoice));
-        when(payments.findFirstByInvoiceIdAndPaymentTypeAndProviderAndStatusInOrderByCreatedAtDesc(
-                eq("i1"), eq(PaymentType.FINAL_PAYMENT), eq(com.ondemandmonitoring.finance.enums.PaymentProvider.VNPAY), anyList()))
-                .thenReturn(Optional.of(new com.ondemandmonitoring.finance.domain.Payment()));
-        assertThat(service.hasActiveFinalPayment("o1")).isTrue();
-    }
-
-    @Test void completedOrderRetainsOriginalPaymentConfirmationForRework() {
-        invoice.getOrder().setOrderStatus(OrderStatus.COMPLETED);
-        invoice.setStatus(InvoiceStatus.PAID);
-        invoice.setPaidAmount(invoice.getTotalAmount());
-        invoice.setRemainingAmount(BigDecimal.ZERO);
-        when(payments.existsByInvoiceIdAndPaymentTypeAndStatus("i1", PaymentType.FINAL_PAYMENT, PaymentStatus.SUCCESS))
-                .thenReturn(true);
-        assertThat(service.isOriginalFinalPaymentConfirmed(invoice)).isTrue();
-        assertThat(service.isFinalPaymentConfirmed(invoice)).isFalse();
-        invoice.getOrder().getExecutionPlan().setStatus(ExecutionPlanStatus.DRAFT);
-        assertThat(service.isOriginalFinalPaymentConfirmed(invoice)).isFalse();
+                lock("staff-INSPECTOR"), lock("staff-TECHNICAL"), lock("device-1")));
+        assertThat(service.isMissionExecutionEligible(invoice)).isTrue();
     }
 
     private ResourceTimeLock lock(String id) {

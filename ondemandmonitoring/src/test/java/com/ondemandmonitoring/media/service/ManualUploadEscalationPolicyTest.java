@@ -101,7 +101,7 @@ class ManualUploadEscalationPolicyTest {
                 missions, deviceAssignments, userResolver, authorization);
         manualTaskService = new ManualUploadTaskServiceImpl(manualTasks);
         service = new MediaUploadServiceImpl(missionAccess, devices, media, attempts, manualTasks,
-                manualTaskService, audit, storage, userResolver, missionLock, new MediaUploadPolicy());
+                manualTaskService, audit, storage, userResolver, missionLock, new MediaUploadPolicy(), mock(com.ondemandmonitoring.media.policy.MediaDossierUploadPolicy.class));
         ReflectionTestUtils.setField(service, "maxImageBytes", 25_000_000L);
         ReflectionTestUtils.setField(service, "maxVideoBytes", 1_000_000_000L);
 
@@ -317,7 +317,7 @@ class ManualUploadEscalationPolicyTest {
     private MediaValidationServiceImpl validationService() {
         return new MediaValidationServiceImpl(attempts, media, inbox, manualTasks, manualTaskService,
                 auditService, new MediaUploadPolicy(), storage,
-                new MediaObjectVerificationServiceImpl(storage), missionLock);
+                new MediaObjectVerificationServiceImpl(storage), missionLock, org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
     }
 
     /** An already-persisted FAILED automatic attempt row. */

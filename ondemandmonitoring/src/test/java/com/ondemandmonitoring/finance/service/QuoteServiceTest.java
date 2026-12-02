@@ -49,17 +49,18 @@ class QuoteServiceTest {
     ChecklistPricingAuditRepository pricingAudits = mock(ChecklistPricingAuditRepository.class);
     CommercialExpirationSettingsService expirationSettings = mock(CommercialExpirationSettingsService.class);
     IOrderReadinessService readiness = mock(IOrderReadinessService.class);
+    com.ondemandmonitoring.contract.service.QuoteContractPolicy quoteContracts = mock(com.ondemandmonitoring.contract.service.QuoteContractPolicy.class);
     QuoteService service;
     Order order;
 
     @BeforeEach void setUp() {
         service = new QuoteService(orders, items, mock(OrderChecklistItemMapper.class), quotes, invoices, missions,
                 executions, users, new PaymentProperties(new BigDecimal("0.30")), expirationSettings,
-                mock(com.ondemandmonitoring.finance.service.impl.FinalPaymentDeadlineService.class), paymentEligibility,
-                readiness, pricingEngine, pricingPolicies, pricingAudits, Clock.systemUTC());
+                readiness, pricingEngine, pricingPolicies, pricingAudits,
+                mock(org.springframework.context.ApplicationEventPublisher.class), Clock.systemUTC(), quoteContracts);
         when(expirationSettings.current()).thenReturn(new com.ondemandmonitoring.finance.dto.CommercialExpirationSettingsResponse(
-                48, 24, "system", java.time.Instant.EPOCH));
-        order = new Order(); order.setId("o1"); order.getFlightAreaReview().setLegalReviewStatus(com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REQUIRED); order.setOrderStatus(OrderStatus.PENDING);
+                48, 24, 24, "system", java.time.Instant.EPOCH));
+        order = new Order(); order.setId("o1"); var customer = new User(); customer.setId("customer"); order.setCustomer(customer); order.getFlightAreaReview().setLegalReviewStatus(com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REQUIRED); order.setOrderStatus(OrderStatus.PENDING);
         var catalog = new com.ondemandmonitoring.service.domain.Service(); catalog.setName("Building inspection");
         order.setService(catalog);
         when(orders.findByIdForUpdate("o1")).thenReturn(Optional.of(order));
@@ -77,13 +78,104 @@ class QuoteServiceTest {
     }
 
     @Test void includedDuplicateAndRejectedItemsContributeZero() {
-        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(
-                item("included", ChecklistReviewStatus.INCLUDED), item("duplicate", ChecklistReviewStatus.DUPLICATE),
-                item("rejected", ChecklistReviewStatus.REJECTED)));
+        var original = item("included", ChecklistReviewStatus.INCLUDED);
+        var duplicate = item("duplicate", ChecklistReviewStatus.DUPLICATE); duplicate.setDuplicateOfItem(original);
+        var rejected = item("rejected", ChecklistReviewStatus.REJECTED); rejected.setManagerNote("Outside scope");
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(original, duplicate, rejected));
         var result = service.saveDraft("o1", request("5000000", "200000", "0", Map.of()));
+        assertThat(result.checklistGuidanceSnapshot().reviews()).hasSize(2);
+        duplicate.setDuplicateOfItem(null); rejected.setManagerNote("Changed later");
+        assertThat(result.checklistGuidanceSnapshot().reviews()).filteredOn(r -> r.status() == ChecklistReviewStatus.DUPLICATE)
+                .singleElement().satisfies(r -> assertThat(r.duplicateOfItemId()).isEqualTo("included"));
+        assertThat(result.checklistGuidanceSnapshot().reviews()).filteredOn(r -> r.status() == ChecklistReviewStatus.REJECTED)
+                .singleElement().satisfies(r -> assertThat(r.managerNote()).isEqualTo("Outside scope"));
         assertThat(result.additionalAmount()).isEqualByComparingTo("0");
         assertThat(result.totalAmount()).isEqualByComparingTo("5000000");
         assertThat(result.items()).allMatch(line -> line.type() == QuoteItemType.PACKAGE);
+    }
+
+    @Test void rejectedChecklistItemsRemainExcludedWhenQuotingAcceptedCustomWork() {
+        var accepted = item("accepted", ChecklistReviewStatus.ADDITIONAL);
+        accepted.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        accepted.setManagerQuoteRequired(true);
+        accepted.setManagerQuotedPrice(new BigDecimal("1000000"));
+        var rejected = item("rejected", ChecklistReviewStatus.REJECTED);
+        rejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        rejected.setManagerQuoteRequired(true);
+        rejected.setManagerNote("Outside the supported service scope");
+        var alsoRejected = item("also-rejected", ChecklistReviewStatus.REJECTED);
+        alsoRejected.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        alsoRejected.setManagerQuoteRequired(true);
+        alsoRejected.setManagerNote("Outside the approved order scope");
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(accepted, rejected, alsoRejected));
+        when(pricingEngine.calculate(eq(order), anyList())).thenReturn(breakdown("6000000", List.of(
+                new PricingBreakdownItem(PricingCategory.PACKAGE, "Building inspection", BigDecimal.ONE,
+                        new BigDecimal("5000000"), new BigDecimal("5000000")),
+                new PricingBreakdownItem(PricingCategory.RESOURCE, "Accepted custom work", BigDecimal.ONE,
+                        new BigDecimal("1000000"), new BigDecimal("1000000"), "accepted"))));
+
+        var result = service.saveDraft("o1", request("5000000", "0", "0", Map.of()));
+        assertThat(result.totalAmount()).isEqualByComparingTo("6000000");
+        assertThat(result.checklistGuidanceSnapshot().reviews()).hasSize(2);
+        assertThat(result.items()).noneMatch(line -> "rejected".equals(line.orderChecklistItemId())
+                || "also-rejected".equals(line.orderChecklistItemId()));
+        assertThat(rejected.getManagerQuotedPrice()).isNull();
+        assertThat(alsoRejected.getManagerQuotedPrice()).isNull();
+    }
+
+    @Test void unreviewedCustomerChecklistStillBlocksDraftCreation() {
+        var pending = item("pending", ChecklistReviewStatus.PENDING);
+        pending.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(pending));
+
+        assertThatThrownBy(() -> service.saveDraft("o1", request("5000000", "0", "0", Map.of())))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID));
+        verify(quotes, never()).saveAndFlush(any());
+    }
+
+    @Test void rejectingPreviouslyPricedChecklistClearsItsOldPriceButKeepsReason() {
+        order.setChecklistRevision(1);
+        var item = item("custom", ChecklistReviewStatus.ADDITIONAL);
+        item.setChecklistRevision(1);
+        item.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        item.setManagerQuoteRequired(true);
+        item.setManagerQuotedPrice(new BigDecimal("450000"));
+        item.setSystemCalculatedPrice(new BigDecimal("400000"));
+        item.setManagerPriceAdjustmentReason("Prior quote adjustment");
+        item.setManagerApprovedAmount(new BigDecimal("450000"));
+        item.setFinalAmount(new BigDecimal("450000"));
+        item.setPriceDifferenceAmount(new BigDecimal("50000"));
+        item.setPriceDifferencePercent(new BigDecimal("12.5"));
+        when(items.findByIdAndOrderId("custom", "o1")).thenReturn(Optional.of(item));
+        when(quotes.findHistory("o1")).thenReturn(List.of());
+        when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("o1")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.reviewChecklist("o1", "custom",
+                new com.ondemandmonitoring.finance.dto.ChecklistReviewRequest(
+                        ChecklistReviewStatus.REJECTED, "  ", 1L)))
+                .isInstanceOfSatisfying(ApiException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID));
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.ADDITIONAL);
+        assertThat(item.getManagerQuotedPrice()).isEqualByComparingTo("450000");
+
+        service.reviewChecklist("o1", "custom", new com.ondemandmonitoring.finance.dto.ChecklistReviewRequest(
+                ChecklistReviewStatus.REJECTED, "Outside the supported service scope", 1L));
+
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.REJECTED);
+        assertThat(item.getManagerNote()).isEqualTo("Outside the supported service scope");
+        assertThat(item.getPricingStatus()).isEqualTo(ChecklistPricingStatus.REJECTED);
+        assertThat(item.getManagerQuotedPrice()).isNull();
+        assertThat(item.getSystemCalculatedPrice()).isNull();
+        assertThat(item.getManagerPriceAdjustmentReason()).isNull();
+        assertThat(item.getManagerApprovedAmount()).isZero();
+        assertThat(item.getFinalAmount()).isZero();
+        assertThat(item.getPriceDifferenceAmount()).isNull();
+        assertThat(item.getPriceDifferencePercent()).isNull();
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(order.getRequestedUpdateScope()).isNull();
+        assertThat(order.getRejectReason()).isNull();
+        assertThat(order.getReviewAt()).isNull();
     }
 
     @Test void draftStoresAnImmutableGuidanceSnapshotAndAllowsIncompleteGuidance() {
@@ -141,7 +233,7 @@ class QuoteServiceTest {
         assertThat(result.totalAmount()).isEqualByComparingTo("6500000");
     }
 
-    @Test void anItemCannotBeMarkedDownPastTheLimitEvenWhenTheWholeOrderStaysWithinIt() {
+    @Test void anOutOfRangeChecklistPriceNeedsAReasonAndIsAllowedWithOne() {
         var custom = item("custom", ChecklistReviewStatus.ADDITIONAL); custom.setManagerQuoteRequired(true);
         when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(custom));
         when(pricingEngine.calculate(eq(order), anyList())).thenReturn(new PricingBreakdown("p1", 1, "VND", new BigDecimal("1000000"), false, true,
@@ -149,18 +241,33 @@ class QuoteServiceTest {
                                 new BigDecimal("700000"), new BigDecimal("700000")),
                         new PricingBreakdownItem(PricingCategory.RESOURCE, "Custom", BigDecimal.ONE,
                                 new BigDecimal("300000"), new BigDecimal("300000"), "custom"))));
-        // 300000 -> 150000 is -50% on the item but only -15% on the order, which the order-level guard alone would let through.
-        var request = new QuoteDraftRequest(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, null, Map.of("custom", new BigDecimal("150000")),
-                "Manager lowered this price a lot", PricingAdjustmentType.CORRECTION, null, null);
-        assertThatThrownBy(() -> service.saveDraft("o1", request))
+        // 300000 -> 150000 is outside the suggested item range, so the Manager must explain the override.
+        var withoutReason = new QuoteDraftRequest(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, null,
+                Map.of("custom", new BigDecimal("150499")), null, PricingAdjustmentType.CORRECTION,
+                null, null, null, null);
+        assertThatThrownBy(() -> service.saveDraft("o1", withoutReason))
                 .isInstanceOfSatisfying(ApiException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PRICING_OVERRIDE_EXCEEDS_LIMIT));
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.PRICING_ADJUSTMENT_REASON_REQUIRED));
         assertThat(custom.getManagerQuotedPrice()).isNull();
+
+        String reason = "Customer requested a reduced inspection scope";
+        var withReason = new QuoteDraftRequest(BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ZERO, null,
+                Map.of("custom", new BigDecimal("150499")), null, PricingAdjustmentType.CORRECTION,
+                null, null, null, Map.of("custom", reason));
+        var result = service.saveDraft("o1", withReason);
+
+        assertThat(custom.getManagerQuotedPrice()).isEqualByComparingTo("150000");
+        assertThat(custom.getManagerPriceAdjustmentReason()).isEqualTo(reason);
+        assertThat(result.totalAmount()).isEqualByComparingTo("850000");
     }
 
-    @Test void managerPriceIsAppliedOnlyToChecklistsThePolicyCouldNotPrice() {
+    @Test void managerPriceIsAppliedToCustomWorkButNeverOverridesANewBaseChecklist() {
         var custom = item("custom", ChecklistReviewStatus.ADDITIONAL); custom.setManagerQuoteRequired(true);
-        var catalog = item("catalog", ChecklistReviewStatus.INCLUDED);
+        var catalog = item("catalog", ChecklistReviewStatus.ADDITIONAL);
+        var sourceChecklist = new com.ondemandmonitoring.checklist.domain.ChecklistDefinition();
+        sourceChecklist.setId("catalog-definition");
+        catalog.setSourceChecklist(sourceChecklist);
+        catalog.setPricingSnapshotVersion(2);
         when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(custom, catalog));
         when(pricingEngine.calculate(eq(order), anyList())).thenReturn(breakdown("5030000", List.of(
                 new PricingBreakdownItem(PricingCategory.PACKAGE, "Package", BigDecimal.ONE,
@@ -175,7 +282,30 @@ class QuoteServiceTest {
         assertThat(custom.getFinalAmount()).isEqualByComparingTo("36000");
         assertThat(custom.getPriceDifferenceAmount()).isEqualByComparingTo("6000");
         assertThat(custom.getPriceDifferencePercent()).isEqualByComparingTo("20");
-        assertThat(catalog.getManagerQuotedPrice()).as("a policy-priced checklist can never be overwritten by a client").isNull();
+        assertThat(catalog.getManagerQuotedPrice()).as("Base Checklist prices come only from the system calculation").isNull();
+    }
+
+    @Test void aNewAdditionalBaseChecklistQuoteUsesItsSystemPriceWithoutAPricingPolicy() {
+        var catalog = item("catalog", ChecklistReviewStatus.ADDITIONAL);
+        catalog.setSourceType(OrderChecklistSourceType.CUSTOMER_SELECTED);
+        catalog.setPricingSnapshotVersion(2);
+        catalog.setManagerQuoteRequired(false);
+        var sourceChecklist = new com.ondemandmonitoring.checklist.domain.ChecklistDefinition();
+        sourceChecklist.setId("catalog-definition");
+        catalog.setSourceChecklist(sourceChecklist);
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(catalog));
+        when(pricingEngine.calculate(eq(order), anyList())).thenReturn(new PricingBreakdown(null, 0, "VND",
+                new BigDecimal("450000"), false, true, List.of(new PricingBreakdownItem(
+                        PricingCategory.CHECKLIST, "Roof · 300000 × (150 / 100) = 450000 VND",
+                        BigDecimal.ONE, new BigDecimal("300000"), new BigDecimal("450000"), "catalog"))));
+
+        var result = service.saveDraft("o1", new QuoteDraftRequest(new BigDecimal("450000"), BigDecimal.ZERO,
+                BigDecimal.ZERO, null, Map.of("catalog", new BigDecimal("999999")), null,
+                PricingAdjustmentType.CORRECTION, null));
+
+        assertThat(result.systemCalculatedAmount()).isEqualByComparingTo("450000");
+        assertThat(result.totalAmount()).isEqualByComparingTo("450000");
+        assertThat(catalog.getManagerQuotedPrice()).isNull();
     }
 
     @Test void approvalWritesAnAuditWithServerCalculatedDifferenceAndAction() {
@@ -391,16 +521,19 @@ class QuoteServiceTest {
         when(quotes.findByIdForUpdate("q1")).thenReturn(Optional.of(quote));
         when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1", List.of(QuoteStatus.APPROVED)))
                 .thenReturn(Optional.of(quote));
-        when(invoices.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(invoices.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
         when(missions.findIdsByOrderIdOrderById("o1")).thenReturn(List.of());
 
         var result = service.accept("o1", "q1");
 
+        verify(quoteContracts).requirePrepared(quote);
+        verify(quoteContracts).attachInvoice(argThat(i -> i.getQuote() == quote));
         assertThat(result.depositAmount()).isEqualByComparingTo("2550000");
         assertThat(result.remainingAmount()).isEqualByComparingTo("8500000");
         assertThat(quote.getStatus()).isEqualTo(QuoteStatus.ACCEPTED_BY_CUSTOMER);
-        assertThat(result.depositExpiresAt()).isAfter(quote.getAcceptedAt());
-        assertThat(result.depositExpiresAt()).isEqualTo(quote.getAcceptedAt().plus(java.time.Duration.ofHours(12)));
+        assertThat(result.depositExpiresAt()).isNull();
+        assertThat(result.contractRequired()).isTrue();
+        assertThat(result.contractConfirmedAt()).isNull();
         verify(missions, never()).save(any());
         verifyNoInteractions(executions);
     }
@@ -428,8 +561,44 @@ class QuoteServiceTest {
     }
 
     private OrderChecklistItem item(String id, ChecklistReviewStatus status) {
-        OrderChecklistItem item = new OrderChecklistItem(); item.setId(id); item.setContent(id); item.setReviewStatus(status); return item;
+        OrderChecklistItem item = new OrderChecklistItem(); item.setId(id); item.setContent(id); item.setOrder(order); item.setReviewStatus(status); return item;
     }
+    @Test void editingAQuoteWithPreparedDocumentCreatesANewVersionAndPreservesTheOriginal() {
+        Quote previous=new Quote();previous.setId("old");previous.setOrder(order);previous.setStatus(QuoteStatus.DRAFT);
+        previous.setQuoteVersion(1);previous.setChecklistRevision(1);previous.setPricingRevision(1);
+        previous.setTotalAmount(new BigDecimal("123"));
+        when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1", List.of(QuoteStatus.DRAFT, QuoteStatus.PENDING_REVIEW, QuoteStatus.APPROVED))).thenReturn(Optional.of(previous));
+        when(quoteContracts.hasDocument("old")).thenReturn(true);
+        when(quotes.countByOrderId("o1")).thenReturn(1);
+        var result=service.saveDraft("o1",request("5000000","0","0",Map.of()));
+        assertThat(previous.getStatus()).isEqualTo(QuoteStatus.SUPERSEDED);
+        assertThat(previous.getTotalAmount()).isEqualByComparingTo("123");
+        assertThat(result.version()).isEqualTo(2);
+        assertThat(result.status()).isEqualTo(QuoteStatus.DRAFT);
+    }
+
+    @Test void customerCannotAcceptQuoteWithoutItsPreparedPdf() {
+        order.setOrderStatus(OrderStatus.APPROVED);
+        when(users.getCurrentUser()).thenReturn(order.getCustomer());
+        Quote quote=new Quote();quote.setId("q1");quote.setOrder(order);quote.setQuoteVersion(1);quote.setStatus(QuoteStatus.APPROVED);
+        when(quotes.findByIdForUpdate("q1")).thenReturn(Optional.of(quote));
+        when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1",List.of(QuoteStatus.APPROVED))).thenReturn(Optional.of(quote));
+        doThrow(new ApiException(ErrorCode.CONTRACT_NOT_FOUND)).when(quoteContracts).requirePrepared(quote);
+        assertThatThrownBy(()->service.accept("o1","q1")).isInstanceOf(ApiException.class)
+          .extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_NOT_FOUND);
+        assertThat(quote.getStatus()).isEqualTo(QuoteStatus.APPROVED);
+        verify(invoices,never()).saveAndFlush(any());
+    }
+
+    @Test void managerCannotSendQuoteWithoutItsPreparedPdf() {
+        Quote quote=new Quote();quote.setId("q1");quote.setOrder(order);quote.setQuoteVersion(1);quote.setChecklistRevision(1);quote.setStatus(QuoteStatus.DRAFT);
+        when(quotes.findByIdForUpdate("q1")).thenReturn(Optional.of(quote));
+        doThrow(new ApiException(ErrorCode.CONTRACT_NOT_FOUND)).when(quoteContracts).requirePrepared(quote);
+        assertThatThrownBy(()->service.approve("o1","q1")).isInstanceOf(ApiException.class)
+          .extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_NOT_FOUND);
+        assertThat(quote.getStatus()).isEqualTo(QuoteStatus.DRAFT);
+    }
+
     private QuoteDraftRequest request(String pack, String discount, String adjustment, Map<String, BigDecimal> prices) {
         return new QuoteDraftRequest(new BigDecimal(pack), new BigDecimal(discount), new BigDecimal(adjustment), null, prices);
     }

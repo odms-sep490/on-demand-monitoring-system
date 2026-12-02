@@ -64,7 +64,7 @@ public class OrderChecklistEditPolicy {
         }
         if (status == OrderStatus.NEEDS_INFO) {
             String scope = order.getRequestedUpdateScope();
-            if (scope != null && !scope.isBlank()) {
+            if (scope != null && !scope.isBlank() && !"CHECKLIST".equals(scope)) {
                 return EditCapability.blocked("NEEDS_INFO_SCOPE_RESTRICTED", ErrorCode.ORDER_CHECKLIST_EDIT_LOCKED);
             }
         }

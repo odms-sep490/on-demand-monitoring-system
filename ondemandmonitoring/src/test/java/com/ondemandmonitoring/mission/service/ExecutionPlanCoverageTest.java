@@ -25,6 +25,15 @@ class ExecutionPlanCoverageTest {
         a.setOrderChecklistItemId(id); a.setOrderChecklistItem(items.stream().filter(i->i.getId().equals(id)).findFirst().orElseThrow()); return a;
     }
     List<MissionChecklistAssignment> all() { return List.of(assign(first,"A"),assign(first,"C"),assign(first,"E"),assign(second,"B"),assign(second,"D"),assign(second,"E")); }
+    @Test void excludedRequestsAreNotMissingWorkButFreeAcceptedWorkStillIs() {
+        items.get(0).setReviewStatus(com.ondemandmonitoring.order.enums.ChecklistReviewStatus.DUPLICATE);
+        items.get(1).setReviewStatus(com.ondemandmonitoring.order.enums.ChecklistReviewStatus.REJECTED);
+        items.get(2).setReviewStatus(com.ondemandmonitoring.order.enums.ChecklistReviewStatus.ADDITIONAL);
+        items.get(2).setFinalAmount(java.math.BigDecimal.ZERO);
+        var c = service.evaluate(items, List.of(first), List.of(assign(first,"C"),assign(first,"D"),assign(first,"E")));
+        assertEquals(3, c.total()); assertTrue(c.coverageReady());
+        assertThrows(ApiException.class, () -> service.evaluate(items,List.of(first),List.of(assign(first,"A"))));
+    }
     @Test void repeatedCoverageIsValid() {
         var c=service.evaluate(items,List.of(first,second),all());
         assertTrue(c.coverageReady()); assertEquals(5,c.covered()); assertEquals(1,c.repeated());

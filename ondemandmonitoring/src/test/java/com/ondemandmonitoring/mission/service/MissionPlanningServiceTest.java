@@ -6,7 +6,9 @@ import com.ondemandmonitoring.mission.enums.*;
 import com.ondemandmonitoring.mission.mapper.MissionMapper;
 import com.ondemandmonitoring.mission.repository.*;
 import com.ondemandmonitoring.mission.service.impl.*;
-import com.ondemandmonitoring.finance.service.IFinalPaymentNotificationService;
+import com.ondemandmonitoring.finance.domain.Invoice;
+import com.ondemandmonitoring.finance.repository.InvoiceRepository;
+import com.ondemandmonitoring.finance.service.IMissionPaymentEligibilityService;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.domain.OrderChecklistItem;
 import com.ondemandmonitoring.order.enums.*;
@@ -31,8 +33,10 @@ class MissionPlanningServiceTest {
     @org.mockito.Mock UserScheduleRepository schedules;
     @org.mockito.Mock IResourceReservationService resources;
     @org.mockito.Mock IMissionChecklistMaterializationService materializer;
-    @org.mockito.Mock IFinalPaymentNotificationService finalPaymentNotifications;
     @org.mockito.Mock MissionMapper mapper;
+    @org.mockito.Mock InvoiceRepository invoices;
+    @org.mockito.Mock IMissionPaymentEligibilityService paymentEligibility;
+    @org.mockito.Mock com.ondemandmonitoring.user.service.AuthenticatedUserResolver actor;
     @org.mockito.InjectMocks MissionService service;
     AutoCloseable mocks;
     Order order;
@@ -44,8 +48,8 @@ class MissionPlanningServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionChecklistAssignmentRepository", assignments);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionChecklistExecutionRepository", executions);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "orderChecklistItemRepository", items);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "checklistMaterializationService", materializer);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "finalPaymentNotifications", finalPaymentNotifications);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "missionPlanningActivationService",
+                new MissionPlanningActivationService(materializer, staff, devices, java.time.Clock.systemUTC()));
         order = new Order(); order.setId("o"); order.setOrderStatus(OrderStatus.APPROVED);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED); order.getExecutionPlan().setRevision(5);
         mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.PLANNING);
@@ -64,6 +68,8 @@ class MissionPlanningServiceTest {
         when(missions.findOrderIdByMissionId("m")).thenReturn(Optional.of("o"));
         when(orders.findById("o")).thenReturn(Optional.of(order));
         when(orders.findByIdForUpdate("o")).thenReturn(Optional.of(order));
+        when(invoices.findByOrderId("o")).thenReturn(Optional.of(new Invoice()));
+        when(paymentEligibility.isDepositSatisfied(any())).thenReturn(true);
         when(missions.findById("m")).thenReturn(Optional.of(mission));
         when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("o")).thenReturn(List.of(mission));
         when(assignments.findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc("m")).thenReturn(List.of(assignment));
@@ -78,13 +84,12 @@ class MissionPlanningServiceTest {
     }
 
     @Test void confirmsAdditionalMissionWithoutChangingExistingRuntimeMissions() {
-        var sibling = new Mission(); sibling.setId("sibling"); sibling.setOrder(order); sibling.setStatus(MissionStatus.IN_FLIGHT);
+        var sibling = new Mission(); sibling.setId("sibling"); sibling.setOrder(order); sibling.setStatus(MissionStatus.IN_PROGRESS);
         when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("o")).thenReturn(List.of(mission, sibling));
         service.confirmMissionPlanning("m");
         verify(materializer).materialize(mission);
-        verify(finalPaymentNotifications).notifyIfEligible("o");
-        assertEquals(MissionStatus.PENDING_PAYMENT, mission.getStatus());
-        assertEquals(MissionStatus.IN_FLIGHT, sibling.getStatus());
+        assertEquals(MissionStatus.PENDING_CONFIRMATION, mission.getStatus());
+        assertEquals(MissionStatus.IN_PROGRESS, sibling.getStatus());
         assertEquals(ExecutionPlanStatus.FINALIZED, order.getExecutionPlan().getStatus());
         assertEquals(6, order.getExecutionPlan().getRevision());
     }
@@ -108,33 +113,36 @@ class MissionPlanningServiceTest {
         verifyNoInteractions(materializer);
     }
 
-    @Test void deletingDraftCleansChildrenAndUnassignsChecklistBeforeDeletingParent() {
+    @Test void cancellingDraftReleasesResourcesButPreservesAuditedHistory() {
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.DRAFT);
+        when(actor.getCurrentUserId()).thenReturn("manager");
         when(staff.findByMissionId("m")).thenReturn(List.of());
         when(devices.findByMissionId("m")).thenReturn(List.of());
-        when(assignments.findByMissionId("m")).thenReturn(List.of(assignment));
+        when(assignments.findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc("m")).thenReturn(List.of(assignment));
         var missionSchedule = UserSchedule.builder().scheduleType(UserScheduleType.MISSION).build();
         var leave = UserSchedule.builder().scheduleType(UserScheduleType.LEAVE).build();
         when(schedules.findByReferenceId("m")).thenReturn(List.of(missionSchedule, leave));
-        service.deleteDraftMission("m");
+        service.cancelDraftMission("m");
         assertEquals(ChecklistAssignmentStatus.UNASSIGNED, assignment.getOrderChecklistItem().getAssignmentStatus());
         assertEquals(6, order.getExecutionPlan().getRevision());
-        var sequence = inOrder(resources, assignments, schedules, locks, staff, devices, missions);
-        verifyNoInteractions(resources);
-        sequence.verify(assignments).deleteAll(List.of(assignment));
-        sequence.verify(schedules).deleteAll(List.of(missionSchedule));
-        sequence.verify(locks).deleteAll(List.of());
-        sequence.verify(staff).deleteAll(List.of()); sequence.verify(devices).deleteAll(List.of());
-        sequence.verify(missions).delete(mission);
+        assertEquals(MissionStatus.CANCELLED, mission.getStatus());
+        assertNotNull(mission.getCancellationAt());
+        assertNotNull(assignment.getRemovedAt());
+        assertEquals("manager", assignment.getRemovedBy());
+        assertEquals(com.ondemandmonitoring.userschedule.enums.UserScheduleStatus.CANCELLED,missionSchedule.getStatus());
+        verify(resources).release("m","MISSION_CANCELLED");
+        verify(schedules).saveAll(List.of(missionSchedule));
+        verify(assignments,never()).deleteAll(any());
+        verify(missions,never()).delete(any(Mission.class));
     }
 
     @Test void cannotDeleteFinalizedOrExecutedMission() {
-        error(ErrorCode.EXECUTION_PLAN_NOT_DRAFT, () -> service.deleteDraftMission("m"));
-        order.getExecutionPlan().setStatus(ExecutionPlanStatus.DRAFT); mission.setStatus(MissionStatus.IN_FLIGHT);
-        error(ErrorCode.MISSION_STATUS_INVALID, () -> service.deleteDraftMission("m"));
+        error(ErrorCode.EXECUTION_PLAN_NOT_DRAFT, () -> service.cancelDraftMission("m"));
+        order.getExecutionPlan().setStatus(ExecutionPlanStatus.DRAFT); mission.setStatus(MissionStatus.IN_PROGRESS);
+        error(ErrorCode.MISSION_STATUS_INVALID, () -> service.cancelDraftMission("m"));
         mission.setStatus(MissionStatus.PLANNING);
         when(executions.findOrderedByMissionId("m")).thenReturn(List.of(new MissionChecklistExecution()));
-        error(ErrorCode.MISSION_STATUS_INVALID, () -> service.deleteDraftMission("m"));
+        error(ErrorCode.MISSION_STATUS_INVALID, () -> service.cancelDraftMission("m"));
         verify(missions, never()).delete(any(Mission.class)); verifyNoInteractions(resources);
     }
 }

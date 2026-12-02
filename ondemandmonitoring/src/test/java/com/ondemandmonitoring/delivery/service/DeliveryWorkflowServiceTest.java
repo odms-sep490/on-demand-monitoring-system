@@ -26,6 +26,7 @@ import com.ondemandmonitoring.finance.domain.Quote;
 import com.ondemandmonitoring.finance.enums.InvoiceStatus;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
 import com.ondemandmonitoring.finance.repository.InvoiceRepository;
+import com.ondemandmonitoring.finance.service.impl.MissionPaymentMilestoneService;
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
@@ -57,6 +58,7 @@ class DeliveryWorkflowServiceTest {
     MissionRepository missions = mock(MissionRepository.class);
     MissionResultRepository missionResults = mock(MissionResultRepository.class);
     InvoiceRepository invoices = mock(InvoiceRepository.class);
+    MissionPaymentMilestoneService paymentMilestones = mock(MissionPaymentMilestoneService.class);
     MediaAssetRepository media = mock(MediaAssetRepository.class);
     AuthenticatedUserResolver users = mock(AuthenticatedUserResolver.class);
     com.ondemandmonitoring.order.service.IOrderExecutionCompletionPolicy completion = mock(com.ondemandmonitoring.order.service.IOrderExecutionCompletionPolicy.class);
@@ -70,7 +72,7 @@ class DeliveryWorkflowServiceTest {
     ResultRevisionCaseRepository revisionCases = mock(ResultRevisionCaseRepository.class);
     ResultRevisionCaseItemRepository revisionCaseItems = mock(ResultRevisionCaseItemRepository.class);
     DeliveryWorkflowServiceImpl service = new DeliveryWorkflowServiceImpl(
-            deliveries, orders, missions, missionResults, invoices, media,
+            deliveries, orders, missions, missionResults, invoices, paymentMilestones, media,
             mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
             new com.ondemandmonitoring.media.service.impl.ResultRetentionAccessServiceImpl(media, java.time.Clock.systemUTC()),
             users, completion, reviewPublisher, reviewRounds, roundEvidence, roundItems, missionEvidence,
@@ -78,17 +80,23 @@ class DeliveryWorkflowServiceTest {
     User customer; Order order; Mission mission; Invoice invoice; OrderDelivery delivery;
 
     @BeforeEach void setUp() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "missionScope",
+                mock(com.ondemandmonitoring.delivery.service.impl.DeliveryMissionScope.class));
         customer = user("customer", RoleCode.CUSTOMER);
         order = new Order(); order.setId("order"); order.setCustomer(customer); order.setOrderStatus(OrderStatus.IN_PROGRESS);
         order.setDataRetentionDays(90);
         mission = new Mission(); mission.setId("mission"); mission.setOrder(order); mission.setStatus(MissionStatus.COMPLETED);
         Quote quote = new Quote(); quote.setStatus(QuoteStatus.ACCEPTED_BY_CUSTOMER);
         invoice = new Invoice(); invoice.setOrder(order); invoice.setQuote(quote); invoice.setStatus(InvoiceStatus.PARTIALLY_PAID);
-        invoice.setTotalAmount(new BigDecimal("8500000")); invoice.setPaidAmount(new BigDecimal("2550000"));
+        invoice.setTotalAmount(new BigDecimal("8500000")); invoice.setDepositAmount(new BigDecimal("2550000"));
+        invoice.setPaidAmount(new BigDecimal("2550000"));
         invoice.setRemainingAmount(new BigDecimal("5950000"));
         delivery = new OrderDelivery(); delivery.setOrder(order); delivery.setStatus(DeliveryStatus.CUSTOMER_REVIEW);
         delivery.setCurrentReviewRoundId("round");
+        delivery.setId("delivery");
         ResultReviewRound round = new ResultReviewRound(); round.setId("round"); round.setVersion(2L);
+        round.setOrder(order); round.setDeliveryId("delivery");
+        when(deliveries.findByIdForUpdate("delivery")).thenReturn(Optional.of(delivery));
         when(reviewRounds.findByIdForUpdate("round")).thenReturn(Optional.of(round));
         when(reviewRounds.findById("round")).thenReturn(Optional.of(round));
         when(users.getCurrentUser()).thenReturn(customer); when(users.getCurrentUserId()).thenReturn(customer.getId());
@@ -101,6 +109,7 @@ class DeliveryWorkflowServiceTest {
         when(completion.lockAggregate("order")).thenReturn(new com.ondemandmonitoring.order.service.IOrderExecutionCompletionPolicy.LockedExecution(order, List.of(mission)));
         when(completion.completeIfReady(any())).thenAnswer(call -> { order.setOrderStatus(OrderStatus.COMPLETED); return true; });
         when(invoices.findByOrderId("order")).thenReturn(Optional.of(invoice));
+        when(paymentMilestones.isConfiguredForHandover("order", "mission")).thenReturn(true);
         when(deliveries.findByOrderIdForUpdate("order")).thenReturn(Optional.of(delivery));
         when(deliveries.findByOrderId("order")).thenReturn(Optional.of(delivery));
         when(deliveries.save(any(OrderDelivery.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -111,9 +120,78 @@ class DeliveryWorkflowServiceTest {
 
     @Test void legacyUnpaidAcceptanceRemainsPendingReconciliation() {
         var result = service.acceptResult("order", "round", 2L);
-        assertThat(result.deliveryStatus()).isEqualTo(DeliveryStatus.FINAL_PAYMENT_PENDING);
+        assertThat(result.deliveryStatus()).isEqualTo(DeliveryStatus.AWAITING_MISSION_PAYMENT);
         assertThat(delivery.getCustomerAcceptedAt()).isNotNull();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.IN_PROGRESS);
+    }
+
+    private void configureMissionScope() {
+        var scope = mock(com.ondemandmonitoring.delivery.service.impl.DeliveryMissionScope.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "missionScope", scope);
+        delivery.setMissionId("mission");
+        when(scope.find("order", "mission", true)).thenReturn(Optional.of(delivery));
+        when(scope.missions("order", "mission")).thenReturn(List.of(mission));
+        when(scope.checklistIds("order", "mission")).thenReturn(Set.of("checklist"));
+        var checklist = new com.ondemandmonitoring.order.domain.OrderChecklistItem(); checklist.setId("checklist");checklist.setOrder(order);checklist.setMinimumImageCount(1);
+        when(checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc("order")).thenReturn(List.of(checklist));
+        var item = new ResultReviewRoundItem(); item.setId("round-item");item.setOrderChecklistItem(checklist);
+        when(roundItems.findByRoundIdOrderByDisplayOrderAsc("round")).thenReturn(List.of(item));
+        var selected = new com.ondemandmonitoring.delivery.domain.ResultReviewRoundEvidence();
+        selected.setMediaAsset(asset("original", MediaStatus.AVAILABLE));selected.setRoundItem(item);
+        when(roundEvidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(List.of("round-item"))).thenReturn(List.of(selected));
+    }
+
+    @Test void originalHandoverRechecksDistinctMinimumBeforeReleasingFiles() {
+        configureMissionScope();
+        checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc("order").getFirst().setMinimumImageCount(2);
+        invoice.setStatus(InvoiceStatus.PAID);invoice.setRemainingAmount(BigDecimal.ZERO);
+        assertThatThrownBy(() -> service.acceptResult("order","round",2L))
+                .isInstanceOfSatisfying(com.ondemandmonitoring.common.exception.ApiException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET));
+        verify(paymentMilestones,never()).markHandedOver(anyString(),anyString(),any());
+    }
+
+    @Test void acceptsAndReleasesOneMissionWhileAnotherMissionIsStillRunning() {
+        configureMissionScope();
+        var other = new Mission(); other.setId("other"); other.setOrder(order); other.setStatus(MissionStatus.IN_PROGRESS);
+        when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("order")).thenReturn(List.of(mission, other));
+        invoice.setStatus(InvoiceStatus.PAID); invoice.setRemainingAmount(BigDecimal.ZERO);
+        assertThat(service.acceptResult("order", "round", 2L).deliveryStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(other.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.IN_PROGRESS);
+        assertThat(order.getResultExpiresAt()).isNull();
+        verify(completion, never()).completeIfReady(any());
+    }
+
+    @Test void acceptanceAutoConfiguresMissingMissionMilestoneAndMarksHandedOver() {
+        configureMissionScope();
+        invoice.setStatus(InvoiceStatus.PARTIALLY_PAID);
+        invoice.setDepositStatus(com.ondemandmonitoring.finance.enums.DepositStatus.DEPOSIT_PAID);
+        when(paymentMilestones.isConfiguredForHandover("order", "mission")).thenReturn(false, true, true);
+        when(paymentMilestones.ensureConfiguredFromChecklistPrices("order")).thenReturn(true);
+
+        var accepted = service.acceptResult("order", "round", 2L);
+
+        assertThat(accepted.deliveryStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        verify(paymentMilestones).ensureConfiguredFromChecklistPrices("order");
+        verify(paymentMilestones).markHandedOver(eq("order"), eq("mission"), any());
+    }
+
+    @Test void mediaDownloadDependsOnItsMissionAcceptanceNotAnotherMission() {
+        configureMissionScope();
+        when(paymentMilestones.isPaidForMission("order", "mission")).thenReturn(true);
+        delivery.setStatus(DeliveryStatus.DELIVERED);
+        delivery.setCustomerAcceptedAt(java.time.Instant.now());
+        reviewRounds.findById("round").orElseThrow().setStatus(com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.ACCEPTED);
+        invoice.setStatus(InvoiceStatus.PAID); invoice.setRemainingAmount(BigDecimal.ZERO);
+        var other = new OrderDelivery(); other.setOrder(order); other.setMissionId("other");
+        when(deliveries.findCurrentForMedia("accepted-media")).thenReturn(List.of(delivery));
+        when(deliveries.findCurrentForMedia("unaccepted-media")).thenReturn(List.of(other));
+        assertThatCode(() -> service.requireOriginalAccessForMedia("order", "accepted-media")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> service.requireOriginalAccessForMedia("order", "unaccepted-media"))
+                .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.DELIVERABLE_NOT_RELEASED);
+        invoice.setStatus(InvoiceStatus.PARTIALLY_PAID);
+        assertThatCode(() -> service.requireOriginalAccessForMedia("order", "accepted-media")).doesNotThrowAnyException();
     }
 
     @Test void paidOrderAcceptanceMovesDirectlyToDeliveryAndRetryDoesNotReopenPayment() {
@@ -132,7 +210,6 @@ class DeliveryWorkflowServiceTest {
         assertThat(delivery.getCustomerAcceptedAt()).isEqualTo(acceptedAt);
         assertThat(round.getStatus()).isEqualTo(com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.ACCEPTED);
         assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);
-        assertThat(delivery.getFinalPaymentConfirmedAt()).isNull();
     }
 
     @Test void acceptedRoundRetryAfterHandoffKeepsDeliveryComplete() {
@@ -146,7 +223,7 @@ class DeliveryWorkflowServiceTest {
 
     @Test void paidLegacyAcceptanceRetryAutomaticallyReleasesOriginals() {
         service.acceptResult("order", "round", 2L);
-        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.FINAL_PAYMENT_PENDING);
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.AWAITING_MISSION_PAYMENT);
         assertThat(order.getResultExpiresAt()).isNull();
         invoice.setStatus(InvoiceStatus.PAID); invoice.setRemainingAmount(BigDecimal.ZERO);
         var released = service.acceptResult("order", "round", 2L);
@@ -166,14 +243,14 @@ class DeliveryWorkflowServiceTest {
 
     @Test void acceptanceRetryWithOriginalRoundVersionIsIdempotentAfterVersionIncrement() {
         service.acceptResult("order", "round", 2L);
-        delivery.setStatus(DeliveryStatus.FINAL_PAYMENT_PENDING);
+        delivery.setStatus(DeliveryStatus.AWAITING_MISSION_PAYMENT);
         var acceptedAt = delivery.getCustomerAcceptedAt();
         var round = reviewRounds.findByIdForUpdate("round").orElseThrow();
         round.setVersion(3L);
 
         var retry = service.acceptResult("order", "round", 2L);
 
-        assertThat(retry.deliveryStatus()).isEqualTo(DeliveryStatus.FINAL_PAYMENT_PENDING);
+        assertThat(retry.deliveryStatus()).isEqualTo(DeliveryStatus.AWAITING_MISSION_PAYMENT);
         assertThat(delivery.getCustomerAcceptedAt()).isEqualTo(acceptedAt);
     }
 
@@ -244,7 +321,7 @@ class DeliveryWorkflowServiceTest {
         order.setDataRetentionDays(days);
         assertThat(order.getResultExpiresAt()).isNull();
         assertThatThrownBy(() -> service.requireOriginalAccess("order"))
-                .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.FINAL_PAYMENT_REQUIRED);
+                .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.INVOICE_NOT_PAID);
         invoice.setStatus(InvoiceStatus.PAID); invoice.setPaidAmount(invoice.getTotalAmount()); invoice.setRemainingAmount(BigDecimal.ZERO);
         delivery.setStatus(DeliveryStatus.READY_FOR_DELIVERY);
         delivery.setCustomerAcceptedAt(java.time.Instant.now());
@@ -268,14 +345,43 @@ class DeliveryWorkflowServiceTest {
 
         var result = service.get("order");
 
-        assertThat(result.deliveryStatus()).isEqualTo(DeliveryStatus.READY_FOR_MANAGER_REVIEW);
+        assertThat(result.deliveryStatus()).isEqualTo(DeliveryStatus.PROCESSING);
         verify(deliveries, never()).save(any());
         verifyNoInteractions(completion);
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.IN_PROGRESS);
     }
 
+    @Test void orderSummaryDoesNotReportDeliveredWhileAnotherMissionIsStillRunning() {
+        when(deliveries.findByOrderId("order")).thenReturn(Optional.empty());
+        delivery.setMissionId("mission"); delivery.setStatus(DeliveryStatus.DELIVERED);
+        when(deliveries.findScoped("order", "mission")).thenReturn(Optional.of(delivery));
+        var second = new Mission(); second.setId("second"); second.setOrder(order); second.setStatus(MissionStatus.IN_PROGRESS);
+        when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("order")).thenReturn(List.of(mission, second));
+        assertThat(service.get("order").deliveryStatus()).isEqualTo(DeliveryStatus.PROCESSING);
+        var pending = new OrderDelivery(); pending.setStatus(DeliveryStatus.CUSTOMER_REVIEW);
+        when(deliveries.findScoped("order", "second")).thenReturn(Optional.of(pending));
+        assertThat(service.get("order").deliveryStatus()).isEqualTo(DeliveryStatus.CUSTOMER_REVIEW);
+        pending.setStatus(DeliveryStatus.DELIVERED);
+        assertThat(service.get("order").deliveryStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.IN_PROGRESS);
+        verify(deliveries, never()).save(any());
+    }
+
+    @Test void anOrderLevelPublishCannotOverwriteIndependentMissionDeliveries() {
+        delivery.setMissionId("mission");
+        when(deliveries.findByOrderIdIn(List.of("order"))).thenReturn(List.of(delivery));
+        var request = new com.ondemandmonitoring.delivery.dto.request.ChecklistDeliveryPublishRequest(
+                UUID.randomUUID(), null, null, null, null, false, null, List.of());
+        assertThatThrownBy(() -> service.releaseChecklistPreview("order", request))
+                .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.INVALID_REQUEST);
+        verifyNoInteractions(reviewPublisher);
+    }
+
     @Test void originalEligibilityFilteringDoesNotThrowForUndeliveredMissions() {
+        configureMissionScope();
+        when(paymentMilestones.isPaidForMission("order", "mission")).thenReturn(true);
         when(missions.findByIdWithOrder("mission")).thenReturn(Optional.of(mission));
+        when(deliveries.findByOrderIdIn(List.of("order"))).thenReturn(List.of(delivery));
 
         assertThat(service.originalAccessibleMissionIds(List.of("mission"))).isEmpty();
 
@@ -288,7 +394,14 @@ class DeliveryWorkflowServiceTest {
         when(reviewRounds.findById(delivery.getCurrentReviewRoundId())).thenReturn(Optional.of(accepted));
         assertThat(service.originalAccessibleMissionIds(List.of("mission"))).containsExactly("mission");
         service.requireOriginalAccess("order");
-        when(revisionCases.findByOrderIdAndActiveTrue("order")).thenReturn(Optional.of(new com.ondemandmonitoring.delivery.domain.ResultRevisionCase()));
+        var revisionCase = new com.ondemandmonitoring.delivery.domain.ResultRevisionCase();
+        revisionCase.setId("case");
+        when(revisionCases.findByOrderIdAndActiveTrue("order")).thenReturn(Optional.of(revisionCase));
+        var checklist = new OrderChecklistItem(); checklist.setId("checklist");
+        var revisionItem = new com.ondemandmonitoring.delivery.domain.ResultRevisionCaseItem();
+        revisionItem.setOrderChecklistItem(checklist);
+        when(revisionCaseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc("case"))
+                .thenReturn(List.of(revisionItem));
         assertThat(service.originalAccessibleMissionIds(List.of("mission"))).isEmpty();
         assertThatThrownBy(() -> service.requireOriginalAccess("order")).isInstanceOf(ApiException.class);
 
@@ -362,5 +475,23 @@ class DeliveryWorkflowServiceTest {
         MediaAsset asset = new MediaAsset(); asset.setId(id); asset.setMission(mission); asset.setMediaStatus(status);
         asset.setType("IMAGE"); asset.setOriginalFileName(id + ".jpg"); asset.setFileSize(10L);
         asset.setS3Bucket("private"); asset.setS3Key("missions/" + id); return asset;
+    }
+
+    @Test void supplementalMediaUsesThePaidOriginalMissionDelivery() {
+        configureMissionScope();
+        var supplement = new Mission(); supplement.setId("supplement"); supplement.setOrder(order);
+        supplement.setPurpose(com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK);
+        when(missions.findByIdWithOrder("supplement")).thenReturn(Optional.of(supplement));
+        delivery.setMissionId("mission"); delivery.setStatus(DeliveryStatus.DELIVERED);
+        delivery.setCustomerAcceptedAt(java.time.Instant.now());
+        var accepted = new ResultReviewRound();
+        accepted.setStatus(com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.ACCEPTED);
+        when(reviewRounds.findById(delivery.getCurrentReviewRoundId())).thenReturn(Optional.of(accepted));
+        when(deliveries.findCurrentForMissionMedia("supplement")).thenReturn(List.of(delivery));
+        when(paymentMilestones.isPaidForMission("order", "mission")).thenReturn(true);
+        assertThat(service.originalAccessibleMissionIds(List.of("supplement"))).containsExactly("supplement");
+        when(paymentMilestones.isPaidForMission("order", "mission")).thenReturn(false);
+        assertThat(service.originalAccessibleMissionIds(List.of("supplement"))).isEmpty();
+        verify(paymentMilestones, never()).isPaidForMission("order", "supplement");
     }
 }

@@ -68,9 +68,22 @@ auth:
     same-site: ${AUTH_REFRESH_COOKIE_SAME_SITE:Lax}
 
 app:
+  storage-cleanup:
+    enabled: ${APP_STORAGE_CLEANUP_ENABLED:true}
+    poll-delay-ms: ${APP_STORAGE_CLEANUP_POLL_DELAY_MS:5000}
+    initial-delay-ms: ${APP_STORAGE_CLEANUP_INITIAL_DELAY_MS:10000}
+    batch-size: ${APP_STORAGE_CLEANUP_BATCH_SIZE:20}
+    max-attempts: ${APP_STORAGE_CLEANUP_MAX_ATTEMPTS:8}
+    lease-seconds: ${APP_STORAGE_CLEANUP_LEASE_SECONDS:120}
+    retry-base-seconds: ${APP_STORAGE_CLEANUP_RETRY_BASE_SECONDS:30}
+    retry-max-seconds: ${APP_STORAGE_CLEANUP_RETRY_MAX_SECONDS:3600}
+    upload-grace-seconds: ${APP_STORAGE_CLEANUP_UPLOAD_GRACE_SECONDS:3600}
+    retention-days: ${APP_STORAGE_CLEANUP_RETENTION_DAYS:30}
   seed:
     demo-drones: ${APP_SEED_DEMO_DRONES:false}
     staff-licenses: ${APP_SEED_STAFF_LICENSES:true}
+  refund:
+    receipt-max-image-bytes: ${APP_REFUND_RECEIPT_MAX_IMAGE_BYTES:5242880}
   media:
     derivatives:
       enabled: ${APP_MEDIA_DERIVATIVES_ENABLED:true}
@@ -88,6 +101,7 @@ app:
       max-video-preview-bytes: ${APP_MEDIA_VIDEO_DERIVATIVE_MAX_PREVIEW_BYTES:536870912}
     orphan-cleanup:
       enabled: ${APP_MEDIA_ORPHAN_CLEANUP_ENABLED:true}
+      # Last checklist detach starts this wait; reattachment cancels it. Published media stays protected.
       delay-seconds: ${APP_MEDIA_ORPHAN_CLEANUP_DELAY_SECONDS:300}
       upload-grace-seconds: ${APP_MEDIA_ORPHAN_CLEANUP_UPLOAD_GRACE_SECONDS:900}
       fixed-delay-ms: ${APP_MEDIA_ORPHAN_CLEANUP_FIXED_DELAY_MS:60000}
@@ -115,6 +129,8 @@ omss:
     deposit-rate: ${OMSS_PAYMENT_DEPOSIT_RATE:0.30}
     pending-payment-grace: ${OMSS_PENDING_PAYMENT_GRACE:30m}
     expiration-batch-size: ${OMSS_EXPIRATION_BATCH_SIZE:100}
+    # Enable test payments by default outside production; the prod profile/mode rejects them.
+    test-payments-enabled: ${OMSS_PAYMENT_TEST_PAYMENTS_ENABLED:true}
     expiration-job-delay-ms: ${OMSS_EXPIRATION_JOB_DELAY_MS:60000}
 
 odms:
@@ -125,6 +141,7 @@ odms:
       batch-size: ${ODMS_RESULT_RETENTION_CLEANUP_BATCH_SIZE:100}
 
 vnpay:
+  mode: ${VNPAY_MODE:SANDBOX}
   tmn-code: ${VNPAY_TMN_CODE:}
   hash-secret: ${VNPAY_HASH_SECRET:}
   payment-url: ${VNPAY_PAYMENT_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
@@ -163,6 +180,26 @@ weather:
       wind-speed-kmh: 35
       wind-gust-kmh: 50
       visibility-meters: 1000
+                                                                                                                  
+# OpenRouter chat completion settings. Keep the API key in the local environment file.
+ai:
+  openrouter:
+    base-url: ${AI_OPENROUTER_BASE_URL:https://openrouter.ai/api/v1}
+    api-key: ${AI_OPENROUTER_API_KEY:}
+    model: ${AI_OPENROUTER_CHAT_MODEL:openrouter/free}
+    connect-timeout-ms: ${AI_OPENROUTER_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_OPENROUTER_READ_TIMEOUT_MS:60000}
+    max-tokens: ${AI_OPENROUTER_MAX_TOKENS:1200}
+  checklist-vision:
+    enabled: ${AI_CHECKLIST_VISION_ENABLED:false}
+    provider: ${AI_CHECKLIST_VISION_PROVIDER:OPENROUTER}
+    # OPENROUTER requires a specific vision model on a ZDR endpoint and account logging disabled.
+    # OLLAMA uses a local model tag (e.g. qwen3-vl:2b-instruct) and defaults to http://127.0.0.1:11434/v1.
+    model: ${AI_CHECKLIST_VISION_MODEL:}
+    base-url: ${AI_CHECKLIST_VISION_BASE_URL:}
+    api-key: ${AI_CHECKLIST_VISION_API_KEY:}
+    # Use CPU for this model only when the local CUDA runtime is incompatible.
+    ollama-cpu-only: ${AI_CHECKLIST_VISION_OLLAMA_CPU_ONLY:false}
 
 # Preliminary flight-area assessment (advisory only, rule-based; NOT legal or aviation limits).
 # External providers are configuration only; every value has a code default in FlightAreaProperties.

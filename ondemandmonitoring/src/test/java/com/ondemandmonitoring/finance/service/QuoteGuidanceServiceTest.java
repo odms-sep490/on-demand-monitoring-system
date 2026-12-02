@@ -53,13 +53,13 @@ class QuoteGuidanceServiceTest {
     @BeforeEach void setup() {
         CommercialExpirationSettingsService expirationSettings = mock(CommercialExpirationSettingsService.class);
         when(expirationSettings.current()).thenReturn(new com.ondemandmonitoring.finance.dto.CommercialExpirationSettingsResponse(
-                48, 24, "system", java.time.Instant.EPOCH));
+                48, 24, 24, "system", java.time.Instant.EPOCH));
         service = new QuoteService(orders, items, mapper, quotes, invoices, missions,
                 mock(IMissionChecklistExecutionService.class), users, new PaymentProperties(new BigDecimal("0.30")),
-                expirationSettings, mock(com.ondemandmonitoring.finance.service.impl.FinalPaymentDeadlineService.class),
-                mock(com.ondemandmonitoring.finance.service.IMissionPaymentEligibilityService.class), readiness, pricingEngine,
-                mock(PricingPolicyRepository.class), mock(ChecklistPricingAuditRepository.class), java.time.Clock.systemUTC());
-        order = new Order(); order.setId("o1"); order.setChecklistRevision(2); order.setOrderStatus(OrderStatus.APPROVED);
+                expirationSettings, readiness, pricingEngine, mock(PricingPolicyRepository.class),
+                mock(ChecklistPricingAuditRepository.class), mock(org.springframework.context.ApplicationEventPublisher.class),
+                java.time.Clock.systemUTC(), mock(com.ondemandmonitoring.contract.service.QuoteContractPolicy.class));
+        order = new Order(); order.setId("o1"); var customer = new User(); customer.setId("customer"); order.setCustomer(customer); order.setChecklistRevision(2); order.setOrderStatus(OrderStatus.APPROVED);
         order.getFlightAreaReview().setLegalReviewStatus(LegalReviewStatus.NOT_REQUIRED);
         item = new OrderChecklistItem(); item.setId("i1"); item.setOrder(order); item.setChecklistRevision(2);
         item.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM); item.setReviewStatus(ChecklistReviewStatus.ADDITIONAL);
@@ -72,6 +72,25 @@ class QuoteGuidanceServiceTest {
         when(mapper.toResponse(any())).thenAnswer(call -> new OrderChecklistItemResponse());
     }
 
+    @Test void reviewRequiresValidOriginalAndPersistsDecisionAtomically() {
+        item.setRequestedImageCount(5); item.setMinimumImageCount(5); item.setMinimumEvidenceCount(5);
+        item.setRequiredEvidenceType(RequiredEvidenceType.IMAGE);
+        var original = new OrderChecklistItem(); original.setId("original"); original.setOrder(order);
+        original.setChecklistRevision(2); original.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        original.setRequiredEvidenceType(RequiredEvidenceType.VIDEO); original.setRequestedVideoCount(1);
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(item, original));
+        expect(ErrorCode.CHECKLIST_DUPLICATE_TARGET_INVALID, () -> service.reviewChecklist("o1", "i1",
+                new ChecklistReviewRequest(ChecklistReviewStatus.DUPLICATE, null, 2L)));
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.ADDITIONAL);
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.DUPLICATE, "Covered", 2L, "original"));
+        assertThat(item.getDuplicateOfItem()).isSameAs(original);
+        assertThat(original.getRequestedVideoCount()).isEqualTo(1);
+        assertThat(original.getRequestedImageCount()).isZero();
+        assertThat(item.getFinalAmount()).isEqualByComparingTo("0");
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.REJECTED, "Not supported", 2L));
+        assertThat(item.getDuplicateOfItem()).isNull();
+        assertThat(item.getManagerNote()).isEqualTo("Not supported");
+    }
     @Test void incompleteDraftIsNormalizedAndAudited() {
         service.saveChecklistGuidance("o1", "i1", request(0, "  notes  ", Arrays.asList(" Inspect ", "", "Inspect", null), false));
         assertThat(item.getGuidanceVersion()).isEqualTo(1);
@@ -180,7 +199,7 @@ class QuoteGuidanceServiceTest {
         expect(ErrorCode.CHECKLIST_GUIDANCE_EDIT_BLOCKED, () -> service.saveChecklistGuidance("o1", "i1", complete(0, false)));
         when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1", List.of(QuoteStatus.ACCEPTED_BY_CUSTOMER)))
                 .thenReturn(Optional.empty());
-        Mission mission = new Mission(); mission.setStatus(MissionStatus.IN_FLIGHT);
+        Mission mission = new Mission(); mission.setStatus(MissionStatus.IN_PROGRESS);
         when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("o1")).thenReturn(List.of(mission));
         expect(ErrorCode.CHECKLIST_GUIDANCE_EDIT_BLOCKED, () -> service.saveChecklistGuidance("o1", "i1", complete(0, false)));
     }
@@ -201,8 +220,17 @@ class QuoteGuidanceServiceTest {
 
     @Test void rejectedAndDuplicateCustomItemsAreExcluded() {
         for (ChecklistReviewStatus status : List.of(ChecklistReviewStatus.REJECTED, ChecklistReviewStatus.DUPLICATE)) {
-            item.setReviewStatus(status); Quote quote = quote(QuoteStatus.DRAFT);
-            quote.setChecklistGuidanceSnapshot(new ChecklistGuidanceSnapshot(1, List.of())); active(quote);
+            var original = new OrderChecklistItem(); original.setId("original"); original.setOrder(order);
+            original.setChecklistRevision(2); original.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+            original.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE); original.setContent("Original");
+            when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of(item, original));
+            item.setReviewStatus(status); item.setManagerNote("Reason");
+            item.setDuplicateOfItem(status == ChecklistReviewStatus.DUPLICATE ? original : null);
+            Quote quote = quote(QuoteStatus.DRAFT);
+            quote.setChecklistGuidanceSnapshot(new ChecklistGuidanceSnapshot(1, List.of(), List.of(
+                    new ChecklistGuidanceSnapshot.Review(item.getId(), item.getContent(), status, "Reason",
+                        status == ChecklistReviewStatus.DUPLICATE ? "original" : null,
+                        status == ChecklistReviewStatus.DUPLICATE ? "Original" : null)))); active(quote);
             service.approve("o1", "q1");
             assertThat(quote.getStatus()).isEqualTo(QuoteStatus.APPROVED);
         }
@@ -272,6 +300,59 @@ class QuoteGuidanceServiceTest {
         manager.getRole().setCode(RoleCode.CUSTOMER);
         assertThat(service.getPricingReview("o1").checklistItems()).singleElement()
                 .satisfies(response -> assertThat(response.getGuidanceBlockedReason()).isEqualTo("ACCESS_DENIED"));
+    }
+
+    @Test void packageNoteCanChangeAndClearWithoutChangingClassificationOrPrice() {
+        item.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        item.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        item.setPricingStatus(ChecklistPricingStatus.AUTO_PRICED);
+        item.setManagerApprovedAmount(BigDecimal.TEN);
+        item.setFinalAmount(BigDecimal.valueOf(1750000));
+        Quote quote = quote(QuoteStatus.APPROVED); active(quote);
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, "  Clarify coverage  ", 2L));
+        assertThat(item.getManagerNote()).isEqualTo("Clarify coverage");
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.INCLUDED);
+        assertThat(item.getPricingStatus()).isEqualTo(ChecklistPricingStatus.AUTO_PRICED);
+        assertThat(item.getFinalAmount()).isEqualByComparingTo("1750000");
+        assertThat(item.getManagerApprovedAmount()).isEqualByComparingTo("10");
+        assertThat(quote.getStatus()).isEqualTo(QuoteStatus.SUPERSEDED);
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, "  ", 2L));
+        assertThat(item.getManagerNote()).isNull();
+    }
+
+    @Test void packageNoteNormalizedNoOpPreservesActiveQuote() {
+        item.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        item.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        Quote quote = quote(QuoteStatus.APPROVED); active(quote);
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, "  ", 2L));
+        assertThat(item.getManagerNote()).isNull();
+        assertThat(quote.getStatus()).isEqualTo(QuoteStatus.APPROVED);
+        item.setManagerNote("Existing note");
+        service.reviewChecklist("o1", "i1", new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, " Existing note ", 2L));
+        assertThat(quote.getStatus()).isEqualTo(QuoteStatus.APPROVED);
+    }
+
+    @Test void packageNoteEndpointStillRejectsClassificationChangesAndStaleRevision() {
+        item.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        item.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        for (var status : ChecklistReviewStatus.values()) {
+            if (status == ChecklistReviewStatus.INCLUDED) continue;
+            expect(ErrorCode.ORDER_CHECKLIST_REVIEW_INVALID, () -> service.reviewChecklist("o1", "i1",
+                    new ChecklistReviewRequest(status, "Reason", 2L)));
+        }
+        expect(ErrorCode.STALE_PRICING_REVISION, () -> service.reviewChecklist("o1", "i1",
+                new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, "Note", 1L)));
+        assertThat(item.getManagerNote()).isNull();
+        assertThat(item.getReviewStatus()).isEqualTo(ChecklistReviewStatus.INCLUDED);
+    }
+
+    @Test void packageNotesRemainLockedAfterInvoicing() {
+        item.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        item.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        when(invoices.findByOrderId("o1")).thenReturn(Optional.of(new Invoice()));
+        expect(ErrorCode.CHECKLIST_GUIDANCE_EDIT_BLOCKED, () -> service.reviewChecklist("o1", "i1",
+                new ChecklistReviewRequest(ChecklistReviewStatus.INCLUDED, "New note", 2L)));
+        assertThat(item.getManagerNote()).isNull();
     }
 
     private void confirmed() {

@@ -31,6 +31,7 @@ class MissionResultAggregateApprovalTest {
     Order order; Mission mission; MissionResult result; IOrderExecutionCompletionPolicy.LockedExecution aggregate;
 
     @BeforeEach void setup() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"inspectionCorrections",mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class));
         order = new Order(); order.setId("o"); order.setOrderStatus(OrderStatus.APPROVED);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED); order.getExecutionPlan().setRevision(4);
         mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.COMPLETED);
@@ -44,6 +45,7 @@ class MissionResultAggregateApprovalTest {
         when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of());
         when(user.getCurrentUserId()).thenReturn("manager");
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void multiMissionApprovalUsesOrderFirstBoundaryThenReevaluatesAggregate() {
         service.approve("r", null);
         var sequence = inOrder(results, completion, checklist);
@@ -55,6 +57,7 @@ class MissionResultAggregateApprovalTest {
         assertEquals(OrderStatus.APPROVED, order.getOrderStatus());
         verifyNoInteractions(missions);
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void approvedReplayReevaluatesWithoutReplacingReviewAuditOrSavingResult() {
         result.setApprovalStatus(MissionResultApprovalStatus.APPROVED); result.setReviewedBy("original-manager");
         result.setReviewNote("Original review"); result.setApprovedAt(java.time.Instant.now());
@@ -92,6 +95,7 @@ class MissionResultAggregateApprovalTest {
         a.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE);
         return a;
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void shortfallAgainstTheOrderedMediaNeedsAWrittenReason() {
         ordered(10, 1);
         when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of(
@@ -100,12 +104,14 @@ class MissionResultAggregateApprovalTest {
         assertEquals(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET, ex.getErrorCode());
         assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, result.getApprovalStatus());
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void shortfallIsAllowedWithAReason() {
         ordered(10, 1);
         var review = new MissionResultReviewRequest(); review.setNote("Khach dong y giao thieu");
         service.approve("r", review);
         assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void enoughDistinctFilesNeedNoReason() {
         ordered(2, 1);
         when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of(
@@ -113,6 +119,7 @@ class MissionResultAggregateApprovalTest {
         service.approve("r", null);
         assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
     }
+    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test void ordersWithoutPerTypeQuantitiesAreNotChecked() {
         order.setDeliverables(new ArrayList<>(List.of(com.ondemandmonitoring.order.domain.OrderDeliverable.builder()
                 .requirement(Map.of("mediaType", "IMAGE", "quantity", 10)).build())));

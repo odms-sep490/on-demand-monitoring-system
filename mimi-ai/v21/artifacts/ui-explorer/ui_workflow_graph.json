@@ -1,0 +1,114 @@
+{
+  "exploredAt": "2026-12-01T03:14:10.261Z",
+  "baseUrl": "http://localhost:5190",
+  "screenshot": "C:\\Users\\ACER\\Documents\\GitHub\\doan\\on-demand-monitoring-system\\mimi-ai\\v21\\artifacts\\ui-explorer\\step1_discovered.png",
+  "url": "http://localhost:5190/#portal/customer/orders/new",
+  "title": "OnDemand Monitor — Giám sát an toàn, báo cáo rõ ràng",
+  "inputCount": 3,
+  "buttonCount": 15,
+  "hasMap": false,
+  "hasMiMiLauncher": true,
+  "inputs": [
+    {
+      "tag": "input",
+      "type": "text",
+      "name": null,
+      "ariaLabel": "Tìm đơn, nhiệm vụ…",
+      "placeholder": "Tìm đơn, nhiệm vụ…",
+      "required": false
+    },
+    {
+      "tag": "select",
+      "type": "select-one",
+      "name": null,
+      "ariaLabel": null,
+      "placeholder": null,
+      "required": true
+    },
+    {
+      "tag": "textarea",
+      "type": "textarea",
+      "name": null,
+      "ariaLabel": null,
+      "placeholder": "Bạn muốn drone giám sát khu vực nào và ghi nhận những gì?",
+      "required": false
+    }
+  ],
+  "buttons": [
+    {
+      "text": "",
+      "ariaLabel": "Đóng điều hướng",
+      "disabled": false
+    },
+    {
+      "text": "",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "7",
+      "ariaLabel": "Thông báo, 7 chưa đọc",
+      "disabled": false
+    },
+    {
+      "text": "VI",
+      "ariaLabel": "Tiếng Việt",
+      "disabled": false
+    },
+    {
+      "text": "EN",
+      "ariaLabel": "English",
+      "disabled": false
+    },
+    {
+      "text": "",
+      "ariaLabel": "Đổi giao diện sáng / tối",
+      "disabled": false
+    },
+    {
+      "text": "LB",
+      "ariaLabel": "Lê Quốc Bảo",
+      "disabled": false
+    },
+    {
+      "text": "Trợ lý MiMiNói trực tiếp để điền đơn",
+      "ariaLabel": "Mở trợ lý giọng nói MiMi",
+      "disabled": false
+    },
+    {
+      "text": "Đã chọnGiám sát công trìnhChụp ảnh và video hiện trạng công trình, hỗ trợ theo d",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Kiểm tra nhà xưởngQuan sát mái, bề mặt và các khu vực khó tiếp cận của nhà xưởng",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Giám sát khu vựcChụp ảnh và video tổng quan một khu vực theo vị trí và phạm vi g",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Giám sát rừngChụp ảnh và video khu vực rừng, ghi nhận hiện trạng và hỗ trợ quan ",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Tệp đính kèm (không bắt buộc)",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Hủy",
+      "ariaLabel": null,
+      "disabled": false
+    },
+    {
+      "text": "Tiếp tục: Vị trí & vùng giám sát",
+      "ariaLabel": "Tiếp tục: Vị trí & vùng giám sát",
+      "disabled": false
+    }
+  ]
+}

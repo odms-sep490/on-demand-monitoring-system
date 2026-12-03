@@ -13,7 +13,8 @@ public record ManagerDeliveryChecklistsResponse(
         Long deliveryVersion,
         String currentReviewRoundId,
         Long currentReviewRoundVersion,
-        List<Checklist> checklists) {
+        List<Checklist> checklists,
+        com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy.Context quantityContext) {
 
     public record Checklist(
             String orderChecklistItemId,
@@ -40,5 +41,5 @@ public record ManagerDeliveryChecklistsResponse(
             Instant urlExpiresAt,
             String accessReason,
             DeliveryEvidenceChangeType changeType,
-            MediaDerivativeStatus previewStatus) {}
+            MediaDerivativeStatus previewStatus, String contentKey) {}
 }

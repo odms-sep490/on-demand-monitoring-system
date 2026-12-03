@@ -16,6 +16,7 @@ public class MissionMediaEvidenceGuardImpl implements IMissionMediaEvidenceGuard
     private final MissionRepository missions;
     private final MissionResultRepository results;
     private final MissionChecklistEvidenceRepository evidence;
+    private final com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence;
     @org.springframework.beans.factory.annotation.Autowired
     private com.ondemandmonitoring.inspectionreport.ReportSourceGuard reports;
     @Transactional(propagation = Propagation.MANDATORY)
@@ -41,6 +42,7 @@ public class MissionMediaEvidenceGuardImpl implements IMissionMediaEvidenceGuard
     public boolean hasEvidenceOrResultReferences(String mediaId) {
         return evidence.existsByMediaAsset_IdAndDetachedAtIsNull(mediaId)
                 || results.existsByMediaFiles_Id(mediaId)
+                || publishedEvidence.existsByMediaAsset_Id(mediaId)
                 || (reports!=null&&reports.referenced(mediaId,false));
     }
 }

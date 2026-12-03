@@ -328,7 +328,7 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
                 com.ondemandmonitoring.mission.repository.MissionResultRepository results,
                 com.ondemandmonitoring.mission.service.IMissionAuthorizationService auth,
                 com.ondemandmonitoring.user.service.AuthenticatedUserResolver resolver,
-                com.ondemandmonitoring.media.service.IMediaObjectStorage storage) {
+                com.ondemandmonitoring.media.service.IMediaObjectStorage storage, OrderRepository selectionOrders) {
             return new com.ondemandmonitoring.mission.service.impl.ChecklistEvidenceServiceImpl(missions,
                 executions,
                 evidence,
@@ -340,7 +340,7 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
                 org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper.class),
                 storage,
                 org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
-                mock(com.ondemandmonitoring.order.repository.OrderRepository.class),
+                selectionOrders,
                 mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class),
                 mock(com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionPolicy.class));
         }

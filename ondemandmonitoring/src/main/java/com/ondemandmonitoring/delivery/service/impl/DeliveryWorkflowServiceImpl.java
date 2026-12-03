@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.delivery.service.impl;
 
+import com.ondemandmonitoring.delivery.policy.DeliveryMediaQuantityPolicy;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.delivery.domain.OrderDelivery;
@@ -296,6 +298,16 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (selected.stream().anyMatch(id -> assets.stream().noneMatch(a -> a.getId().equals(id)))) {
             throw new ApiException(ErrorCode.MEDIA_ACCESS_DENIED);
         }
+        var legacyItems = scopedChecklistItems(orderId, null).stream().filter(DeliveryMediaQuantityPolicy::executable).toList();
+        var selectedAssets = assets.stream().filter(a -> selected.contains(a.getId())).toList();
+        var eligible = eligibleEvidenceByChecklist(legacyItems, effective);
+        Map<String, Set<String>> bundles = new LinkedHashMap<>();
+        for (var item : legacyItems) bundles.put(item.getId(), selectedAssets.stream()
+                .filter(a -> eligible.getOrDefault(item.getId(), Map.of()).isEmpty()
+                        || eligible.get(item.getId()).containsKey(a.getId()))
+                .map(MediaAsset::getId).collect(Collectors.toSet()));
+        validateDeliveryQuantity(delivery.getOrder(), legacyItems, bundles, selectedAssets.stream()
+                .collect(Collectors.toMap(MediaAsset::getId, a -> a)));
         assets.forEach(asset -> asset.setPreviewSelected(selected.contains(asset.getId())));
         media.saveAll(assets);
         Instant now = Instant.now();
@@ -501,6 +513,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
             validateChecklistMinimum(item, selectedForItem);
             surplus |= exceedsChecklistMinimum(item, selectedForItem);
         }
+        validateDeliveryQuantity(order, orderItems, candidateByChecklist, selectedAssetsById);
         if (surplus && (!request.confirmSurplus()
                 || !Objects.equals(request.surplusConfirmationFingerprint(), fingerprint)))
             throw new ApiException(ErrorCode.DELIVERY_SURPLUS_CONFIRMATION_REQUIRED);
@@ -658,6 +671,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
 
     @Override @Transactional
     public DeliveryResponse releaseOriginals(String orderId, String missionId) {
+        orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
         List<Mission> effective = missionId == null ? completedMissions(orderId) : scopedMissions(orderId, missionId);
         Invoice invoice = invoice(orderId);
         if (!ensureHandoverPaymentReady(orderId, missionId, invoice))
@@ -680,6 +694,18 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (delivery.getStatus() != DeliveryStatus.READY_FOR_DELIVERY) throw new ApiException(ErrorCode.DELIVERY_NOT_READY);
         List<MediaAsset> assets = currentAssets(delivery, effective);
         if (assets.isEmpty()) throw new ApiException(ErrorCode.DELIVERY_NOT_READY, "No approved originals exist");
+        var deliveryItems = scopedChecklistItems(orderId, missionId);
+        Map<String, Set<String>> publishedBundles = new LinkedHashMap<>();
+        if (delivery.getCurrentReviewRoundId() != null) {
+            var roundItemIds = reviewRoundItems.findByRoundIdOrderByDisplayOrderAsc(delivery.getCurrentReviewRoundId())
+                    .stream().map(com.ondemandmonitoring.delivery.domain.ResultReviewRoundItem::getId).toList();
+            if (!roundItemIds.isEmpty()) for (var row : roundEvidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(roundItemIds))
+                publishedBundles.computeIfAbsent(row.getRoundItem().getOrderChecklistItem().getId(), ignored -> new HashSet<>()).add(row.getMediaAsset().getId());
+        } else {
+            for (var item : deliveryItems) publishedBundles.put(item.getId(), assets.stream().map(MediaAsset::getId).collect(Collectors.toSet()));
+        }
+        validateDeliveryQuantity(delivery.getOrder(), deliveryItems, publishedBundles,
+                assets.stream().collect(Collectors.toMap(MediaAsset::getId, asset -> asset, (left, right) -> left)));
         Instant handedOverAt = Instant.now();
         delivery.setStatus(DeliveryStatus.DELIVERED);
         delivery.setOriginalsReleasedAt(handedOverAt);
@@ -954,6 +980,20 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return byChecklist;
     }
 
+    private void validateDeliveryQuantity(Order order, List<OrderChecklistItem> items,
+            Map<String, Set<String>> selectedIds, Map<String, MediaAsset> assets) {
+        var context = DeliveryMediaQuantityPolicy.context(order,
+                checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(order.getId()), items,
+                roundEvidence.findCurrentForOrder(order.getId()));
+        Map<String, List<DeliveryMediaQuantityPolicy.File>> bundles = new LinkedHashMap<>();
+        selectedIds.forEach((id, ids) -> bundles.put(id, ids.stream().map(assets::get).filter(Objects::nonNull)
+                .map(DeliveryMediaQuantityPolicy::file).toList()));
+        var complete = new LinkedHashMap<>(context.fixedSelections()); complete.putAll(bundles);
+        if (DeliveryMediaQuantityPolicy.repeatedSelections(complete)) throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
+        if (!DeliveryMediaQuantityPolicy.evaluate(context, bundles).ready())
+            throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
+    }
+
     private void validateChecklistMinimum(OrderChecklistItem item, List<MediaAsset> assets) {
         Map<String, MediaAsset> unique = assets.stream().collect(Collectors.toMap(
                 asset -> contentKey(asset), asset -> asset, (left, right) -> left));
@@ -1009,8 +1049,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     }
 
     private static String contentKey(MediaAsset asset) {
-        String checksum = asset.getChecksumSha256();
-        return checksum == null || checksum.isBlank() ? "id:" + asset.getId() : "sha:" + checksum.toLowerCase(Locale.ROOT);
+        return DeliveryMediaQuantityPolicy.contentKey(asset);
     }
 
     private static String provenanceKey(String checklistItemId, String mediaAssetId) {
@@ -1117,9 +1156,9 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
 
     private List<OrderChecklistItem> scopedChecklistItems(String orderId, String missionId) {
         var all = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
-        if (missionId == null) return all;
+        if (missionId == null) return all.stream().filter(DeliveryMediaQuantityPolicy::executable).toList();
         var ids = missionScope.checklistIds(orderId, missionId);
-        return all.stream().filter(item -> ids.contains(item.getId())).toList();
+        return all.stream().filter(DeliveryMediaQuantityPolicy::executable).filter(item -> ids.contains(item.getId())).toList();
     }
 
     private com.ondemandmonitoring.delivery.domain.ResultRevisionCase activeCaseForScope(String orderId, String missionId, boolean lock) {

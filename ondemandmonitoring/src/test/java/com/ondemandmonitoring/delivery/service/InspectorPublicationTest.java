@@ -344,6 +344,20 @@ class InspectorPublicationTest {
         assertThat(reworkCaseItem.getStatus()).isEqualTo(ResultRevisionCaseItemStatus.WAITING_CUSTOMER);
     }
 
+    @Test void scopedPublicationRejectsSharedFileCountingForTwoPaidChecklists() {
+        delivery.setStatus(DeliveryStatus.READY_FOR_MANAGER_REVIEW);
+        when(scope.checklistIds("order","first")).thenReturn(Set.of("a","b"));
+        when(evidence.findActiveByMissionId("first")).thenReturn(List.of(link("shared",first,a,true),link("shared",first,b,true)));
+        var request = new com.ondemandmonitoring.delivery.dto.request.ChecklistDeliveryPublishRequest(
+                UUID.randomUUID(),1L,null,null,null,false,null,List.of(
+                new com.ondemandmonitoring.delivery.dto.request.ChecklistDeliveryPublishRequest.ChecklistSelection("a",List.of("shared"),List.of(),List.of()),
+                new com.ondemandmonitoring.delivery.dto.request.ChecklistDeliveryPublishRequest.ChecklistSelection("b",List.of("shared"),List.of(),List.of())));
+        assertThatThrownBy(() -> service.releaseChecklistPreview("order",request,"first"))
+                .isInstanceOfSatisfying(com.ondemandmonitoring.common.exception.ApiException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED));
+        verifyNoInteractions(publisher);
+    }
+
     private Mission mission(String id, MissionPurpose purpose) {
         var m = new Mission(); m.setId(id); m.setOrder(order); m.setStatus(MissionStatus.COMPLETED); m.setPurpose(purpose); return m;
     }

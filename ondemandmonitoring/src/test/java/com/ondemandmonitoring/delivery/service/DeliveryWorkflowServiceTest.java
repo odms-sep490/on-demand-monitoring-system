@@ -132,11 +132,23 @@ class DeliveryWorkflowServiceTest {
         when(scope.find("order", "mission", true)).thenReturn(Optional.of(delivery));
         when(scope.missions("order", "mission")).thenReturn(List.of(mission));
         when(scope.checklistIds("order", "mission")).thenReturn(Set.of("checklist"));
-        var item = new ResultReviewRoundItem(); item.setId("round-item");
+        var checklist = new com.ondemandmonitoring.order.domain.OrderChecklistItem(); checklist.setId("checklist");checklist.setOrder(order);checklist.setMinimumImageCount(1);
+        when(checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc("order")).thenReturn(List.of(checklist));
+        var item = new ResultReviewRoundItem(); item.setId("round-item");item.setOrderChecklistItem(checklist);
         when(roundItems.findByRoundIdOrderByDisplayOrderAsc("round")).thenReturn(List.of(item));
         var selected = new com.ondemandmonitoring.delivery.domain.ResultReviewRoundEvidence();
-        selected.setMediaAsset(asset("original", MediaStatus.AVAILABLE));
+        selected.setMediaAsset(asset("original", MediaStatus.AVAILABLE));selected.setRoundItem(item);
         when(roundEvidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(List.of("round-item"))).thenReturn(List.of(selected));
+    }
+
+    @Test void originalHandoverRechecksDistinctMinimumBeforeReleasingFiles() {
+        configureMissionScope();
+        checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc("order").getFirst().setMinimumImageCount(2);
+        invoice.setStatus(InvoiceStatus.PAID);invoice.setRemainingAmount(BigDecimal.ZERO);
+        assertThatThrownBy(() -> service.acceptResult("order","round",2L))
+                .isInstanceOfSatisfying(com.ondemandmonitoring.common.exception.ApiException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET));
+        verify(paymentMilestones,never()).markHandedOver(anyString(),anyString(),any());
     }
 
     @Test void acceptsAndReleasesOneMissionWhileAnotherMissionIsStillRunning() {

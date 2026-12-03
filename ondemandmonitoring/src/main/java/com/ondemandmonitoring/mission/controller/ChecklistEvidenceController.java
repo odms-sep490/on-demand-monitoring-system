@@ -36,6 +36,15 @@ public class ChecklistEvidenceController {
             @PathVariable String executionId, @Valid @RequestBody ChecklistCustomerSelectionRequest request) {
         return ApiResponse.ok(service.selectForCustomer(missionId, executionId, request));
     }
+    @GetMapping("/customer-allocation")
+    public ApiResponse<MissionCustomerAllocationResponse> allocation(@PathVariable String missionId) {
+        return ApiResponse.ok(service.getCustomerAllocation(missionId));
+    }
+    @PutMapping("/customer-allocation")
+    public ApiResponse<List<ChecklistEvidenceResponse>> applyAllocation(@PathVariable String missionId,
+            @Valid @RequestBody MissionCustomerAllocationRequest request) {
+        return ApiResponse.ok(service.applyCustomerAllocation(missionId, request));
+    }
     @GetMapping("/checklist-executions/{executionId}/delivery-suggestion")
     public ApiResponse<ChecklistDeliverySuggestionResponse> getDeliverySuggestion(@PathVariable String missionId,
             @PathVariable String executionId) {
@@ -49,6 +58,11 @@ public class ChecklistEvidenceController {
             @PathVariable String executionId, @PathVariable String evidenceId,
             @Valid @RequestBody ChecklistImageContentAssessmentRequest request) {
         return ApiResponse.ok(contentAssessment.assess(missionId, executionId, evidenceId, request));
+    }
+    @PostMapping("/checklist-evidence/transfer")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void transfer(@PathVariable String missionId, @Valid @RequestBody TransferChecklistEvidenceRequest request) {
+        service.transfer(missionId, request);
     }
     @PostMapping("/checklist-evidence/batch")
     public ApiResponse<List<ChecklistEvidenceResponse>> batch(@PathVariable String missionId, @Valid @RequestBody BatchChecklistEvidenceRequest request) {

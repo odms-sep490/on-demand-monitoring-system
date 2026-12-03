@@ -42,7 +42,7 @@ class EvidenceHandoffTest {
         mission.setActualEndAt(Instant.now()); mission.setCompletedAt(Instant.now());
         execution.setId("e"); execution.setVersion(1L);
         execution.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);
-        var item = new OrderChecklistItem(); item.setContent("Inspect roof"); execution.setOrderChecklistItem(item);
+        var item = new OrderChecklistItem(); item.setContent("Inspect roof"); item.setId("item"); item.setEvidencePolicyVersion(0); item.setMinimumEvidenceCount(0); execution.setOrderChecklistItem(item);
         when(missions.findById("m")).thenReturn(Optional.of(mission));
         when(missions.findByIdForUpdate("m")).thenReturn(Optional.of(mission));
         when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution));
@@ -104,4 +104,32 @@ class EvidenceHandoffTest {
     @Test void initialInspectionDoesNotRequireCrewHandoff() {
         assertThatCode(() -> policy.requireReviewable("m")).doesNotThrowAnyException();
     }
+    @Test void sharedUnselectedEvidenceBlocksPilotHandoffUntilASecondValidatedImageIsAttached() {
+        var item=execution.getOrderChecklistItem();item.setEvidencePolicyVersion(3);item.setMinimumImageCount(1);
+        var secondItem=new OrderChecklistItem();secondItem.setId("item2");secondItem.setEvidencePolicyVersion(3);secondItem.setMinimumImageCount(1);
+        var second=new MissionChecklistExecution();second.setId("e2");second.setVersion(1L);second.setOrderChecklistItem(secondItem);second.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);
+        when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution,second));
+        when(evidence.ready(eq(second),anyList(),eq(false))).thenReturn(true);
+        var asset=validatedImage("shared");
+        var one=link("l1",execution,asset);var two=link("l2",second,asset);
+        when(evidence.active("m")).thenReturn(List.of(one,two));
+        assertThat(service.get("m").canSubmit()).isFalse();
+        assertThatThrownBy(()->service.submit("m",command())).isInstanceOfSatisfying(ApiException.class,
+                e->assertThat(e.getErrorCode()).isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET));
+        verify(submissions,never()).saveAndFlush(any());
+        var extra=link("l3",second,validatedImage("extra"));
+        when(evidence.active("m")).thenReturn(List.of(one,two,extra));
+        assertThat(service.get("m").canSubmit()).isTrue();
+        assertThatCode(()->service.submit("m",command())).doesNotThrowAnyException();
+        assertThat(one.isSelectedForCustomer()).isFalse();assertThat(two.getDetachedAt()).isNull();
+        verify(submissions).saveAndFlush(any());
+    }
+    private MediaAsset validatedImage(String id) {
+        var asset=new MediaAsset();asset.setId(id);asset.setChecksumSha256(id);asset.setType("IMAGE");asset.setSourceType("DRONE_CAMERA");
+        asset.setValidatedAt(Instant.now());asset.setMediaStatus(MediaStatus.PENDING_MANAGER_APPROVAL);asset.setStorageStatus(MediaStorageStatus.AVAILABLE);return asset;
+    }
+    private MissionChecklistEvidence link(String id,MissionChecklistExecution execution,MediaAsset asset) {
+        var link=new MissionChecklistEvidence();link.setId(id);link.setMissionChecklistExecution(execution);link.setMediaAsset(asset);return link;
+    }
+
 }

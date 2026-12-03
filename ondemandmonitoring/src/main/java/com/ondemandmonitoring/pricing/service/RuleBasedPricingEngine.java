@@ -13,7 +13,6 @@ import java.math.*;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.locationtech.jts.geom.Coordinate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -219,12 +218,8 @@ public class RuleBasedPricingEngine implements PricingEngine {
     }
     private BigDecimal polygonHectares(Order order) {
         if (order.getTargetArea() == null) return BigDecimal.ZERO;
-        Coordinate[] points = order.getTargetArea().getExteriorRing().getCoordinates();
-        if (points.length < 4) return BigDecimal.ZERO;
-        double lat0 = Arrays.stream(points).mapToDouble(c -> c.y).average().orElse(0);
-        double sx = 111_320d * Math.cos(Math.toRadians(lat0)), sy = 110_540d, twiceArea = 0;
-        for (int i = 0; i < points.length - 1; i++) twiceArea += points[i].x * sx * points[i + 1].y * sy - points[i + 1].x * sx * points[i].y * sy;
-        return BigDecimal.valueOf(Math.abs(twiceArea) / 2d / 10_000d).setScale(3, RoundingMode.HALF_UP);
+        return baseChecklistPrices.measureSquareMeters(order.getTargetArea())
+                .divide(BigDecimal.valueOf(10_000), 3, RoundingMode.HALF_UP);
     }
     private String shorten(String text) {
         if (text == null) return "";

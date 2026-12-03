@@ -105,9 +105,9 @@ public class ChecklistPriceCalculator {
 
         int extraImages = Math.max(0, requestedImages - includedImages);
         int extraVideos = Math.max(0, requestedVideos - includedVideos);
-        // One shared price list for extra images and videos. Customer-added work never has a list of its own, so its
-        // extra media is priced exactly like the same quantity on a catalog checklist.
-        String mediaProfile = in.custom() ? DEFAULT_PROFILE : profile;
+        // Customer-added work uses its own media tiers when configured. targetedProfileRules falls back to DEFAULT
+        // for older policies that predate customer-added media tiers.
+        String mediaProfile = profile;
         tierLines(policy, in.checklistId(), mediaProfile, MediaPricingComponent.EXTRA_IMAGE, extraImages, "ảnh bổ sung", lines);
         tierLines(policy, in.checklistId(), mediaProfile, MediaPricingComponent.EXTRA_VIDEO, extraVideos, "video bổ sung", lines);
 

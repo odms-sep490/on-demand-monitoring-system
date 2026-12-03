@@ -41,15 +41,15 @@ class MediaOrphanCleanupServiceTest {
         when(cleanup.completed(List.of("task"))).thenReturn(true);
         ReflectionTestUtils.setField(service, "delaySeconds", 0L);
     }
-    @Test void unreferencedDraftDeletesCanonicalAndKnownStagingKeysWithoutDeletingMetadata() {
+    @Test void detachedValidatedMediaDeletesCanonicalAndKnownStagingKeysWithoutDeletingMetadata() {
         var attempt = new MediaUploadAttempt(); attempt.setStorageKey("staging/media.jpg"); attempt.setStatus(UploadAttemptStatus.SUCCEEDED);
         when(attempts.findByMediaIdOrderByAttemptNumberDesc("media")).thenReturn(List.of(attempt));
         assertThat(service.cleanup()).isEqualTo(1);
         verify(cleanup).enqueue(eq("qa-only"), argThat((Collection<String> keys) -> keys.containsAll(List.of("canonical/media.jpg", "staging/media.jpg"))), eq("media"));
         verify(storage, never()).delete(anyString(), anyString());
         assertThat(asset.getStorageStatus()).isEqualTo(MediaStorageStatus.DELETED);
-        assertThat(asset.getMediaStatus()).isEqualTo(MediaStatus.RETRY_REQUIRED);
-        assertThat(asset.getValidatedAt()).isNull(); verify(media, never()).delete(any());
+        assertThat(asset.getMediaStatus()).isEqualTo(MediaStatus.REMOVED);
+        assertThat(asset.getValidatedAt()).isNotNull(); verify(media, never()).delete(any());
     }
     @Test void failedMultipartIsAbortedDuringOrphanCleanup() {
         var attempt = new MediaUploadAttempt(); attempt.setStatus(UploadAttemptStatus.FAILED);
@@ -64,11 +64,46 @@ class MediaOrphanCleanupServiceTest {
         assertThat(service.cleanup()).isZero(); verifyNoInteractions(storage);
         assertThat(asset.getOrphanCleanupRequestedAt()).isNull();
     }
-    @Test void acceptedOrPreviewMediaIsRetainedEvenWithoutAnActiveChecklistLink() {
-        asset.setMediaStatus(MediaStatus.AVAILABLE);
-        assertThat(service.cleanup()).isZero(); verifyNoInteractions(storage);
-        asset.setOrphanCleanupRequestedAt(Instant.now().minusSeconds(1000)); asset.setMediaStatus(MediaStatus.PENDING_MANAGER_APPROVAL); asset.setPreviewSelected(true);
-        assertThat(service.cleanup()).isZero(); verifyNoInteractions(storage);
+    @Test void previewMediaIsRetainedEvenWithoutAnActiveChecklistLink() {
+        asset.setPreviewSelected(true);
+        assertThat(service.cleanup()).isZero();
+        assertThat(asset.getOrphanCleanupRequestedAt()).isNull();
+        verifyNoInteractions(storage, cleanup);
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = MediaStatus.class, names = {"AVAILABLE", "PENDING_MANAGER_APPROVAL", "REJECTED"})
+    void lastDetachSchedulesCompletedMediaAndRetiresItAfterTheWait(MediaStatus status) {
+        asset.setMediaStatus(status); asset.setAvailableAt(Instant.now().minusSeconds(3600));
+        asset.setOrphanCleanupRequestedAt(null);
+        ReflectionTestUtils.setField(service, "delaySeconds", 300L);
+        service.request("media");
+        assertThat(asset.getOrphanCleanupRequestedAt()).isNotNull();
+        assertThat(service.cleanup()).isZero();
+        verifyNoInteractions(cleanup, storage);
+        assertThat(asset.getMediaStatus()).isEqualTo(status);
+        asset.setOrphanCleanupRequestedAt(Instant.now().minusSeconds(301));
+        assertThat(service.cleanup()).isEqualTo(1);
+        assertThat(asset.getMediaStatus()).isEqualTo(MediaStatus.REMOVED);
+        assertThat(asset.getStorageStatus()).isEqualTo(MediaStorageStatus.DELETED);
+        assertThat(asset.getAvailableAt()).isNotNull();
+        assertThat(asset.getValidatedAt()).isNotNull();
+    }
+    @Test void referencesAddedDuringTheWaitPreventDeletionAtClaimTime() {
+        asset.setMediaStatus(MediaStatus.AVAILABLE); asset.setOrphanCleanupRequestedAt(null);
+        service.request("media");
+        assertThat(asset.getOrphanCleanupRequestedAt()).isNotNull();
+        when(guard.hasEvidenceOrResultReferences("media")).thenReturn(true);
+        asset.setOrphanCleanupRequestedAt(Instant.now().minusSeconds(1));
+        assertThat(service.cleanup()).isZero();
+        assertThat(asset.getOrphanCleanupRequestedAt()).isNull();
+        assertThat(asset.getMediaStatus()).isEqualTo(MediaStatus.AVAILABLE);
+        verifyNoInteractions(storage, cleanup);
+    }
+    @Test void unfinishedOrphanUploadsKeepTheExistingRetryLifecycle() {
+        asset.setValidatedAt(null); asset.setMediaStatus(MediaStatus.RETRY_REQUIRED);
+        assertThat(service.cleanup()).isEqualTo(1);
+        assertThat(asset.getMediaStatus()).isEqualTo(MediaStatus.RETRY_REQUIRED);
+        assertThat(asset.getValidationError()).isEqualTo("ORPHAN_OBJECT_DELETED");
     }
     @Test void anUnexpiredTransferIsNotDeleted() {
         var attempt = new MediaUploadAttempt(); attempt.setStatus(UploadAttemptStatus.PENDING); attempt.setExpiresAt(Instant.now().plusSeconds(60));

@@ -59,9 +59,10 @@ class MediaObjectCleanupPostgresTest {
                             java.nio.charset.StandardCharsets.UTF_8);
         }
         int start = bootstrap.indexOf("CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox");
+        int end = bootstrap.indexOf(";", bootstrap.indexOf("CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention", start)) + 1;
         db.execute(
                 bootstrap
-                        .substring(start, bootstrap.indexOf("COMMIT;", start))
+                        .substring(start, end)
                         .replace("public.", ""));
         db.execute(
                 "CREATE TABLE drone_media(id varchar(255) PRIMARY KEY,s3_bucket text,s3_key"

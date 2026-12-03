@@ -88,40 +88,57 @@ public class RefundService {
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
     @Transactional
     public RefundResponse requestDepositRefund(String orderId, RequestDepositRefundRequest request) {
+        return requestDepositRefund(orderId, request, false);
+    }
+
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    @Transactional
+    public void requestDepositRefundOnOrderCancellation(String orderId, String reason) {
+        requestDepositRefund(orderId, new RequestDepositRefundRequest(reason), true);
+    }
+
+    private RefundResponse requestDepositRefund(
+            String orderId, RequestDepositRefundRequest request, boolean automaticCancellation) {
         Order order = orders.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found"));
+        if (automaticCancellation && (order.getOrderStatus() != OrderStatus.CANCELLED
+                || order.getCancellationReason() != OrderCancellationReason.MANAGER_REQUEST)) {
+            throw invalid("Automatic Deposit refunds require an Order cancelled by a Manager");
+        }
         if (refunds.existsByOrderId(orderId)) {
+            if (automaticCancellation) return null;
             throw new ApiException(ErrorCode.INVALID_REQUEST, "A refund request already exists for this Order");
         }
-        ensureEligibleOrder(order);
+        if (!automaticCancellation) ensureEligibleOrder(order);
 
-        Invoice invoice = invoices.findByOrderId(orderId)
+        var orderInvoice = invoices.findByOrderId(orderId);
+        if (automaticCancellation && orderInvoice.isEmpty()) return null;
+        Invoice invoice = invoices.findByIdForUpdate(orderInvoice
+                        .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND)).getId())
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
-        invoice = invoices.findByIdForUpdate(invoice.getId())
-                .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
-        if (invoice.getStatus() == InvoiceStatus.CANCELLED || invoice.getStatus() == InvoiceStatus.REFUNDED) {
-            throw invalid("The Order invoice is not eligible for a Deposit refund");
-        }
 
         List<Payment> invoicePayments = payments.findAllByInvoiceIdForUpdate(invoice.getId());
-        if (invoicePayments.stream().anyMatch(payment -> payment.getPaymentType() == PaymentType.DEPOSIT
-                && (payment.getStatus() == PaymentStatus.PENDING || payment.getStatus() == PaymentStatus.PROCESSING))) {
-            throw invalid("A pending Deposit payment must be verified before requesting a refund");
-        }
         List<Payment> successfulDeposits = invoicePayments.stream()
                 .filter(payment -> payment.getPaymentType() == PaymentType.DEPOSIT)
                 .filter(payment -> payment.getStatus() == PaymentStatus.SUCCESS && payment.getPaidAt() != null)
                 .filter(payment -> payment.getAmount() != null && payment.getAmount().signum() > 0)
                 .toList();
+        if (automaticCancellation && successfulDeposits.isEmpty()) return null;
+        if (invoice.getStatus() == InvoiceStatus.CANCELLED || invoice.getStatus() == InvoiceStatus.REFUNDED) {
+            throw invalid("The Order invoice is not eligible for a Deposit refund");
+        }
+        if (invoicePayments.stream().anyMatch(payment -> payment.getPaymentType() == PaymentType.DEPOSIT
+                && (payment.getStatus() == PaymentStatus.PENDING || payment.getStatus() == PaymentStatus.PROCESSING))) {
+            throw invalid("A pending Deposit payment must be verified before requesting a refund");
+        }
         BigDecimal paidDepositTotal = successfulDeposits.stream()
                 .map(Payment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
         boolean contractCancellation = isContractSystemCancellation(order);
-        if (successfulDeposits.isEmpty() || (!contractCancellation && paidDepositTotal.compareTo(invoice.getDepositAmount()) < 0)) {
+        if (successfulDeposits.isEmpty() || (!automaticCancellation && !contractCancellation
+                && paidDepositTotal.compareTo(invoice.getDepositAmount()) < 0)) {
             throw invalid("A fully paid, verified Deposit is required before requesting a refund");
         }
-        // Preserve the permit workflow's invoice cap. A system contract cancellation
-        // returns all verified deposits, including partial payments and excess receipts.
-        BigDecimal refundable = contractCancellation ? paidDepositTotal : invoice.getDepositAmount();
+        BigDecimal refundable = contractCancellation ? paidDepositTotal : paidDepositTotal.min(invoice.getDepositAmount());
 
         User manager = currentUser.getCurrentUser();
         Refund refund = new Refund();
@@ -426,15 +443,20 @@ public class RefundService {
                     && c.getContract().getStatus() == com.ondemandmonitoring.contract.enums.ContractStatus.CANCELLED).isPresent();
     }
 
+    private boolean managerCancellationHasExecution(Order order) {
+        return missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(order.getId())
+                .stream().anyMatch(mission -> mission.getActualStartAt() != null
+                        || mission.getCompletedAt() != null
+                        || EXECUTION_STARTED_STATUSES.contains(mission.getStatus()));
+    }
+
     private void ensureEligibleOrder(Order order) {
         OrderStatus status = order.getOrderStatus();
         if (status == OrderStatus.CANCELLED
                 && order.getCancellationReason() == OrderCancellationReason.MANAGER_REQUEST) {
-            boolean executionStarted = missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(order.getId())
-                    .stream().anyMatch(mission -> mission.getActualStartAt() != null
-                            || mission.getCompletedAt() != null
-                            || EXECUTION_STARTED_STATUSES.contains(mission.getStatus()));
-            if (executionStarted) throw invalid("A Deposit refund cannot be requested after Order execution has started");
+            if (managerCancellationHasExecution(order)) {
+                throw invalid("A Deposit refund cannot be requested after Order execution has started");
+            }
             return;
         }
         if (isContractSystemCancellation(order)) {

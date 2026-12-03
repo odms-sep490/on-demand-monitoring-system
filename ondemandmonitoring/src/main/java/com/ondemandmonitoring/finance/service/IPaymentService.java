@@ -1,6 +1,7 @@
 package com.ondemandmonitoring.finance.service;
 
 import com.ondemandmonitoring.finance.dto.PaymentResponse;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import com.ondemandmonitoring.finance.enums.PaymentWebhookResult;
 import com.ondemandmonitoring.finance.gateway.VerifiedWebhook;
 import java.util.List;
@@ -14,7 +15,13 @@ import java.util.Map;
  */
 public interface IPaymentService {
     PaymentResponse createDeposit(String invoiceId, String clientIp);
+    default PaymentResponse createDeposit(String invoiceId, String clientIp, PaymentClientPlatform platform) {
+        return createDeposit(invoiceId, clientIp);
+    }
     PaymentResponse createMissionPayment(String milestoneId, String clientIp);
+    default PaymentResponse createMissionPayment(String milestoneId, String clientIp, PaymentClientPlatform platform) {
+        return createMissionPayment(milestoneId, clientIp);
+    }
     PaymentResponse completeTestMissionPayment(String milestoneId);
     PaymentResponse completeTestDeposit(String invoiceId);
     PaymentResponse get(String paymentId);

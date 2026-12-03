@@ -453,22 +453,35 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
             return;
         }
 
+        boolean custom = existing.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM;
+        boolean singleCustomMediaEvidence = custom && explicitEvidence
+                && (item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                        || item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO);
+        int singleEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+        if (singleCustomMediaEvidence && (singleEvidenceCount < 1 || singleEvidenceCount > 50)) {
+            throw invalid("A custom checklist evidence count must be between 1 and 50");
+        }
         int requestedImages = item.getRequestedImageCount() != null
                 ? item.getRequestedImageCount()
-                : (explicitEvidence ? 0 : existing.getRequestedImageCount());
+                : singleCustomMediaEvidence
+                        ? item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE ? singleEvidenceCount : 0
+                        : explicitEvidence ? 0 : existing.getRequestedImageCount();
         int requestedVideos = item.getRequestedVideoCount() != null
                 ? item.getRequestedVideoCount()
-                : (explicitEvidence ? 0 : existing.getRequestedVideoCount());
+                : singleCustomMediaEvidence
+                        ? item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO ? singleEvidenceCount : 0
+                        : explicitEvidence ? 0 : existing.getRequestedVideoCount();
 
-        if (explicitMedia && requestedImages + requestedVideos < 1) {
+        if ((explicitMedia || singleCustomMediaEvidence) && requestedImages + requestedVideos < 1) {
             throw invalid("A checklist needs at least one image or video");
         }
-        if (explicitEvidence
+        if (explicitEvidence && !singleCustomMediaEvidence
                 && existing.getIncludedImageCountSnapshot() + existing.getIncludedVideoCountSnapshot() > 0) {
             throw invalid("A checklist with included media allowance must specify requested media counts");
         }
 
-        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, requestedImages, requestedVideos);
+        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, singleCustomMediaEvidence,
+                requestedImages, requestedVideos);
     }
 
     private void populateNewSnapshot(
@@ -501,9 +514,24 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
                     "Configure a positive standard area for checklist: " + source.getContent());
         }
 
-        int requestedImages = item.getRequestedImageCount() == null ? includedImages : item.getRequestedImageCount();
-        int requestedVideos = item.getRequestedVideoCount() == null ? includedVideos : item.getRequestedVideoCount();
-        if (explicitMedia && requestedImages + requestedVideos < 1) {
+        boolean singleCustomMediaEvidence = custom && explicitEvidence
+                && (item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                        || item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO);
+        int singleEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+        if (singleCustomMediaEvidence && (singleEvidenceCount < 1 || singleEvidenceCount > 50)) {
+            throw invalid("A custom checklist evidence count must be between 1 and 50");
+        }
+        int requestedImages = item.getRequestedImageCount() != null ? item.getRequestedImageCount()
+                : custom && (explicitMedia || singleCustomMediaEvidence)
+                        ? singleCustomMediaEvidence && item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                                ? singleEvidenceCount : 0
+                        : includedImages;
+        int requestedVideos = item.getRequestedVideoCount() != null ? item.getRequestedVideoCount()
+                : custom && (explicitMedia || singleCustomMediaEvidence)
+                        ? singleCustomMediaEvidence && item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO
+                                ? singleEvidenceCount : 0
+                        : includedVideos;
+        if ((explicitMedia || singleCustomMediaEvidence) && requestedImages + requestedVideos < 1) {
             throw invalid("A checklist needs at least one image or video");
         }
 
@@ -523,7 +551,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         entity.setIncludedLengthKmSnapshot(BigDecimal.ZERO);
         entity.setIncludedAltitudeMSnapshot(BigDecimal.ZERO);
 
-        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, requestedImages, requestedVideos);
+        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, singleCustomMediaEvidence,
+                requestedImages, requestedVideos);
 
         entity.setSourceChecklist(source);
         entity.setDifficultySnapshot(ChecklistDifficulty.BASIC);
@@ -555,11 +584,13 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
             OrderChecklistUpdateItemRequest item,
             boolean explicitMedia,
             boolean explicitEvidence,
+            boolean singleCustomMediaEvidence,
             int requestedImages,
             int requestedVideos) {
         entity.setRequestedImageCount(requestedImages);
         entity.setRequestedVideoCount(requestedVideos);
-        if (explicitMedia || (!explicitEvidence && requestedImages + requestedVideos > 0)) {
+        if (explicitMedia || singleCustomMediaEvidence
+                || (!explicitEvidence && requestedImages + requestedVideos > 0)) {
             entity.setEvidencePolicyVersion(3);
             entity.setMinimumImageCount(requestedImages);
             entity.setMinimumVideoCount(requestedVideos);
@@ -571,7 +602,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
                 throw invalid(
                         "Image-and-video evidence needs requestedImageCount and requestedVideoCount, not a single minimum");
             }
-            int minimumEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+            int minimumEvidenceCount = singleCustomMediaEvidence ? requestedImages + requestedVideos
+                    : item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
             RequiredEvidenceType requiredEvidenceType = item.getRequiredEvidenceType() == null
                     ? RequiredEvidenceType.IMAGE_OR_VIDEO
                     : item.getRequiredEvidenceType();

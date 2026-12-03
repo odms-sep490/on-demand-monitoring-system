@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.config;
 
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
@@ -11,8 +12,10 @@ public record VnPayProperties(
         String paymentUrl,
         String queryUrl,
         String returnUrl,
+        String mobileReturnUrl,
         String ipnUrl,
         String frontendResultUrl,
+        String mobileResultUrl,
         String version,
         String command,
         String orderType,
@@ -24,6 +27,7 @@ public record VnPayProperties(
 
     @ConstructorBinding
     public VnPayProperties {
+        mobileResultUrl = isBlank(mobileResultUrl) ? "odms://payment/result" : mobileResultUrl.trim();
         version = isBlank(version) ? "2.1.0" : version;
         command = isBlank(command) ? "pay" : command;
         orderType = isBlank(orderType) ? "other" : orderType;
@@ -38,8 +42,18 @@ public record VnPayProperties(
             String returnUrl, String ipnUrl, String frontendResultUrl, String version, String command,
             String orderType, String locale, int expireMinutes, int queryConnectTimeoutMs,
             int queryReadTimeoutMs) {
-        this(tmnCode, hashSecret, paymentUrl, queryUrl, returnUrl, ipnUrl, frontendResultUrl, version,
-                command, orderType, locale, expireMinutes, queryConnectTimeoutMs, queryReadTimeoutMs, "SANDBOX");
+        this(tmnCode, hashSecret, paymentUrl, queryUrl, returnUrl, null, ipnUrl, frontendResultUrl,
+                null, version, command, orderType, locale, expireMinutes, queryConnectTimeoutMs,
+                queryReadTimeoutMs, "SANDBOX");
+    }
+
+    public VnPayProperties(String tmnCode, String hashSecret, String paymentUrl, String queryUrl,
+            String returnUrl, String ipnUrl, String frontendResultUrl, String version, String command,
+            String orderType, String locale, int expireMinutes, int queryConnectTimeoutMs,
+            int queryReadTimeoutMs, String mode) {
+        this(tmnCode, hashSecret, paymentUrl, queryUrl, returnUrl, null, ipnUrl, frontendResultUrl,
+                null, version, command, orderType, locale, expireMinutes, queryConnectTimeoutMs,
+                queryReadTimeoutMs, mode);
     }
 
     public boolean configured() {
@@ -48,6 +62,28 @@ public record VnPayProperties(
 
     public boolean queryConfigured() {
         return configured() && !isBlank(queryUrl);
+    }
+
+    /** Returns the VNPAY vnp_ReturnUrl for the requested client device platform. */
+    public String effectiveReturnUrl(PaymentClientPlatform platform) {
+        if (platform == PaymentClientPlatform.MOBILE) {
+            return effectiveMobileReturnUrl();
+        }
+        return returnUrl;
+    }
+
+    /** Uses explicit mobileReturnUrl when configured, or derives /mobile from returnUrl so the host stays consistent. */
+    public String effectiveMobileReturnUrl() {
+        if (!isBlank(mobileReturnUrl)) {
+            return mobileReturnUrl.trim();
+        }
+        if (isBlank(returnUrl)) {
+            return returnUrl;
+        }
+        String normalized = returnUrl.endsWith("/")
+                ? returnUrl.substring(0, returnUrl.length() - 1)
+                : returnUrl;
+        return normalized.endsWith("/mobile") ? normalized : normalized + "/mobile";
     }
 
     private static boolean isBlank(String value) {

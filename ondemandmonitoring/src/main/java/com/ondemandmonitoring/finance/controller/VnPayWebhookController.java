@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.controller;
 
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import com.ondemandmonitoring.finance.service.IVnPayCallbackService;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -24,5 +25,10 @@ public class VnPayWebhookController {
     @GetMapping("/vnpay/return")
     public RedirectView returnFromVnPay(@RequestParam Map<String, String> parameters) {
         return new RedirectView(callbackService.buildReturnRedirect(parameters));
+    }
+
+    @GetMapping("/vnpay/return/mobile")
+    public RedirectView returnMobileFromVnPay(@RequestParam Map<String, String> parameters) {
+        return new RedirectView(callbackService.buildReturnRedirect(parameters, PaymentClientPlatform.MOBILE));
     }
 }

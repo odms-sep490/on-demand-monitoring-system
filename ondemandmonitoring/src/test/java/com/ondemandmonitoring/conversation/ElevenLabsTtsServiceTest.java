@@ -32,6 +32,10 @@ class ElevenLabsTtsServiceTest {
 
     @BeforeEach
     void setUp() throws IOException {
+        responseBody = new byte[256];
+        responseBody[0] = 'I';
+        responseBody[1] = 'D';
+        responseBody[2] = '3';
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             requestCount.incrementAndGet();
@@ -60,7 +64,8 @@ class ElevenLabsTtsServiceTest {
                 "eleven_flash_v2_5", baseUrl, 0.40, 0.85, 0.20, 1.05, 15, false);
 
         assertThat(service.isPrimaryProvider()).isTrue();
-        var first = service.synthesize("Xin chào, MiMi sẵn sàng hỗ trợ bạn.");
+        String uniquePhrase = "Xin chào, MiMi sẵn sàng hỗ trợ bạn " + System.nanoTime() + ".";
+        var first = service.synthesize(uniquePhrase);
         assertThat(first.provider()).isEqualTo("elevenlabs");
         assertThat(first.modelId()).isEqualTo("eleven_flash_v2_5");
         assertThat(first.contentType()).contains("audio/mpeg");
@@ -77,7 +82,7 @@ class ElevenLabsTtsServiceTest {
         assertThat(sent.path("voice_settings").path("speed").asDouble()).isEqualTo(1.05);
 
         // Second identical phrase must hit LRU cache (0 extra ElevenLabs API credits)
-        var second = service.synthesize("  Xin chào,  MiMi sẵn sàng hỗ trợ bạn. ");
+        var second = service.synthesize("  " + uniquePhrase + " ");
         assertThat(second.cacheHit()).isTrue();
         assertThat(requestCount.get()).isEqualTo(1);
         assertThat(service.getCacheHits()).isEqualTo(1);
@@ -89,7 +94,8 @@ class ElevenLabsTtsServiceTest {
                 mapper, "elevenlabs", "sk_test_secret_never_leak", "voice_mimi_123",
                 "eleven_flash_v2_5", baseUrl, 0.40, 0.85, 0.20, 1.05, 15, false);
 
-        var stream1 = service.synthesizeStream("Dạ, MiMi nghe nè!");
+        String uniqueStream = "Dạ, MiMi nghe nè " + System.nanoTime() + "!";
+        var stream1 = service.synthesizeStream(uniqueStream);
         assertThat(stream1.cacheHit()).isFalse();
         assertThat(stream1.provider()).isEqualTo("elevenlabs");
         ByteArrayOutputStream out1 = new ByteArrayOutputStream();
@@ -98,7 +104,7 @@ class ElevenLabsTtsServiceTest {
         assertThat(requestCount.get()).isEqualTo(1);
 
         // Second call streams directly from LRU cache with 0 ElevenLabs calls
-        var stream2 = service.synthesizeStream("Dạ, MiMi nghe nè!");
+        var stream2 = service.synthesizeStream(uniqueStream);
         assertThat(stream2.cacheHit()).isTrue();
         ByteArrayOutputStream out2 = new ByteArrayOutputStream();
         stream2.body().writeTo(out2);

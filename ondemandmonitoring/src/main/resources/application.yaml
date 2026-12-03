@@ -147,8 +147,10 @@ vnpay:
   payment-url: ${VNPAY_PAYMENT_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
   query-url: ${VNPAY_QUERY_URL:https://sandbox.vnpayment.vn/merchant_webapi/api/transaction}
   return-url: ${VNPAY_RETURN_URL:http://localhost:8080/api/payments/vnpay/return}
+  mobile-return-url: ${VNPAY_MOBILE_RETURN_URL:}
   ipn-url: ${VNPAY_IPN_URL:http://localhost:8080/api/payments/vnpay/ipn}
   frontend-result-url: ${PAYMENT_FRONTEND_RESULT_URL:http://localhost:5173/#payment/result}
+  mobile-result-url: ${PAYMENT_MOBILE_RESULT_URL:odms://payment/result}
   version: ${VNPAY_VERSION:2.1.0}
   command: ${VNPAY_COMMAND:pay}
   order-type: ${VNPAY_ORDER_TYPE:other}
@@ -190,6 +192,13 @@ ai:
     connect-timeout-ms: ${AI_OPENROUTER_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${AI_OPENROUTER_READ_TIMEOUT_MS:60000}
     max-tokens: ${AI_OPENROUTER_MAX_TOKENS:1200}
+  deepseek:
+    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+    api-key: ${DEEPSEEK_API_KEY:}
+    model: ${DEEPSEEK_MODEL:deepseek-chat}
+    connect-timeout-ms: ${DEEPSEEK_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${DEEPSEEK_READ_TIMEOUT_MS:20000}
+    max-tokens: ${DEEPSEEK_MAX_TOKENS:1000}
   checklist-vision:
     enabled: ${AI_CHECKLIST_VISION_ENABLED:false}
     provider: ${AI_CHECKLIST_VISION_PROVIDER:OPENROUTER}

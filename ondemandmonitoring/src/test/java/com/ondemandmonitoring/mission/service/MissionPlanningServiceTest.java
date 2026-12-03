@@ -36,6 +36,7 @@ class MissionPlanningServiceTest {
     @org.mockito.Mock MissionMapper mapper;
     @org.mockito.Mock InvoiceRepository invoices;
     @org.mockito.Mock IMissionPaymentEligibilityService paymentEligibility;
+    @org.mockito.Mock IMissionCancellationService missionCancellations;
     @org.mockito.Mock com.ondemandmonitoring.user.service.AuthenticatedUserResolver actor;
     @org.mockito.InjectMocks MissionService service;
     AutoCloseable mocks;
@@ -45,6 +46,7 @@ class MissionPlanningServiceTest {
 
     @BeforeEach void setup() {
         mocks = org.mockito.MockitoAnnotations.openMocks(this);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "missionCancellationService", missionCancellations);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionChecklistAssignmentRepository", assignments);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "missionChecklistExecutionRepository", executions);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "orderChecklistItemRepository", items);
@@ -134,6 +136,54 @@ class MissionPlanningServiceTest {
         verify(schedules).saveAll(List.of(missionSchedule));
         verify(assignments,never()).deleteAll(any());
         verify(missions,never()).delete(any(Mission.class));
+    }
+
+    @Test void orderCancellationStopsMissionsBeforeExecutionAndReleasesReservations() {
+        mission.setStatus(MissionStatus.READY);
+        var pending = new Mission();
+        pending.setId("pending"); pending.setOrder(order); pending.setStatus(MissionStatus.PENDING_CONFIRMATION);
+        when(missions.findIdsByOrderIdOrderById("o")).thenReturn(List.of("m", "pending"));
+        when(missions.findByIdForUpdate("m")).thenReturn(Optional.of(mission));
+        when(missions.findByIdForUpdate("pending")).thenReturn(Optional.of(pending));
+        when(actor.getCurrentUserId()).thenReturn("manager");
+        var schedule = UserSchedule.builder().scheduleType(UserScheduleType.MISSION).build();
+        when(schedules.findByReferenceId("m")).thenReturn(List.of(schedule));
+
+        service.cancelUnstartedMissionsForOrder("o", "Cannot proceed");
+
+        assertEquals(MissionStatus.CANCELLED, mission.getStatus());
+        assertEquals(MissionStatus.CANCELLED, pending.getStatus());
+        assertEquals("Cannot proceed", mission.getCancellationReason());
+        assertEquals(6, order.getExecutionPlan().getRevision());
+        assertEquals(com.ondemandmonitoring.userschedule.enums.UserScheduleStatus.CANCELLED, schedule.getStatus());
+        verify(resources).release("m", "MISSION_CANCELLED");
+        verify(resources).release("pending", "MISSION_CANCELLED");
+    }
+
+    @Test void orderCancellationDelegatesRunningMissionAndReleasesOnlyUnstartedResources() {
+        var running = new Mission();
+        running.setId("running"); running.setStatus(MissionStatus.IN_PROGRESS);
+        when(missions.findIdsByOrderIdOrderById("o")).thenReturn(List.of("m", "running"));
+        when(missions.findByIdForUpdate("m")).thenReturn(Optional.of(mission));
+        when(missions.findByIdForUpdate("running")).thenReturn(Optional.of(running));
+        doAnswer(invocation -> {
+            running.setStatus(MissionStatus.CANCELLED);
+            order.getExecutionPlan().setRevision(order.getExecutionPlan().getRevision() + 1);
+            return null;
+        }).when(missionCancellations).cancel(eq("running"), any());
+
+        service.cancelUnstartedMissionsForOrder("o", "Cannot proceed");
+
+        assertEquals(MissionStatus.CANCELLED, mission.getStatus());
+        assertEquals(MissionStatus.CANCELLED, running.getStatus());
+        assertEquals(7L, order.getExecutionPlan().getRevision());
+        var request = org.mockito.ArgumentCaptor.forClass(
+                com.ondemandmonitoring.mission.dto.request.MissionCancelRequest.class);
+        verify(missionCancellations).cancel(eq("running"), request.capture());
+        assertEquals(5L, request.getValue().expectedPlanRevision());
+        assertEquals("Cannot proceed", request.getValue().reason());
+        verify(resources).release("m", "MISSION_CANCELLED");
+        verify(resources, never()).release(eq("running"), anyString());
     }
 
     @Test void cannotDeleteFinalizedOrExecutedMission() {

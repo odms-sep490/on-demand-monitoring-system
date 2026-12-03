@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.ondemandmonitoring.common.exception.ApiException;
+import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.dto.request.OrderCreateRequest;
 import com.ondemandmonitoring.order.dto.request.OrderDeliverableRequest;
@@ -594,23 +595,17 @@ class OrderServiceTest {
                 order.getFlightAreaReview().getLegalReviewStatus());
     }
 
-    private com.ondemandmonitoring.mission.repository.MissionRepository managerCancellationSetup(Order order,
-            com.ondemandmonitoring.mission.enums.MissionStatus... missionStatuses) {
-        var missionRepository = mock(com.ondemandmonitoring.mission.repository.MissionRepository.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(orderService, "missions", missionRepository);
-        List<com.ondemandmonitoring.mission.domain.Mission> orderMissions = new java.util.ArrayList<>();
-        for (var status : missionStatuses) {
-            var mission = new com.ondemandmonitoring.mission.domain.Mission();
-            mission.setStatus(status);
-            orderMissions.add(mission);
-        }
-        when(missionRepository.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(order.getId())).thenReturn(orderMissions);
+    private com.ondemandmonitoring.mission.service.IMissionService managerCancellationSetup(Order order) {
+        var refunds = mock(com.ondemandmonitoring.refund.service.RefundService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(orderService, "refunds", refunds);
+        var missionService = mock(com.ondemandmonitoring.mission.service.IMissionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(orderService, "missionService", missionService);
         when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
         when(orderRepository.save(order)).thenReturn(order);
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                 new org.springframework.security.authentication.UsernamePasswordAuthenticationToken("manager", null,
                         List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_MANAGER"))));
-        return missionRepository;
+        return missionService;
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -622,28 +617,25 @@ class OrderServiceTest {
     void managerCannotCancelOrderWhileAMissionIsExecuting() {
         Order order = Order.builder().orderStatus(OrderStatus.IN_PROGRESS).build();
         order.setId("cancel-in-progress");
-        managerCancellationSetup(order, com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS);
+        var missionService = managerCancellationSetup(order);
+        org.mockito.Mockito.doThrow(new ApiException(ErrorCode.MISSION_CANCELLATION_NOT_ALLOWED))
+                .when(missionService).cancelUnstartedMissionsForOrder(order.getId(), "Khach doi y");
         assertThrows(ApiException.class, () -> orderService.cancelBeforeReview(order.getId(), "Khach doi y"));
         assertEquals(OrderStatus.IN_PROGRESS, order.getOrderStatus());
         verify(orderRepository, never()).save(any());
     }
 
     @Test
-    void managerCannotCancelApprovedOrderWithAReadyMission() {
+    void managerStopsUnstartedMissionsBeforeCancellingAndRequestingRefund() {
         Order order = Order.builder().orderStatus(OrderStatus.APPROVED).build();
         order.setId("cancel-ready");
-        managerCancellationSetup(order, com.ondemandmonitoring.mission.enums.MissionStatus.READY);
-        assertThrows(ApiException.class, () -> orderService.cancelBeforeReview(order.getId(), "Khach doi y"));
-        assertEquals(OrderStatus.APPROVED, order.getOrderStatus());
-    }
-
-    @Test
-    void managerCanCancelOrderOnceItsMissionsAreClosed() {
-        Order order = Order.builder().orderStatus(OrderStatus.APPROVED).build();
-        order.setId("cancel-closed");
-        managerCancellationSetup(order, com.ondemandmonitoring.mission.enums.MissionStatus.CANCELLED,
-                com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING);
+        var missionService = managerCancellationSetup(order);
         assertEquals(OrderStatus.CANCELLED,
                 orderService.cancelBeforeReview(order.getId(), "Khach doi y").getOrderStatus());
+        var refunds = (com.ondemandmonitoring.refund.service.RefundService)
+                org.springframework.test.util.ReflectionTestUtils.getField(orderService, "refunds");
+        var calls = org.mockito.Mockito.inOrder(missionService, refunds);
+        calls.verify(missionService).cancelUnstartedMissionsForOrder(order.getId(), "Khach doi y");
+        calls.verify(refunds).requestDepositRefundOnOrderCancellation(order.getId(), "Khach doi y");
     }
 }

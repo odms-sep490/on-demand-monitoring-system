@@ -7,18 +7,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.ondemandmonitoring.finance.dto.PaymentResponse;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import com.ondemandmonitoring.finance.enums.PaymentProvider;
 import com.ondemandmonitoring.finance.enums.PaymentStatus;
 import com.ondemandmonitoring.finance.enums.PaymentType;
 import com.ondemandmonitoring.finance.gateway.PaymentGateway;
+import com.ondemandmonitoring.finance.gateway.PaymentLinkCommand;
+import com.ondemandmonitoring.finance.gateway.PaymentLinkResult;
 import com.ondemandmonitoring.finance.gateway.PaymentQueryCommand;
 import com.ondemandmonitoring.finance.gateway.PaymentStatusGateway;
 import com.ondemandmonitoring.finance.gateway.VerifiedWebhook;
-import java.math.BigDecimal;
-
 import com.ondemandmonitoring.finance.record.PaymentReconciliationContext;
+import com.ondemandmonitoring.finance.record.PreparedPayment;
+import java.math.BigDecimal;
 import com.ondemandmonitoring.finance.service.impl.PaymentService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class PaymentServiceTest {
     private final IPaymentPersistenceService persistence = mock(IPaymentPersistenceService.class);
@@ -77,6 +81,30 @@ class PaymentServiceTest {
         when(persistence.pendingReferencesForOrder("o1")).thenReturn(java.util.List.of());
         assertThat(service.refreshOrderPayments("o1", "127.0.0.1")).isZero();
         org.mockito.Mockito.verifyNoInteractions(statusGateway);
+    }
+
+    @Test
+    void createDepositPassesPlatformAndRefreshesPendingWebUrlForMobile() {
+        PaymentResponse existingWeb = new PaymentResponse("p1", "i1", 123456L, PaymentType.DEPOSIT, null,
+                new BigDecimal("300000"), "VND", PaymentStatus.PENDING, PaymentProvider.VNPAY,
+                "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_ReturnUrl=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fpayments%2Fvnpay%2Freturn",
+                "123456", null, null);
+        PaymentResponse updatedMobile = new PaymentResponse("p1", "i1", 123456L, PaymentType.DEPOSIT, null,
+                new BigDecimal("300000"), "VND", PaymentStatus.PENDING, PaymentProvider.VNPAY,
+                "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?vnp_ReturnUrl=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fpayments%2Fvnpay%2Freturn%2Fmobile",
+                "123456", null, null);
+        when(persistence.prepareDeposit("i1")).thenReturn(
+                new PreparedPayment("p1", "123456", new BigDecimal("300000"), "OMSS DEP 123456", true, existingWeb));
+        PaymentLinkResult mobileLink = new PaymentLinkResult(null, updatedMobile.paymentUrl(), "20261007090000");
+        when(paymentGateway.createPaymentLink(any(PaymentLinkCommand.class))).thenReturn(mobileLink);
+        when(persistence.attachLink("p1", mobileLink)).thenReturn(updatedMobile);
+
+        PaymentResponse result = service.createDeposit("i1", "127.0.0.1", PaymentClientPlatform.MOBILE);
+
+        ArgumentCaptor<PaymentLinkCommand> captor = ArgumentCaptor.forClass(PaymentLinkCommand.class);
+        verify(paymentGateway).createPaymentLink(captor.capture());
+        assertThat(captor.getValue().platform()).isEqualTo(PaymentClientPlatform.MOBILE);
+        assertThat(result.paymentUrl()).contains("%2Fmobile");
     }
 
     private PaymentResponse payment(PaymentStatus status) {

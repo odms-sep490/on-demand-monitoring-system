@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.finance.config.VnPayProperties;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
@@ -44,7 +45,36 @@ class VnPayPaymentGatewayTest {
                 .startsWith("https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?")
                 .contains("vnp_Amount=30000000")
                 .contains("vnp_TxnRef=123456")
+                .contains("vnp_ReturnUrl=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fpayments%2Fvnpay%2Freturn")
                 .contains("vnp_SecureHash=");
+    }
+
+    @Test
+    void usesMobileReturnUrlWhenPlatformIsMobile() {
+        PaymentLinkResult derivedResult = gateway.createPaymentLink(
+                new PaymentLinkCommand("123456", new java.math.BigDecimal("300000"),
+                        "OMSS DEP 123456", "127.0.0.1", PaymentClientPlatform.MOBILE));
+
+        assertThat(derivedResult.paymentUrl())
+                .contains("vnp_ReturnUrl=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fpayments%2Fvnpay%2Freturn%2Fmobile");
+
+        VnPayProperties customMobileProps = new VnPayProperties(
+                "TESTCODE", SECRET, "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+                "https://sandbox.vnpayment.vn/merchant_webapi/api/transaction",
+                "http://localhost:8080/api/payments/vnpay/return",
+                "https://mobile.example.com/api/payments/vnpay/return/mobile",
+                "http://localhost:8080/api/payments/vnpay/ipn",
+                "http://localhost:5173/#payment/result",
+                "odms://payment/result",
+                "2.1.0", "pay", "other", "vn", 15, 3000, 5000, "SANDBOX");
+        VnPayPaymentGateway customGateway = new VnPayPaymentGateway(customMobileProps, new VnPaySigner(customMobileProps));
+
+        PaymentLinkResult customResult = customGateway.createPaymentLink(
+                new PaymentLinkCommand("123456", new java.math.BigDecimal("300000"),
+                        "OMSS DEP 123456", "127.0.0.1", PaymentClientPlatform.MOBILE));
+
+        assertThat(customResult.paymentUrl())
+                .contains("vnp_ReturnUrl=https%3A%2F%2Fmobile.example.com%2Fapi%2Fpayments%2Fvnpay%2Freturn%2Fmobile");
     }
 
     @Test

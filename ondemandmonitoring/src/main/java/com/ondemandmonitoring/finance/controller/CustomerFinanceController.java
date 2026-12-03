@@ -2,6 +2,7 @@ package com.ondemandmonitoring.finance.controller;
 
 import com.ondemandmonitoring.common.api.ApiResponse;
 import com.ondemandmonitoring.finance.dto.*;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import com.ondemandmonitoring.finance.service.IPaymentService;
 import com.ondemandmonitoring.finance.service.IQuoteService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,13 +36,29 @@ public class CustomerFinanceController {
     }
 
     @PostMapping("/invoices/{invoiceId}/payments/deposit")
-    public ApiResponse<PaymentResponse> deposit(@PathVariable String invoiceId, HttpServletRequest request) {
-        return ApiResponse.ok("Deposit payment link ready", paymentService.createDeposit(invoiceId, request.getRemoteAddr()));
+    public ApiResponse<PaymentResponse> deposit(
+            @PathVariable String invoiceId,
+            @RequestParam(required = false) String platform,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                "Deposit payment link ready",
+                paymentService.createDeposit(
+                        invoiceId,
+                        request.getRemoteAddr(),
+                        PaymentClientPlatform.fromNullable(platform)));
     }
 
     @PostMapping("/mission-payment-milestones/{milestoneId}/payments")
-    public ApiResponse<PaymentResponse> missionPayment(@PathVariable String milestoneId, HttpServletRequest request) {
-        return ApiResponse.ok("Mission payment link ready", paymentService.createMissionPayment(milestoneId, request.getRemoteAddr()));
+    public ApiResponse<PaymentResponse> missionPayment(
+            @PathVariable String milestoneId,
+            @RequestParam(required = false) String platform,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                "Mission payment link ready",
+                paymentService.createMissionPayment(
+                        milestoneId,
+                        request.getRemoteAddr(),
+                        PaymentClientPlatform.fromNullable(platform)));
     }
 
     @PostMapping("/mission-payment-milestones/{milestoneId}/payments/test")

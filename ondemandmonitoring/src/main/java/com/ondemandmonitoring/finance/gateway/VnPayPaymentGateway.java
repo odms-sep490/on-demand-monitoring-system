@@ -69,7 +69,7 @@ public class VnPayPaymentGateway implements PaymentGateway, PaymentStatusGateway
         fields.put("vnp_OrderInfo", command.description());
         fields.put("vnp_OrderType", properties.orderType());
         fields.put("vnp_Locale", properties.locale());
-        fields.put("vnp_ReturnUrl", properties.returnUrl());
+        fields.put("vnp_ReturnUrl", properties.effectiveReturnUrl(command.platform()));
         fields.put("vnp_IpAddr", normalizeIp(command.clientIp()));
         fields.put("vnp_CreateDate", VNPAY_TIME.format(createdAt));
         fields.put("vnp_ExpireDate", VNPAY_TIME.format(createdAt.plusMinutes(properties.expireMinutes())));

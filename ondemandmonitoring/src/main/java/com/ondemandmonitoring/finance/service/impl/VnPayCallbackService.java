@@ -3,6 +3,7 @@ package com.ondemandmonitoring.finance.service.impl;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.config.VnPayProperties;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import java.util.Map;
 
 import com.ondemandmonitoring.finance.service.IPaymentService;
@@ -34,14 +35,39 @@ public class VnPayCallbackService implements IVnPayCallbackService {
 
     @Override
     public String buildReturnRedirect(Map<String, String> parameters) {
-        String target = properties.frontendResultUrl();
+        return buildReturnRedirect(parameters, PaymentClientPlatform.WEB);
+    }
+
+    @Override
+    public String buildReturnRedirect(Map<String, String> parameters, PaymentClientPlatform platform) {
+        PaymentClientPlatform resolved = platform == null ? PaymentClientPlatform.WEB : platform;
+        String target = resolved == PaymentClientPlatform.MOBILE
+                ? properties.mobileResultUrl()
+                : properties.frontendResultUrl();
         try {
             var verified = paymentService.processVerifiedVnPayReturn(parameters);
-            if (!verified.successful()) target = target.replace("#payment/result", "#payment/cancel");
-            return target + separator(target) + "transactionReference=" + verified.transactionReference();
+            if (!verified.successful()) {
+                target = cancelResultUrl(target, resolved);
+            }
+            String redirect = target + separator(target) + "transactionReference=" + verified.transactionReference();
+            if (resolved == PaymentClientPlatform.MOBILE) {
+                redirect += "&status=" + (verified.successful() ? "success" : "cancel");
+            }
+            return redirect;
         } catch (RuntimeException exception) {
-            return target + separator(target) + "error=invalid-signature";
+            String redirect = target + separator(target) + "error=invalid-signature";
+            if (resolved == PaymentClientPlatform.MOBILE) {
+                redirect += "&status=error";
+            }
+            return redirect;
         }
+    }
+
+    private String cancelResultUrl(String target, PaymentClientPlatform platform) {
+        if (platform == PaymentClientPlatform.MOBILE) {
+            return target.replace("payment/result", "payment/cancel");
+        }
+        return target.replace("#payment/result", "#payment/cancel");
     }
 
     private Map<String, String> response(PaymentWebhookResult result) {

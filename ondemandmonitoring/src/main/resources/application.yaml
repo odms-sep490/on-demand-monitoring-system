@@ -147,8 +147,10 @@ vnpay:
   payment-url: ${VNPAY_PAYMENT_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
   query-url: ${VNPAY_QUERY_URL:https://sandbox.vnpayment.vn/merchant_webapi/api/transaction}
   return-url: ${VNPAY_RETURN_URL:http://localhost:8080/api/payments/vnpay/return}
+  mobile-return-url: ${VNPAY_MOBILE_RETURN_URL:}
   ipn-url: ${VNPAY_IPN_URL:http://localhost:8080/api/payments/vnpay/ipn}
   frontend-result-url: ${PAYMENT_FRONTEND_RESULT_URL:http://localhost:5173/#payment/result}
+  mobile-result-url: ${PAYMENT_MOBILE_RESULT_URL:odms://payment/result}
   version: ${VNPAY_VERSION:2.1.0}
   command: ${VNPAY_COMMAND:pay}
   order-type: ${VNPAY_ORDER_TYPE:other}

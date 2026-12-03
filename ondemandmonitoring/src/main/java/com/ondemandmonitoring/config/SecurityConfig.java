@@ -59,6 +59,7 @@ public class SecurityConfig {
             "/api/auth/logout",
             "/api/payments/vnpay/ipn",
             "/api/payments/vnpay/return",
+            "/api/payments/vnpay/return/mobile",
             "/api/v1/auth/register",
             "/api/v1/auth/verify-otp",
             "/api/v1/auth/resend-otp",

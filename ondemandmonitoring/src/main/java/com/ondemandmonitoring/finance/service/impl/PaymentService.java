@@ -3,6 +3,7 @@ package com.ondemandmonitoring.finance.service.impl;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.dto.PaymentResponse;
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import com.ondemandmonitoring.finance.enums.PaymentStatus;
 import com.ondemandmonitoring.finance.enums.PaymentWebhookResult;
 import com.ondemandmonitoring.finance.gateway.*;
@@ -32,11 +33,22 @@ public class PaymentService implements IPaymentService {
     private final Environment environment;
 
     public PaymentResponse createDeposit(String invoiceId, String clientIp) {
-        return createPrepared(persistence.prepareDeposit(invoiceId), clientIp);
+        return createDeposit(invoiceId, clientIp, PaymentClientPlatform.WEB);
     }
+
+    @Override
+    public PaymentResponse createDeposit(String invoiceId, String clientIp, PaymentClientPlatform platform) {
+        return createPrepared(persistence.prepareDeposit(invoiceId), clientIp, platform);
+    }
+
     public PaymentResponse createMissionPayment(String milestoneId, String clientIp) {
+        return createMissionPayment(milestoneId, clientIp, PaymentClientPlatform.WEB);
+    }
+
+    @Override
+    public PaymentResponse createMissionPayment(String milestoneId, String clientIp, PaymentClientPlatform platform) {
         PreparedPayment prepared = persistence.prepareMissionPayment(milestoneId);
-        return createPrepared(prepared, clientIp);
+        return createPrepared(prepared, clientIp, platform);
     }
     public PaymentResponse completeTestMissionPayment(String milestoneId) {
         requireTestPaymentsEnabled();
@@ -139,12 +151,15 @@ public class PaymentService implements IPaymentService {
         return verified;
     }
 
-    private PaymentResponse createPrepared(PreparedPayment prepared, String clientIp) {
-        if (prepared.existing()) return prepared.response();
+    private PaymentResponse createPrepared(PreparedPayment prepared, String clientIp, PaymentClientPlatform platform) {
+        PaymentClientPlatform resolvedPlatform = platform == null ? PaymentClientPlatform.WEB : platform;
+        if (prepared.existing() && !shouldRefreshExistingReturnUrl(prepared.response(), resolvedPlatform)) {
+            return prepared.response();
+        }
         try {
             PaymentLinkResult link = gateway.createPaymentLink(
                     new PaymentLinkCommand(prepared.transactionReference(), prepared.amount(),
-                            prepared.description(), clientIp));
+                            prepared.description(), clientIp, resolvedPlatform));
             return persistence.attachLink(prepared.id(), link);
         } catch (PaymentGatewayException exception) {
             persistence.fail(prepared.id(), exception.getMessage());
@@ -153,6 +168,19 @@ public class PaymentService implements IPaymentService {
             persistence.fail(prepared.id(), exception.getMessage());
             throw exception;
         }
+    }
+
+    private boolean shouldRefreshExistingReturnUrl(PaymentResponse existing, PaymentClientPlatform platform) {
+        if (existing == null || existing.status() != PaymentStatus.PENDING) {
+            return false;
+        }
+        String existingReturnUrl = queryParameter(existing.paymentUrl(), "vnp_ReturnUrl");
+        if (existingReturnUrl == null || existingReturnUrl.isBlank()) {
+            return false;
+        }
+        boolean existingIsMobile = existingReturnUrl.contains("/vnpay/return/mobile")
+                || existingReturnUrl.startsWith("odms://");
+        return existingIsMobile != (platform == PaymentClientPlatform.MOBILE);
     }
 
     private boolean isTerminalFailure(String transactionStatus) {

@@ -88,24 +88,7 @@ public class OrderService implements IOrderService {
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
-    com.ondemandmonitoring.finance.repository.PaymentRepository payments;
-
-    @lombok.experimental.NonFinal
-    @org.springframework.beans.factory.annotation.Autowired
-    com.ondemandmonitoring.mission.repository.MissionRepository missions;
-
-    /**
-     * Mission states that hold crew/devices or are already executing. Cancelling the
-     * Order while one of these exists would leave an orphaned live Mission, so the
-     * Mission must be cancelled (or finished) through the Mission workflow first.
-     */
-    private static final java.util.Set<com.ondemandmonitoring.mission.enums.MissionStatus> ACTIVE_MISSION_STATUSES =
-            java.util.EnumSet.of(
-                    com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_CONFIRMATION,
-                    com.ondemandmonitoring.mission.enums.MissionStatus.READY,
-                    com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS,
-                    com.ondemandmonitoring.mission.enums.MissionStatus.AWAITING_REVIEW,
-                    com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_REVIEW);
+    com.ondemandmonitoring.mission.service.IMissionService missionService;
 
     @Override
     @Transactional
@@ -161,10 +144,8 @@ public class OrderService implements IOrderService {
         if (order.getOrderStatus() != OrderStatus.PENDING && !checklistCorrection && !managerCanCancel) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Order cannot be cancelled in its current state");
         }
-        if (manager && missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(orderId).stream()
-                .anyMatch(mission -> ACTIVE_MISSION_STATUSES.contains(mission.getStatus()))) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Cancel or finish the Order's active Missions before cancelling the Order");
+        if (manager) {
+            missionService.cancelUnstartedMissionsForOrder(orderId, cancellationNote);
         }
         order.setOrderStatus(OrderStatus.CANCELLED);
         order.setCancellationReason(manager
@@ -172,12 +153,8 @@ public class OrderService implements IOrderService {
                 : com.ondemandmonitoring.order.enums.OrderCancellationReason.CUSTOMER_REQUEST);
         order.setCancellationNote(cancellationNote);
         order.setCancelledAt(Instant.now());
-        if (manager && invoiceRepository.findByOrderId(orderId)
-                .filter(invoice -> payments.existsByInvoiceIdAndPaymentTypeAndStatus(invoice.getId(),
-                        com.ondemandmonitoring.finance.enums.PaymentType.DEPOSIT,
-                        com.ondemandmonitoring.finance.enums.PaymentStatus.SUCCESS)).isPresent()) {
-            refunds.requestDepositRefund(orderId,
-                    new com.ondemandmonitoring.refund.dto.RequestDepositRefundRequest(cancellationNote));
+        if (manager) {
+            refunds.requestDepositRefundOnOrderCancellation(orderId, cancellationNote);
         }
         return toResponse(orderRepository.save(order));
     }

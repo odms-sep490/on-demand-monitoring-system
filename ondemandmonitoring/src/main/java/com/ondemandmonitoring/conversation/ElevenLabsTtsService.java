@@ -103,6 +103,9 @@ public class ElevenLabsTtsService {
     private volatile long circuitOpenUntilMs = 0L;
     private volatile String circuitOpenReason = "";
 
+    @Value("${ELEVENLABS_ENABLED:}")
+    private String elevenLabsEnabled = "";
+
     public ElevenLabsTtsService(
             ObjectMapper json,
             @Value("${TTS_PROVIDER:local}") String provider,
@@ -110,9 +113,9 @@ public class ElevenLabsTtsService {
             @Value("${ELEVENLABS_VOICE_ID:}") String voiceId,
             @Value("${ELEVENLABS_MODEL_ID:eleven_flash_v2_5}") String modelId,
             @Value("${ELEVENLABS_BASE_URL:" + DEFAULT_BASE_URL + "}") String baseUrl,
-            @Value("${ELEVENLABS_STABILITY:0.40}") double stability,
+            @Value("${ELEVENLABS_STABILITY:0.35}") double stability,
             @Value("${ELEVENLABS_SIMILARITY_BOOST:0.85}") double similarityBoost,
-            @Value("${ELEVENLABS_STYLE:0.20}") double style,
+            @Value("${ELEVENLABS_STYLE:0.0}") double style,
             @Value("${ELEVENLABS_SPEED:1.05}") double speed,
             @Value("${ELEVENLABS_TIMEOUT_SECONDS:20}") int timeoutSeconds,
             @Value("${TTS_FALLBACK_TO_LOCAL:false}") boolean fallbackToLocalWorker) {
@@ -135,6 +138,9 @@ public class ElevenLabsTtsService {
     }
 
     public boolean isPrimaryProvider() {
+        if (elevenLabsEnabled != null && !elevenLabsEnabled.isBlank()) {
+            return Boolean.parseBoolean(elevenLabsEnabled.trim());
+        }
         return "elevenlabs".equalsIgnoreCase(provider);
     }
 
@@ -186,7 +192,7 @@ public class ElevenLabsTtsService {
         String text = validateAndPrepare(rawText);
         String cacheKey = buildCacheKey(text);
 
-        byte[] cached = lruCache.get(cacheKey);
+        byte[] cached = readCachedAudio(cacheKey);
         if (cached != null) {
             cacheHits.incrementAndGet();
             return new SpeechAudio(cached, "audio/mpeg", "elevenlabs", modelId, true, 0L);
@@ -226,7 +232,7 @@ public class ElevenLabsTtsService {
         String text = validateAndPrepare(rawText);
         String cacheKey = buildCacheKey(text);
 
-        byte[] cached = lruCache.get(cacheKey);
+        byte[] cached = readCachedAudio(cacheKey);
         if (cached != null) {
             cacheHits.incrementAndGet();
             StreamingResponseBody cachedBody = (OutputStream out) -> {
@@ -314,7 +320,7 @@ public class ElevenLabsTtsService {
                     throw new ApiException(ErrorCode.INVALID_REQUEST, "ElevenLabs trả về dữ liệu âm thanh rỗng.");
                 }
                 charsSynthesized.addAndGet(text.length());
-                lruCache.put(cacheKey, audio);
+                writeCachedAudio(cacheKey, audio);
                 String ct = response.headers().firstValue("Content-Type").orElse("audio/mpeg");
                 return new SpeechAudio(audio, ct, "elevenlabs", modelId, false, elapsedMs);
             }
@@ -345,8 +351,55 @@ public class ElevenLabsTtsService {
         return text;
     }
 
-    private String buildCacheKey(String text) {
-        return modelId + "|" + voiceId + "|" + text;
+    String buildCacheKey(String text) {
+        return modelId + "|" + voiceId + "|mp3_44100_128|"
+                + String.format(java.util.Locale.ROOT, "%.2f|%.2f|%.2f|%.2f", stability, similarityBoost, style, speed)
+                + "|" + text;
+    }
+
+    static boolean isValidAudioBytes(byte[] bytes) {
+        if (bytes == null || bytes.length < 128) return false;
+        // Valid MP3 (ID3 tag or MPEG frame sync 0xFF 0xE0+) or WAV (RIFF)
+        boolean isId3 = bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3';
+        boolean isMp3Sync = (bytes[0] & 0xFF) == 0xFF && ((bytes[1] & 0xE0) == 0xE0);
+        boolean isWav = bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F';
+        return isId3 || isMp3Sync || isWav;
+    }
+
+    private byte[] readCachedAudio(String cacheKey) {
+        byte[] mem = lruCache.get(cacheKey);
+        if (isValidAudioBytes(mem)) return mem;
+        if (mem != null) lruCache.remove(cacheKey);
+        try {
+            java.nio.file.Path p = diskCachePath(cacheKey);
+            if (java.nio.file.Files.exists(p)) {
+                byte[] disk = java.nio.file.Files.readAllBytes(p);
+                if (isValidAudioBytes(disk)) {
+                    lruCache.put(cacheKey, disk);
+                    return disk;
+                }
+                java.nio.file.Files.deleteIfExists(p);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void writeCachedAudio(String cacheKey, byte[] audio) {
+        if (!isValidAudioBytes(audio)) return;
+        lruCache.put(cacheKey, audio);
+        try {
+            java.nio.file.Path p = diskCachePath(cacheKey);
+            java.nio.file.Files.createDirectories(p.getParent());
+            java.nio.file.Files.write(p, audio);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private java.nio.file.Path diskCachePath(String cacheKey) throws Exception {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        String hash = java.util.HexFormat.of().formatHex(md.digest(cacheKey.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        return java.nio.file.Path.of(".ai-runtime", "tts-cache", "el-" + hash + ".mp3");
     }
 
     private void checkCircuitBreaker() {
@@ -362,7 +415,7 @@ public class ElevenLabsTtsService {
         voiceSettings.put("similarity_boost", similarityBoost);
         voiceSettings.put("style", style);
         voiceSettings.put("speed", speed);
-        voiceSettings.put("use_speaker_boost", true);
+        voiceSettings.put("use_speaker_boost", false);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("text", text);

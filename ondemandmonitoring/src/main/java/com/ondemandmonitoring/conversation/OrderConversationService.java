@@ -33,6 +33,8 @@ public class OrderConversationService {
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ElevenLabsTtsService elevenLabsTts;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EdgeTtsService edgeTts;
     private final java.util.concurrent.Semaphore inferenceSlots = new java.util.concurrent.Semaphore(2);
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
     @Value("${DESCRIPTION_AI_TOKEN:}") private String workerToken;
@@ -128,14 +130,24 @@ public class OrderConversationService {
         return synthesizeSpeechStream(text);
     }
     public ElevenLabsTtsService.StreamingSpeech synthesizeSpeechStream(String text) {
+        if (edgeTts != null && edgeTts.isPrimaryProvider()) {
+            return edgeTts.synthesizeStream(text);
+        }
         if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
             try {
                 return elevenLabsTts.synthesizeStream(text);
             } catch (ApiException e) {
+                if (edgeTts != null) {
+                    LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
+                    return edgeTts.synthesizeStream(text);
+                }
                 if (!elevenLabsTts.isFallbackToLocalEnabled()) {
                     throw e;
                 }
             }
+        }
+        if (edgeTts != null) {
+            return edgeTts.synthesizeStream(text);
         }
         byte[] wav = synthesizeLocalWorkerSpeech(text);
         return new ElevenLabsTtsService.StreamingSpeech(
@@ -143,14 +155,24 @@ public class OrderConversationService {
                 "audio/wav", "local_worker", "zerotts", false, 0L);
     }
     public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String text) {
+        if (edgeTts != null && edgeTts.isPrimaryProvider()) {
+            return edgeTts.synthesize(text);
+        }
         if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
             try {
                 return elevenLabsTts.synthesize(text);
             } catch (ApiException e) {
+                if (edgeTts != null) {
+                    LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
+                    return edgeTts.synthesize(text);
+                }
                 if (!elevenLabsTts.isFallbackToLocalEnabled()) {
                     throw e;
                 }
             }
+        }
+        if (edgeTts != null) {
+            return edgeTts.synthesize(text);
         }
         return new ElevenLabsTtsService.SpeechAudio(synthesizeLocalWorkerSpeech(text), "audio/wav", "local_worker", "zerotts", false, 0L);
     }

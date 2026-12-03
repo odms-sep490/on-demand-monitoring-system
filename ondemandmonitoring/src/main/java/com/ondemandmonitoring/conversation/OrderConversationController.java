@@ -10,6 +10,14 @@ import org.springframework.web.bind.annotation.*;
 @PreAuthorize("hasRole('CUSTOMER')") @RequiredArgsConstructor
 public class OrderConversationController {
     private final OrderConversationService service;
+    private final MimiLlmRouterService mimiLlmRouterService;
+
+    @PostMapping("/mimi-route")
+    public ApiResponse<MimiLlmRouterService.RouteResponse> mimiRoute(
+            @RequestHeader(value = "X-MiMi-Trace-Id", required = false) String traceId,
+            @Valid @RequestBody MimiLlmRouterService.RouteRequest input) {
+        return ApiResponse.ok(mimiLlmRouterService.route(input, traceId));
+    }
     public record Speech(@jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max=1500) String text) {}
     @PostMapping(value="/{id}/speech")
     public org.springframework.http.ResponseEntity<byte[]> speech(@PathVariable String id, @Valid @RequestBody Speech input) {

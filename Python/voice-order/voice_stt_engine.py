@@ -26,11 +26,12 @@ from typing import Any
 
 import numpy as np
 
-# Default Vietnamese drone-domain vocabulary for contextual STT biasing
+# Default Vietnamese drone-domain vocabulary for contextual STT biasing (NOT model weight training)
 DOMAIN_BASE_PROMPT = (
-    'Giám sát công trình, Kiểm tra nhà xưởng, Giám sát điện mặt trời, Giám sát rừng, '
-    'DJI Mavic 3 Enterprise, DJI Mavic 3 Thermal, Autel EVO II Dual 640T, '
-    'checklist, báo cáo, nghiệm thu, buổi sáng, buổi chiều.'
+    'MiMi, Drone, FPT University, Nhà Văn hóa Sinh viên, Khu Công nghệ cao, '
+    'Polygon, Rectangle, Circle, Giám sát công trình, Kiểm tra nhà xưởng, '
+    'Giám sát khu vực, Giám sát rừng, Đo đạc khảo sát từ trên cao, '
+    'checklist, khung giờ, buổi sáng, buổi chiều.'
 )
 
 
@@ -159,8 +160,14 @@ class PersistentFasterWhisperEngine:
 
     @property
     def model_id(self) -> str:
-        # Supports local CTranslate2 PhoWhisper path or HuggingFace CTranslate2 repo
-        return os.getenv('VOICE_STT_MODEL', '').strip() or 'tiny'
+        # Prefers local cached PhoWhisper-small-ct2 (1.75% Human WER on RTX 3050 FP16) when available
+        env_val = os.getenv('VOICE_STT_MODEL', '').strip()
+        if env_val:
+            return env_val
+        local_pho = Path(__file__).resolve().parent / 'models_cache' / 'PhoWhisper-small-ct2'
+        if (local_pho / 'model.bin').exists():
+            return str(local_pho)
+        return 'tiny'
 
     @property
     def compute_type(self) -> str:
@@ -187,8 +194,37 @@ class PersistentFasterWhisperEngine:
         target = self.model_id
         if self._model is not None and self._loaded_model_id == target:
             return self._model
+        import sys
+        if sys.platform == 'win32':
+            venv_site = Path(sys.executable).resolve().parent.parent / 'Lib' / 'site-packages' / 'nvidia'
+            for sub in ('cublas/bin', 'cudnn/bin', 'cuda_runtime/bin'):
+                d = venv_site / sub
+                if d.exists():
+                    try:
+                        os.add_dll_directory(str(d))
+                        os.environ['PATH'] = str(d) + os.pathsep + os.environ.get('PATH', '')
+                    except Exception:
+                        pass
         from faster_whisper import WhisperModel
+        import ctranslate2
         local_only = os.getenv('VOICE_STT_LOCAL_ONLY', 'false').lower() in ('1', 'true', 'yes')
+        prefer_gpu = os.getenv('VOICE_STT_DEVICE', 'auto').lower() in ('auto', 'cuda', 'gpu')
+        has_cublas = False
+        if prefer_gpu and ctranslate2.get_cuda_device_count() > 0:
+            import ctypes
+            try:
+                ctypes.WinDLL('cublas64_12.dll')
+                has_cublas = True
+            except OSError:
+                has_cublas = False
+        if has_cublas:
+            try:
+                self._model = WhisperModel(target, device='cuda', compute_type='float16', local_files_only=local_only)
+                self._loaded_model_id = target
+                self._load_error = None
+                return self._model
+            except Exception:
+                self._model = None
         self._model = WhisperModel(
             target,
             device='cpu',
@@ -220,11 +256,12 @@ class PersistentFasterWhisperEngine:
             model = self._ensure_loaded()
             transcribe_kwargs: dict[str, Any] = {
                 'language': 'vi',
-                'beam_size': 1 if not is_final else 3,
-                'vad_filter': True,
-                'vad_parameters': {'min_silence_duration_ms': 450},
+                'beam_size': 1,
+                'best_of': 1,
+                'vad_filter': False,
                 'initial_prompt': prompt,
                 'condition_on_previous_text': False,
+                'without_timestamps': True,
             }
             if hotwords_str:
                 transcribe_kwargs['hotwords'] = hotwords_str

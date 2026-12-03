@@ -216,7 +216,6 @@ final class PdfCanvas {
         ensure(blockH + 54f); // keep-with-next protection
         if (y < TOP_Y - 12f) space(12f);
 
-        float topStart = y;
         if (eyebrow != null && !eyebrow.isBlank()) {
             drawTextRaw(eyebrow.toUpperCase(Locale.ROOT), MARGIN_X, y - 8f, 7.5f, bold, theme.accentBlue);
             y -= 13f;
@@ -229,7 +228,6 @@ final class PdfCanvas {
         hLine(MARGIN_X, MARGIN_X + CONTENT_W, y - 2.5f, theme.borderHairline, 0.75f);
         hLine(MARGIN_X, MARGIN_X + 42f, y - 2.5f, theme.accentBlue, 2.0f);
         y -= 13f;
-        if (topStart == y) y -= 8f;
     }
 
     void drawBulletList(List<String> items) throws IOException {

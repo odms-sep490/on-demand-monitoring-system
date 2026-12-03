@@ -48,6 +48,7 @@ public interface IMissionService {
     /** Opens resource confirmation after the Deposit and Mission payment allocations are ready. */
     List<MissionResponse> transitionToPendingConfirmation(String orderId);
 
+    void cancelUnstartedMissionsForOrder(String orderId, String reason);
     MissionResponse cancelMission(String missionId, String reason);
 
     void cancelDraftMission(String missionId);

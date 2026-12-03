@@ -11,6 +11,15 @@ if ($ttsProvider -ne 'elevenlabs') {
 }
 $desiredLine = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1 }
 $desiredModel = if ($desiredLine) { ($desiredLine -split '=',2)[1].Trim().Trim('"') } else { 'odm-order-qwen:3b' }
+$deepSeek = $env:DEEPSEEK_API_KEY -or ((Test-Path -LiteralPath $config) -and (Select-String -LiteralPath $config -Pattern '^DEEPSEEK_API_KEY=\S+' -Quiet))
+if ($deepSeek) {
+    $desiredModel = $env:DEEPSEEK_MODEL
+    if (-not $desiredModel -and (Test-Path -LiteralPath $config)) {
+        $line = Get-Content -LiteralPath $config | Where-Object { $_ -match '^DEEPSEEK_MODEL=' } | Select-Object -Last 1
+        if ($line) { $desiredModel = ($line -split '=', 2)[1].Trim().Trim('"').Trim("'") }
+    }
+    if (-not $desiredModel) { $desiredModel = 'deepseek-flash' }
+}
 try {
     $ready = Invoke-RestMethod 'http://127.0.0.1:8002/description/health' -TimeoutSec 3
     $conversation = Invoke-RestMethod 'http://127.0.0.1:8002/conversation/health' -TimeoutSec 3
@@ -35,21 +44,25 @@ if (-not (Select-String -LiteralPath $config -Pattern '^ORDER_AGENT_MODEL=' -Qui
 Set-Location (Join-Path $repo 'Python/voice-order')
 $modelLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^DESCRIPTION_LLM_MODEL=' } | Select-Object -Last 1
 $model = ($modelLine -split '=',2)[1].Trim().Trim('"')
-$models = & (Join-Path $PSScriptRoot 'ensure-ollama.ps1')
-$agentLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1
-$agentModel = if ($agentLine) { ($agentLine -split '=',2)[1].Trim().Trim('"') } else { $model }
-foreach ($neededModel in @($model, $agentModel) | Select-Object -Unique) {
-    if (-not ($models.models | Where-Object { $_.name -eq $neededModel })) {
-        if ($neededModel -eq 'odm-order-qwen:3b') {
-            if (-not ($models.models | Where-Object { $_.name -eq 'qwen2.5:3b' })) {
-                Write-Host 'Downloading Qwen2.5:3b once for the order consultant.'
-                Invoke-RestMethod "$ollamaBaseUrl/api/pull" -Method Post -ContentType 'application/json' -Body '{"model":"qwen2.5:3b","stream":false}' -TimeoutSec 3600 | Out-Null
+if ($deepSeek) {
+    $model = $agentModel = $desiredModel
+} else {
+    $models = & (Join-Path $PSScriptRoot 'ensure-ollama.ps1')
+    $agentLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1
+    $agentModel = if ($agentLine) { ($agentLine -split '=',2)[1].Trim().Trim('"') } else { $model }
+    foreach ($neededModel in @($model, $agentModel) | Select-Object -Unique) {
+        if (-not ($models.models | Where-Object { $_.name -eq $neededModel })) {
+            if ($neededModel -eq 'odm-order-qwen:3b') {
+                if (-not ($models.models | Where-Object { $_.name -eq 'qwen2.5:3b' })) {
+                    Write-Host 'Downloading Qwen2.5:3b once for the order consultant.'
+                    Invoke-RestMethod "$ollamaBaseUrl/api/pull" -Method Post -ContentType 'application/json' -Body '{"model":"qwen2.5:3b","stream":false}' -TimeoutSec 3600 | Out-Null
+                }
+                Invoke-RestMethod "$ollamaBaseUrl/api/create" -Method Post -ContentType 'application/json' -Body '{"model":"odm-order-qwen:3b","from":"qwen2.5:3b","parameters":{"num_ctx":8192,"num_predict":1000},"stream":false}' -TimeoutSec 60 | Out-Null
+                continue
             }
-            Invoke-RestMethod "$ollamaBaseUrl/api/create" -Method Post -ContentType 'application/json' -Body '{"model":"odm-order-qwen:3b","from":"qwen2.5:3b","parameters":{"num_ctx":8192,"num_predict":1000},"stream":false}' -TimeoutSec 60 | Out-Null
-            continue
+            Write-Host "Downloading $neededModel. The first run can take several minutes."
+            Invoke-RestMethod "$ollamaBaseUrl/api/pull" -Method Post -ContentType 'application/json' -Body (@{model=$neededModel;stream=$false} | ConvertTo-Json) -TimeoutSec 3600 | Out-Null
         }
-        Write-Host "Downloading $neededModel. The first run can take several minutes."
-        Invoke-RestMethod "$ollamaBaseUrl/api/pull" -Method Post -ContentType 'application/json' -Body (@{model=$neededModel;stream=$false} | ConvertTo-Json) -TimeoutSec 3600 | Out-Null
     }
 }
 Write-Host "Starting Description AI ($model) and Order Consultant ($agentModel) at http://localhost:8002."

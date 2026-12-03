@@ -506,6 +506,9 @@ def validate_turn(raw,request,guided_step=None):
             turn.requestedUiAction=''
     return turn
 
+from mimi_provider import deepseek_settings
+
+
 def order_agent_model_server():
     return os.getenv('ORDER_AGENT_URL', os.getenv('DESCRIPTION_LLM_URL', 'http://127.0.0.1:11434/v1'))
 
@@ -560,6 +563,11 @@ def converse(request:TurnInput):
         'generate_cfg':{'temperature':0,'max_input_tokens':6500,'max_tokens':1500,'reasoning_effort':'none',
             'request_timeout':int(os.getenv('ORDER_AGENT_TIMEOUT_SECONDS','25')),'max_retries':0,
             'extra_body':{'think':False,'options':{'num_ctx':8192}}}}
+    provider = deepseek_settings()
+    if provider:
+        llm.update(provider)
+        llm['generate_cfg'].pop('extra_body')
+        llm['generate_cfg'].pop('reasoning_effort')
     # The writer already receives the authorized catalog, so catalog reads need no model
     # call: asking the model to choose them added two inferences whose output was unused.
     def read(name,args):next(tool for tool in tools if tool.name==name).call(args)

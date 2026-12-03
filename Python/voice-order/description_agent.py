@@ -131,7 +131,9 @@ def generate(request: Generate) -> Draft:
     objectives = [topic for topic in ['tiến độ', 'an toàn', 'chất lượng', 'báo cáo', 'nội bộ'] if topic in customer_text.lower()]
     if objectives:
         prompt += ' BẮT BUỘC giữ nguyên các cụm mục tiêu sau trong CẢ HAI đoạn: ' + ', '.join(objectives) + '. Không thay bằng quan sát tổng quát.'
-    agent = Assistant(llm={
+    from mimi_provider import deepseek_settings
+    provider = deepseek_settings()
+    settings = {
         'model': os.getenv('DESCRIPTION_LLM_MODEL', 'qwen3:1.7b'),
         'model_server': os.getenv('DESCRIPTION_LLM_URL', 'http://127.0.0.1:11434/v1'),
         'api_key': 'EMPTY',
@@ -139,7 +141,14 @@ def generate(request: Generate) -> Draft:
                          'response_format': {'type':'json_schema','json_schema':{'name':'description_draft','schema':schema}},
                          'extra_body': {'think': False, 'options': {'num_ctx': 4096}},
                          'temperature': 0, 'max_retries': 0, 'request_timeout': 45},
-    }, system_message=resolve_prompt('order.description.system', variables={'required_objectives': ''}, bootstrap_fallback=prompt).content + ('' if not objectives else ' BẮT BUỘC giữ nguyên các cụm mục tiêu sau trong CẢ HAI đoạn: ' + ', '.join(objectives) + '. Không thay bằng quan sát tổng quát.'))
+    }
+    if provider:
+        settings.update(provider)
+        generation = settings['generate_cfg']
+        generation.pop('extra_body')
+        generation.pop('reasoning_effort')
+        generation['response_format'] = {'type': 'json_object'}
+    agent = Assistant(llm=settings, system_message=resolve_prompt('order.description.system', variables={'required_objectives': ''}, bootstrap_fallback=prompt).content + ('' if not objectives else ' BẮT BUỘC giữ nguyên các cụm mục tiêu sau trong CẢ HAI đoạn: ' + ', '.join(objectives) + '. Không thay bằng quan sát tổng quát.'))
     messages = [{'role': 'user', 'content': json.dumps(request.model_dump(), ensure_ascii=False)}]
     for attempt in range(2):
         response = []
@@ -173,7 +182,7 @@ from conversation_agent import TurnInput, converse
 def conversation_health():
     from speech_transcription import configured
     from voice_stt_engine import stt_health_summary
-    return {'protocolVersion':1,'model':os.getenv('ORDER_AGENT_MODEL','qwen2.5:3b'),
+    return {'protocolVersion':1,'model':(deepseek_settings() or {}).get('model', os.getenv('ORDER_AGENT_MODEL','qwen2.5:3b')),
             'asrConfigured':configured(),'sttEngine':stt_health_summary()}
 
 @app.post('/conversation/transcribe')
@@ -297,6 +306,7 @@ async def conversation_voice_ws(websocket: WebSocket):
         return
 
 
+from mimi_provider import deepseek_settings
 from landing_assistant import LandingChatInput, answer as landing_answer
 
 
@@ -370,10 +380,16 @@ def mission_description_review(body: MissionDescriptionReview, x_internal_token:
 def health():
     import urllib.request
     from fastapi.responses import JSONResponse
-    model = os.getenv('DESCRIPTION_LLM_MODEL', 'qwen3:1.7b')
+    provider = deepseek_settings()
+    model = provider['model'] if provider else os.getenv('DESCRIPTION_LLM_MODEL', 'qwen3:1.7b')
     try:
         url = os.getenv('DESCRIPTION_LLM_URL', 'http://127.0.0.1:11434/v1').rstrip('/')
-        with urllib.request.urlopen(url + '/models', timeout=3) as response:
+        headers = {}
+        if provider:
+            url = provider['model_server']
+            headers['Authorization'] = 'Bearer ' + provider['api_key']
+        request = urllib.request.Request(url + '/models', headers=headers)
+        with urllib.request.urlopen(request, timeout=3) as response:
             models = json.load(response).get('data', [])
         ready = any(row.get('id') == model for row in models)
     except Exception:

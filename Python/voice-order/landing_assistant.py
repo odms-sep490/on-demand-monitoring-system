@@ -152,20 +152,30 @@ SYSTEM_PROMPT = {
 }
 
 
+from mimi_provider import deepseek_settings
+
+
 def _llm_url() -> str:
+    provider = deepseek_settings()
+    if provider:
+        return provider['model_server'] + '/chat/completions'
     base = os.getenv('LANDING_LLM_URL', os.getenv('ORDER_AGENT_URL', os.getenv('DESCRIPTION_LLM_URL', 'http://localhost:11434/v1')))
     return base.rstrip('/') + '/chat/completions'
 
 
 def _call_llm(messages: list[dict]) -> str:
+    provider = deepseek_settings()
     body = json.dumps({
-        'model': os.getenv('LANDING_LLM_MODEL', os.getenv('ORDER_AGENT_MODEL', 'qwen2.5:3b')),
+        'model': provider['model'] if provider else os.getenv('LANDING_LLM_MODEL', os.getenv('ORDER_AGENT_MODEL', 'qwen2.5:3b')),
         'messages': messages,
         'temperature': 0.3,
         'max_tokens': 320,
         'stream': False,
     }).encode('utf-8')
-    request = urllib.request.Request(_llm_url(), data=body, headers={'Content-Type': 'application/json'}, method='POST')
+    headers = {'Content-Type': 'application/json'}
+    if provider:
+        headers['Authorization'] = 'Bearer ' + provider['api_key']
+    request = urllib.request.Request(_llm_url(), data=body, headers=headers, method='POST')
     with urllib.request.urlopen(request, timeout=float(os.getenv('LANDING_LLM_TIMEOUT', '40'))) as response:
         payload = json.loads(response.read().decode('utf-8'))
     return payload['choices'][0]['message']['content'] or ''

@@ -25,8 +25,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Unified LLM-first System & Route Brain for MiMi Voice Assistant.
- * Primary provider: DeepSeek (`DEEPSEEK_API_KEY`, `deepseek-chat`) with structured JSON output.
- * Fallback provider: OpenRouter (`OpenRouterChatClient`) if DeepSeek key is unset or temporarily unavailable.
+ * Primary provider: DeepSeek (`DEEPSEEK_API_KEY`, `deepseek-flash`) with structured JSON output.
+ * Fallback provider: OpenRouter (`OpenRouterChatClient`) if the DeepSeek key is unset.
  */
 @Service
 @Slf4j
@@ -68,7 +68,7 @@ public class MimiLlmRouterService {
             ObjectMapper objectMapper,
             @Value("${ai.deepseek.base-url:https://api.deepseek.com}") String deepseekBaseUrl,
             @Value("${ai.deepseek.api-key:}") String deepseekApiKey,
-            @Value("${ai.deepseek.model:deepseek-chat}") String deepseekModel,
+            @Value("${ai.deepseek.model:deepseek-flash}") String deepseekModel,
             @Value("${ai.deepseek.connect-timeout-ms:5000}") int connectTimeoutMs,
             @Value("${ai.deepseek.read-timeout-ms:20000}") int readTimeoutMs,
             @Value("${ai.deepseek.max-tokens:360}") int deepseekMaxTokens) {
@@ -79,7 +79,7 @@ public class MimiLlmRouterService {
         this.deepseekApiKey = (deepseekApiKey != null && !deepseekApiKey.isBlank())
                 ? deepseekApiKey.trim()
                 : (envFallback != null ? envFallback.trim() : "");
-        this.deepseekModel = (deepseekModel != null && !deepseekModel.isBlank()) ? deepseekModel.trim() : "deepseek-chat";
+        this.deepseekModel = (deepseekModel != null && !deepseekModel.isBlank()) ? deepseekModel.trim() : "deepseek-flash";
         this.deepseekMaxTokens = deepseekMaxTokens > 0 ? deepseekMaxTokens : 360;
         this.readTimeoutMs = Math.max(3000, readTimeoutMs);
         this.deepseekHttpClient = HttpClient.newBuilder()
@@ -106,7 +106,7 @@ public class MimiLlmRouterService {
     }
 
     MimiLlmRouterService(OpenRouterChatClient openRouter, ObjectMapper objectMapper) {
-        this(openRouter, objectMapper, "https://api.deepseek.com", "", "deepseek-chat", 5000, 20000, 1000);
+        this(openRouter, objectMapper, "https://api.deepseek.com", "", "deepseek-flash", 5000, 20000, 1000);
     }
 
     public record ServiceOption(String id, String name, String description, Long defaultPrice) {}
@@ -204,11 +204,12 @@ public class MimiLlmRouterService {
                 StreamCompletion ds = callDeepSeekStream(systemPrompt, userPrompt, traceId);
                 long totalMs = Math.max(0L, (System.nanoTime() - routeStart) / 1_000_000L);
                 RouteResponse parsed = parseAndSanitize(ds.content(), ds.model(), "deepseek", totalMs, ds.ttftMs(), req);
-                if (parsed.handled()) {
-                    return parsed;
-                }
+                return parsed;
             } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 log.warn("DeepSeek mimi-route failed [traceId={}]: {}", traceId, e.getMessage());
+                return fallbackUnhandled(deepseekModel, "deepseek",
+                        Math.max(0L, (System.nanoTime() - routeStart) / 1_000_000L));
             }
         }
 

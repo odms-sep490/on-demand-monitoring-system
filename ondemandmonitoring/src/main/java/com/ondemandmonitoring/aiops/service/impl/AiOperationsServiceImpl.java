@@ -13,8 +13,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,7 +20,6 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -53,8 +50,6 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
     @Value("${OLLAMA_URL:http://localhost:11434}")
     private String ollamaUrl;
 
-    @Value("${AI_EVAL_SUMMARY_PATH:../.ai-runtime/deepeval/deepeval-summary.json}")
-    private String evalSummaryPath;
 
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))
@@ -67,10 +62,8 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
 
     public AiOverviewView getOverview() {
         ensureSchema();
-        List<ServiceHealthView> services = checkServices();
-        List<AiModelView> models = listModelsWithLiveStatus(services);
+        List<AiModelView> models = listModelsWithLiveStatus(probeWorkers());
         List<AiTraceView> traces = listTraces(200);
-        List<AiIncidentView> openIncidents = listIncidents("OPEN");
 
         int activeModels = (int) models.stream()
                 .filter(m -> m.enabled() && ("HEALTHY".equals(m.status()) || "IDLE".equals(m.status())))
@@ -107,19 +100,16 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
                 requestsToday,
                 successRate,
                 p95Latency,
-                openIncidents.size(),
                 volume,
                 models,
-                services,
                 readSystemResources(),
-                openIncidents,
                 Instant.now()
         );
     }
 
     public List<AiModelView> listModels() {
         ensureSchema();
-        return listModelsWithLiveStatus(checkServices());
+        return listModelsWithLiveStatus(probeWorkers());
     }
 
     private List<AiModelView> listModelsWithLiveStatus(List<ServiceHealthView> services) {
@@ -318,15 +308,15 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
                 : "Ollama đang chạy nhưng chưa có mô hình " + deployment.model(), probe.loadedModels(), Instant.now());
     }
 
-    public List<ServiceHealthView> checkServices() {
-        ensureSchema();
+    // Internal only: live worker probes feed the model catalog status column.
+    private List<ServiceHealthView> probeWorkers() {
         String imgBase = normalizeBase(imageWorkerUrl, "http://localhost:8000");
         String workerBase = normalizeBase(aiWorkerUrl, "http://localhost:8002");
         String ollamaBase = normalizeBase(ollamaUrl, "http://localhost:11434");
 
         return List.of(
-                probeEndpoint("image-worker", "Image Worker (Open-CD & Quality)", imgBase + "/quality/ready", false),
-                probeEndpoint("ai-worker", "AI Worker (Qwen, ASR, ZeroTTS, Reports)", workerBase + "/conversation/health", false),
+                probeEndpoint("image-worker", "Image Quality Worker", imgBase + "/quality/ready", false),
+                probeEndpoint("ai-worker", "AI Worker (Qwen, ASR, Reports)", workerBase + "/conversation/health", false),
                 probeEndpoint("ollama-runtime", "Ollama Local LLM Runtime", ollamaBase + "/api/tags", true)
         );
     }
@@ -492,412 +482,6 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
         return items.size() > bounded ? items.subList(0, bounded) : items;
     }
 
-    public List<AiEvaluationView> listEvaluations() {
-        ensureSchema();
-        var evaluations = readPersistedEvaluations();
-        return evaluations.isEmpty() ? syncDeepEvalFromDisk() : evaluations;
-    }
-
-    private List<AiEvaluationView> readPersistedEvaluations() {
-        var rows = db.queryForList("SELECT * FROM ai_evaluation_runs WHERE model_code <> 'checklist-image-vision' ORDER BY suite_group ASC, metric_name ASC LIMIT 100");
-        List<AiEvaluationView> out = new ArrayList<>();
-        for (var r : rows) {
-            int totalCases = ((Number) r.getOrDefault("total_cases", 0)).intValue();
-            int passedCases = ((Number) r.getOrDefault("passed_cases", 0)).intValue();
-            double storedPassRate = r.get("pass_rate") instanceof Number n ? n.doubleValue() : 0.0;
-            double passRate = storedPassRate > 0 || totalCases == 0
-                    ? storedPassRate
-                    : Math.round((passedCases * 1000.0) / totalCases) / 10.0;
-            out.add(new AiEvaluationView(
-                    Objects.toString(r.get("id"), ""),
-                    Objects.toString(r.get("model_code"), ""),
-                    Objects.toString(r.get("model_version"), ""),
-                    Objects.toString(r.get("suite_name"), ""),
-                    Objects.toString(r.get("metric_name"), ""),
-                    ((Number) r.get("score")).doubleValue(),
-                    passRate,
-                    ((Number) r.get("target_score")).doubleValue(),
-                    Boolean.TRUE.equals(r.get("passed")),
-                    totalCases,
-                    passedCases,
-                    ((Number) r.getOrDefault("failed_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("skipped_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("error_cases", 0)).intValue(),
-                    Objects.toString(r.get("suite_group"), "core"),
-                    Objects.toString(r.get("dataset_version"), "v1.0.0"),
-                    Objects.toString(r.get("judge_model"), "qwen3:4b"),
-                    Objects.toString(r.get("prompt_version"), "v1.0"),
-                    Objects.toString(r.get("run_id"), ""),
-                    r.get("baseline_delta") instanceof Number bd ? bd.doubleValue() : null,
-                    ((Number) r.getOrDefault("avg_latency_ms", 0)).intValue(),
-                    ((Number) r.getOrDefault("p95_latency_ms", 0)).intValue(),
-                    ((Number) r.getOrDefault("live_scored", 0)).intValue(),
-                    ((Number) r.getOrDefault("live_passed", 0)).intValue(),
-                    Objects.toString(r.get("source_artifact"), ""),
-                    toInstant(r.get("created_at"))
-            ));
-        }
-        return out;
-    }
-
-    @Transactional
-    public List<AiEvaluationView> syncDeepEvalFromDisk() {
-        ensureSchema();
-        Path path = resolveEvalArtifact("deepeval-summary.json");
-        if (path != null && Files.exists(path)) {
-            try {
-                JsonNode root = json.readTree(Files.readString(path));
-                db.update("DELETE FROM ai_evaluation_runs WHERE source_artifact = ?", path.getFileName().toString());
-                Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
-                while (fields.hasNext()) {
-                    var entry = fields.next();
-                    String metric = entry.getKey();
-                    JsonNode node = entry.getValue();
-                    double mean = Math.round(node.path("mean").asDouble(0.0) * 1000.0) / 10.0;
-                    double threshold = Math.round(node.path("threshold").asDouble(0.8) * 1000.0) / 10.0;
-                    int scored = node.path("scored").asInt(0);
-                    int passedCases = node.path("passed").asInt(0);
-                    int failedCases = node.path("failed").asInt(0);
-                    int skippedCases = node.path("skipped").asInt(0);
-                    int errorCases = node.has("errors") ? node.path("errors").asInt(0) : node.path("blocked").asInt(0);
-                    double passRate = node.has("passRate")
-                            ? Math.round(node.path("passRate").asDouble(0.0) * 1000.0) / 10.0
-                            : (scored == 0 ? 0.0 : Math.round((passedCases * 1000.0) / scored) / 10.0);
-                    boolean passed = mean >= threshold && errorCases == 0 && scored > 0;
-                    String suiteGroup = node.path("suiteGroup").asText("core");
-                    String datasetVersion = node.path("datasetVersion").asText("v1.0.0");
-                    String judgeModel = node.path("judgeModel").asText("qwen3:4b");
-                    String promptVersion = node.path("promptVersion").asText("v1.0");
-                    String runId = node.path("runId").asText("");
-                    Double baselineDelta = node.has("baselineDelta") && !node.get("baselineDelta").isNull()
-                            ? node.path("baselineDelta").asDouble()
-                            : null;
-                    int avgLatencyMs = node.path("avgLatencyMs").asInt(0);
-                    int p95LatencyMs = node.path("p95LatencyMs").asInt(0);
-                    int liveScored = node.path("liveScored").asInt(0);
-                    int livePassed = node.path("livePassed").asInt(0);
-                    db.update("""
-                        INSERT INTO ai_evaluation_runs (
-                            id, model_code, model_version, suite_name, metric_name,
-                            score, pass_rate, target_score, passed,
-                            total_cases, passed_cases, failed_cases, skipped_cases, error_cases,
-                            suite_group, dataset_version, judge_model, prompt_version, run_id,
-                            baseline_delta, avg_latency_ms, p95_latency_ms, live_scored, live_passed, source_artifact,
-                            version, created_at, updated_at
-                        )
-                        VALUES (?, 'odm-order-qwen-3b', '3b', 'DeepEval Order & Conversation Suite', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, now(), now())
-                    """, UUID.randomUUID().toString(), metric, mean, passRate, threshold, passed,
-                            scored, passedCases, failedCases, skippedCases, errorCases,
-                            suiteGroup, datasetVersion, judgeModel, promptVersion, runId,
-                            baselineDelta, avgLatencyMs, p95LatencyMs, liveScored, livePassed,
-                            path.getFileName().toString());
-                }
-                db.update("UPDATE ai_models SET last_evaluated_at = now() WHERE code = 'odm-order-qwen-3b'");
-            } catch (Exception ignored) {
-                // If file is unreadable, return persisted runs as-is.
-            }
-        }
-        return readPersistedEvaluations();
-    }
-
-    public List<EvaluationCaseView> listEvaluationCases(
-            String metric,
-            String status,
-            String difficulty,
-            String language,
-            String search,
-            int limit
-    ) {
-        ensureSchema();
-        Path path = resolveEvalArtifact("deepeval-cases.json");
-        if (path == null || !Files.exists(path)) {
-            return List.of();
-        }
-        int bounded = Math.max(1, Math.min(limit, 500));
-        List<EvaluationCaseView> out = new ArrayList<>();
-        try {
-            JsonNode root = json.readTree(Files.readString(path));
-            JsonNode cases = root.path("cases");
-            if (cases.isArray()) {
-                String q = search == null ? "" : search.trim().toLowerCase();
-                for (JsonNode c : cases) {
-                    if (metric != null && !metric.isBlank() && !"ALL".equalsIgnoreCase(metric)
-                            && !metric.equalsIgnoreCase(c.path("metric").asText(""))) continue;
-                    if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)
-                            && !status.equalsIgnoreCase(c.path("status").asText(""))) continue;
-                    if (difficulty != null && !difficulty.isBlank() && !"ALL".equalsIgnoreCase(difficulty)
-                            && !difficulty.equalsIgnoreCase(c.path("difficulty").asText(""))) continue;
-                    if (language != null && !language.isBlank() && !"ALL".equalsIgnoreCase(language)
-                            && !language.equalsIgnoreCase(c.path("language").asText(""))) continue;
-                    if (!q.isEmpty()) {
-                        String hay = (c.path("testCaseId").asText("") + " " + c.path("category").asText("") + " "
-                                + c.path("input").asText("") + " " + c.path("judgeReason").asText("")).toLowerCase();
-                        if (!hay.contains(q)) continue;
-                    }
-                    List<String> tools = new ArrayList<>();
-                    if (c.path("toolCalls").isArray()) {
-                        c.path("toolCalls").forEach(t -> tools.add(t.asText()));
-                    }
-                    out.add(new EvaluationCaseView(
-                            c.path("testCaseId").asText(""),
-                            c.path("metric").asText(""),
-                            c.path("suiteGroup").asText("core"),
-                            c.path("category").asText(""),
-                            c.path("difficulty").asText(""),
-                            c.path("language").asText(""),
-                            c.path("partition").asText(""),
-                            c.path("severity").asText(""),
-                            c.path("input").asText(""),
-                            c.path("turnsCount").asInt(1),
-                            c.path("expectedBehavior").asText(""),
-                            c.path("actualOutput").asText(""),
-                            c.path("evaluationMode").asText(""),
-                            c.has("score") && !c.get("score").isNull() ? c.path("score").asDouble() : null,
-                            c.path("threshold").asDouble(0.8),
-                            c.path("passed").asBoolean(false),
-                            c.path("status").asText(""),
-                            c.path("judgeReason").asText(""),
-                            c.path("rootCause").asText("NONE"),
-                            c.has("latencyMs") && !c.get("latencyMs").isNull() ? c.path("latencyMs").asInt() : null,
-                            c.has("inputTokens") && !c.get("inputTokens").isNull() ? c.path("inputTokens").asInt() : null,
-                            c.has("outputTokens") && !c.get("outputTokens").isNull() ? c.path("outputTokens").asInt() : null,
-                            tools,
-                            c.path("evaluatedAt").asText("")
-                    ));
-                    if (out.size() >= bounded) break;
-                }
-            }
-        } catch (Exception ignored) {
-            return List.of();
-        }
-        return out;
-    }
-
-    public List<Map<String, Object>> listEvaluationHistory(int limit) {
-        ensureSchema();
-        Path path = resolveEvalArtifact("eval-runs-history.jsonl");
-        if (path == null || !Files.exists(path)) {
-            return List.of();
-        }
-        List<Map<String, Object>> out = new ArrayList<>();
-        try {
-            List<String> lines = Files.readAllLines(path);
-            for (int i = lines.size() - 1; i >= 0 && out.size() < Math.max(1, Math.min(limit, 20)); i--) {
-                String line = lines.get(i).trim();
-                if (!line.isEmpty()) {
-                    out.add(json.readValue(line, new TypeReference<>() {}));
-                }
-            }
-        } catch (Exception ignored) {
-            return List.of();
-        }
-        return out;
-    }
-
-    public List<EvaluationJobView> listEvaluationJobs() {
-        ensureSchema();
-        var rows = db.queryForList("SELECT * FROM ai_evaluation_jobs ORDER BY created_at DESC LIMIT 20");
-        List<EvaluationJobView> out = new ArrayList<>();
-        for (var r : rows) {
-            out.add(new EvaluationJobView(
-                    Objects.toString(r.get("id"), ""),
-                    Objects.toString(r.get("status"), "QUEUED"),
-                    Objects.toString(r.get("mode"), "ALL"),
-                    Objects.toString(r.get("metric_filter"), ""),
-                    Objects.toString(r.get("partition"), "all"),
-                    ((Number) r.getOrDefault("total_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("completed_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("passed_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("failed_cases", 0)).intValue(),
-                    ((Number) r.getOrDefault("error_cases", 0)).intValue(),
-                    Objects.toString(r.get("current_metric"), ""),
-                    Objects.toString(r.get("current_case"), ""),
-                    ((Number) r.getOrDefault("elapsed_ms", 0L)).longValue(),
-                    Objects.toString(r.get("last_checkpoint"), ""),
-                    Objects.toString(r.get("created_by"), "admin"),
-                    toInstant(r.get("created_at")),
-                    toInstant(r.get("updated_at"))
-            ));
-        }
-        return out;
-    }
-
-    public EvaluationJobView startEvaluationJob(StartEvaluationJobRequest req) {
-        ensureSchema();
-        Integer running = db.queryForObject(
-                "SELECT count(*) FROM ai_evaluation_jobs WHERE status IN ('QUEUED', 'RUNNING')", Integer.class);
-        if (running != null && running > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có tác vụ đánh giá DeepEval đang chạy. Vui lòng chờ hoàn tất hoặc hủy trước.");
-        }
-        UUID jobId = UUID.randomUUID();
-        String mode = req != null && req.mode() != null && !req.mode().isBlank() ? req.mode().toUpperCase() : "ALL";
-        String metric = req != null && req.metric() != null ? req.metric().trim() : "";
-        String partition = req != null && req.partition() != null && !req.partition().isBlank() ? req.partition() : "all";
-        int livePerMetric = req != null && req.livePerMetric() != null ? Math.max(0, Math.min(req.livePerMetric(), 10)) : 2;
-        String actor = safeCurrentUser();
-
-        db.update("""
-            INSERT INTO ai_evaluation_jobs (id, status, mode, metric_filter, partition, created_by, version, created_at, updated_at)
-            VALUES (?, 'QUEUED', ?, ?, ?, ?, 0, now(), now())
-        """, jobId.toString(), mode, metric, partition, actor);
-
-        // Execute asynchronously with concurrency cap = 1 so production AI traffic is never blocked.
-        Thread worker = new Thread(() -> runEvaluationJobAsync(jobId, metric, partition, livePerMetric), "deepeval-job-" + jobId);
-        worker.setDaemon(true);
-        worker.start();
-
-        return listEvaluationJobs().stream().filter(j -> j.id().equals(jobId.toString())).findFirst().orElseThrow();
-    }
-
-    private void runEvaluationJobAsync(UUID jobId, String metric, String partition, int livePerMetric) {
-        db.update("UPDATE ai_evaluation_jobs SET status = 'RUNNING', updated_at = now() WHERE id = ?", jobId);
-        long start = System.currentTimeMillis();
-        try {
-            Path repoRoot = Path.of("..").toAbsolutePath().normalize();
-            Path python = repoRoot.resolve(".ai-runtime/asr-env/Scripts/python.exe");
-            if (!Files.exists(python)) {
-                python = repoRoot.resolve(".ai-runtime/deepeval-env/Scripts/python.exe");
-            }
-            Path script = repoRoot.resolve("qa/ai_evaluation/eval_runner.py");
-            Path jobFile = repoRoot.resolve(".ai-runtime/deepeval/job-" + jobId + ".json");
-            List<String> cmd = new ArrayList<>(List.of(
-                    python.toString(), script.toString(),
-                    "--partition", partition,
-                    "--live-per-metric", String.valueOf(livePerMetric),
-                    "--job-file", jobFile.toString()
-            ));
-            if (metric != null && !metric.isBlank() && !"ALL".equalsIgnoreCase(metric)) {
-                cmd.add("--metrics");
-                cmd.add(metric);
-            }
-            Process proc = new ProcessBuilder(cmd).directory(repoRoot.toFile()).redirectErrorStream(true).start();
-            int exit = proc.waitFor();
-            long elapsed = System.currentTimeMillis() - start;
-            if (Files.exists(jobFile)) {
-                JsonNode state = json.readTree(Files.readString(jobFile));
-                db.update("""
-                    UPDATE ai_evaluation_jobs
-                    SET status = ?, total_cases = ?, completed_cases = ?, passed_cases = ?, failed_cases = ?, error_cases = ?,
-                        elapsed_ms = ?, last_checkpoint = ?, updated_at = now()
-                    WHERE id = ? AND status <> 'CANCELLED'
-                """, exit == 0 ? "COMPLETED" : "FAILED",
-                        state.path("totalCases").asInt(0), state.path("completedCases").asInt(0),
-                        state.path("passedCases").asInt(0), state.path("failedCases").asInt(0),
-                        state.path("errorCases").asInt(0), elapsed, state.path("lastCheckpoint").asText(""), jobId);
-            } else {
-                db.update("UPDATE ai_evaluation_jobs SET status = ?, elapsed_ms = ?, updated_at = now() WHERE id = ? AND status <> 'CANCELLED'",
-                        exit == 0 ? "COMPLETED" : "FAILED", elapsed, jobId);
-            }
-            if (exit == 0) {
-                syncDeepEvalFromDisk();
-            }
-        } catch (Exception ex) {
-            db.update("UPDATE ai_evaluation_jobs SET status = 'FAILED', elapsed_ms = ?, updated_at = now() WHERE id = ? AND status <> 'CANCELLED'",
-                    System.currentTimeMillis() - start, jobId);
-        }
-    }
-
-    public EvaluationJobView cancelEvaluationJob(UUID jobId) {
-        ensureSchema();
-        db.update("UPDATE ai_evaluation_jobs SET status = 'CANCELLED', updated_at = now() WHERE id = ? AND status IN ('QUEUED', 'RUNNING', 'PAUSED')", jobId);
-        return listEvaluationJobs().stream()
-                .filter(j -> j.id().equals(jobId.toString()))
-                .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Evaluation job not found"));
-    }
-
-    private Path resolveEvalArtifact(String filename) {
-        Path summary = Path.of(evalSummaryPath).toAbsolutePath().normalize();
-        Path dir = summary.getParent();
-        if (dir != null && Files.exists(dir.resolve(filename))) {
-            return dir.resolve(filename);
-        }
-        Path fallback = Path.of(".ai-runtime/deepeval/" + filename).toAbsolutePath().normalize();
-        if (Files.exists(fallback)) return fallback;
-        Path parentFallback = Path.of("../.ai-runtime/deepeval/" + filename).toAbsolutePath().normalize();
-        return Files.exists(parentFallback) ? parentFallback : null;
-    }
-
-    public AiSecurityOverviewView getSecurityOverview() {
-        ensureSchema();
-        List<GuardrailPolicyView> policies = List.of(
-                new GuardrailPolicyView("sec-1", "Prompt Injection", "Kiểm soát dữ liệu đầu vào, tách biệt system prompt và dữ liệu JSON, chặn lệnh ghi đè nghiệp vụ", "Input Guardrail", true),
-                new GuardrailPolicyView("sec-2", "Jailbreak", "Kiểm tra yêu cầu và đầu ra vi phạm chính sách vận hành trước khi trả về client", "Input / Output", true),
-                new GuardrailPolicyView("sec-3", "Data Leakage", "Che thông tin nhạy cảm (token, mật khẩu, PII khách hàng) khỏi prompt và audit log", "Data Protection", true),
-                new GuardrailPolicyView("sec-4", "Hallucination", "Bắt buộc đối chiếu mediaId, findingId, số liệu với dữ liệu thực tế (validate_references)", "Output Guardrail", true),
-                new GuardrailPolicyView("sec-5", "Denial of Service", "Rate limiting, request timeout và giới hạn hàng đợi tạo báo cáo đồng thời", "Control Layer", true),
-                new GuardrailPolicyView("sec-6", "Model Tampering", "Quản lý nguồn gốc, license và checksum checkpoint trong Model Registry", "Supply Chain", true),
-                new GuardrailPolicyView("sec-7", "Unauthorized AI Access", "Spring Security RBAC (@PreAuthorize) + X-Internal-Token cho worker nội bộ", "Access Control", true),
-                new GuardrailPolicyView("sec-8", "Malicious Image Upload", "Kiểm tra MIME type, dung lượng tối đa 12 MB và xác thực nguồn ảnh đã duyệt", "Media Guard", true),
-                new GuardrailPolicyView("sec-9", "Unauthorized Tool Calling", "Chỉ cho phép gọi các read-only tool nằm trong allowlist của backend", "Tool Guardrail", true),
-                new GuardrailPolicyView("sec-10", "Resource Exhaustion", "Giới hạn max_tokens, context window và hàng đợi xử lý trên GPU/CPU local", "Runtime Guard", true),
-                new GuardrailPolicyView("checklist-vision-input", "Ảnh đánh giá checklist", "JPEG tối đa 2 MiB, tối đa 16 tiêu chí và kiểm tra quyền truy cập bằng chứng", "Checklist Vision · Đầu vào", true),
-                new GuardrailPolicyView("checklist-vision-output", "Kết quả đánh giá checklist", "JSON đúng schema, đủ mã tiêu chí, kết luận MATCH/MISMATCH/UNCERTAIN và nhận xét có giới hạn", "Checklist Vision · Đầu ra", true),
-                new GuardrailPolicyView("checklist-vision-rate", "Quá tải đánh giá ảnh", "Luồng Inspector giới hạn 4 yêu cầu đồng thời, 48 yêu cầu/phút toàn hệ thống và 8 yêu cầu/phút mỗi Inspector", "Checklist Vision · Tần suất", true)
-        );
-        var rows = db.queryForList("SELECT * FROM ai_security_events ORDER BY created_at DESC LIMIT 100");
-        List<AiSecurityEventView> events = new ArrayList<>();
-        long blocked = 0;
-        for (var r : rows) {
-            String decision = Objects.toString(r.get("decision"), "BLOCK");
-            if ("BLOCK".equalsIgnoreCase(decision)) blocked++;
-            events.add(new AiSecurityEventView(
-                    Objects.toString(r.get("id"), ""),
-                    Objects.toString(r.get("trace_id"), ""),
-                    Objects.toString(r.get("event_type"), ""),
-                    Objects.toString(r.get("risk_category"), ""),
-                    Objects.toString(r.get("severity"), "MEDIUM"),
-                    Objects.toString(r.get("user_id"), ""),
-                    Objects.toString(r.get("feature"), ""),
-                    decision,
-                    Objects.toString(r.get("summary"), ""),
-                    toInstant(r.get("created_at"))
-            ));
-        }
-        return new AiSecurityOverviewView(policies, events, blocked, events.size());
-    }
-
-    public List<AiIncidentView> listIncidents(String statusFilter) {
-        ensureSchema();
-        List<Map<String, Object>> rows;
-        if (statusFilter != null && !statusFilter.isBlank() && !"ALL".equalsIgnoreCase(statusFilter)) {
-            rows = db.queryForList("SELECT * FROM ai_incidents WHERE status = ? ORDER BY created_at DESC LIMIT 100", statusFilter.toUpperCase());
-        } else {
-            rows = db.queryForList("SELECT * FROM ai_incidents ORDER BY CASE WHEN status = 'OPEN' THEN 0 ELSE 1 END, created_at DESC LIMIT 100");
-        }
-        List<AiIncidentView> out = new ArrayList<>();
-        for (var r : rows) {
-            out.add(mapIncident(r));
-        }
-        return out;
-    }
-
-    @Transactional
-    public AiIncidentView createIncident(CreateIncidentRequest req) {
-        ensureSchema();
-        UUID id = UUID.randomUUID();
-        String actor = safeCurrentUser();
-        db.update("""
-            INSERT INTO ai_incidents (id, title, severity, status, model_code, service_endpoint, summary, recommended_action, created_by, version, created_at, updated_at)
-            VALUES (?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, 0, now(), now())
-        """, id.toString(), req.title().trim(), req.severity().trim().toUpperCase(), req.modelCode(), req.serviceEndpoint(), req.summary().trim(), req.recommendedAction(), actor);
-        return mapIncident(db.queryForMap("SELECT * FROM ai_incidents WHERE id = ?", id.toString()));
-    }
-
-    @Transactional
-    public AiIncidentView resolveIncident(UUID id) {
-        ensureSchema();
-        String actor = safeCurrentUser();
-        int updated = db.update(
-                "UPDATE ai_incidents SET status = 'RESOLVED', resolved_by = ?, resolved_at = now() WHERE id = ?",
-                actor, id
-        );
-        if (updated == 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sự cố");
-        }
-        return mapIncident(db.queryForMap("SELECT * FROM ai_incidents WHERE id = ?", id));
-    }
-
     public void recordAudit(
             String modelCode,
             String feature,
@@ -921,23 +505,6 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
         """, UUID.randomUUID().toString(), traceId, safeCurrentUser(), safeCurrentRole(), modelCode, feature,
                 resourceId, "admin:" + feature, "status:" + httpStatus, durationMs, httpStatus,
                 fallbackUsed, validationStatus, securityDecision, writeJson(spans));
-    }
-
-    private AiIncidentView mapIncident(Map<String, Object> r) {
-        return new AiIncidentView(
-                Objects.toString(r.get("id"), ""),
-                Objects.toString(r.get("title"), ""),
-                Objects.toString(r.get("severity"), "WARNING"),
-                Objects.toString(r.get("status"), "OPEN"),
-                (String) r.get("model_code"),
-                (String) r.get("service_endpoint"),
-                Objects.toString(r.get("summary"), ""),
-                (String) r.get("recommended_action"),
-                (String) r.get("created_by"),
-                (String) r.get("resolved_by"),
-                toInstant(r.get("created_at")),
-                toInstant(r.get("resolved_at"))
-        );
     }
 
     private List<DailyVolumePoint> buildDailyVolume(List<AiTraceView> traces, int days) {

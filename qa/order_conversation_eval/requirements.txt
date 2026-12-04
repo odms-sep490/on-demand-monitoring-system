@@ -1,4 +1,0 @@
-deepeval==4.3.4
-psycopg[binary]==3.3.9
-requests==2.34.2
-python-dotenv==1.2.4

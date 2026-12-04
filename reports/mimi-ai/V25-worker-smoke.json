@@ -1,7 +1,0 @@
-{
-  "status": 503,
-  "seconds": 45.092,
-  "response": {
-    "detail": "ORDER_AGENT_UNAVAILABLE"
-  }
-}

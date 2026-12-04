@@ -12,9 +12,8 @@ if ($ttsProvider -ne 'elevenlabs') {
 $desiredLine = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1 }
 $desiredModel = if ($desiredLine) { ($desiredLine -split '=',2)[1].Trim().Trim('"') } else { 'odm-order-qwen:3b' }
 try {
-    $ready = Invoke-RestMethod 'http://127.0.0.1:8002/description/health' -TimeoutSec 3
     $conversation = Invoke-RestMethod 'http://127.0.0.1:8002/conversation/health' -TimeoutSec 3
-    if ($ready.status -eq 'ready' -and $conversation.protocolVersion -eq 1 -and $conversation.model -eq $desiredModel) { Write-Host ('Description and conversation worker is already running at http://127.0.0.1:8002. ASR configured: '+$conversation.asrConfigured); exit 0 }
+    if ($conversation.protocolVersion -eq 1 -and $conversation.model -eq $desiredModel) { Write-Host ('Conversation worker is already running at http://127.0.0.1:8002. ASR configured: '+$conversation.asrConfigured); exit 0 }
 } catch { }
 $python = Join-Path $repo 'Python/.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'Python/.venv is missing. Restore the project Python environment first.' }
@@ -26,19 +25,14 @@ if (-not (Select-String -LiteralPath $config -Pattern '^DESCRIPTION_AI_TOKEN=.+$
     $rng.Dispose()
     Add-Content -LiteralPath $config -Value ("`nDESCRIPTION_AI_TOKEN=" + [Convert]::ToBase64String($bytes))
 }
-if (-not (Select-String -LiteralPath $config -Pattern '^DESCRIPTION_LLM_MODEL=' -Quiet)) {
-    Add-Content -LiteralPath $config -Value 'DESCRIPTION_LLM_MODEL=qwen3:1.7b'
-}
 if (-not (Select-String -LiteralPath $config -Pattern '^ORDER_AGENT_MODEL=' -Quiet)) {
     Add-Content -LiteralPath $config -Value 'ORDER_AGENT_MODEL=odm-order-qwen:3b'
 }
 Set-Location (Join-Path $repo 'Python/voice-order')
-$modelLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^DESCRIPTION_LLM_MODEL=' } | Select-Object -Last 1
-$model = ($modelLine -split '=',2)[1].Trim().Trim('"')
 $models = & (Join-Path $PSScriptRoot 'ensure-ollama.ps1')
 $agentLine = Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1
-$agentModel = if ($agentLine) { ($agentLine -split '=',2)[1].Trim().Trim('"') } else { $model }
-foreach ($neededModel in @($model, $agentModel) | Select-Object -Unique) {
+$agentModel = if ($agentLine) { ($agentLine -split '=',2)[1].Trim().Trim('"') } else { 'odm-order-qwen:3b' }
+foreach ($neededModel in @($agentModel)) {
     if (-not ($models.models | Where-Object { $_.name -eq $neededModel })) {
         if ($neededModel -eq 'odm-order-qwen:3b') {
             if (-not ($models.models | Where-Object { $_.name -eq 'qwen2.5:3b' })) {
@@ -52,7 +46,7 @@ foreach ($neededModel in @($model, $agentModel) | Select-Object -Unique) {
         Invoke-RestMethod "$ollamaBaseUrl/api/pull" -Method Post -ContentType 'application/json' -Body (@{model=$neededModel;stream=$false} | ConvertTo-Json) -TimeoutSec 3600 | Out-Null
     }
 }
-Write-Host "Starting Description AI ($model) and Order Consultant ($agentModel) at http://localhost:8002."
+Write-Host "Starting Order Consultant ($agentModel) at http://localhost:8002."
 & $python -m uvicorn description_agent:app --host localhost --port 8002 --env-file $config
 exit $LASTEXITCODE
 

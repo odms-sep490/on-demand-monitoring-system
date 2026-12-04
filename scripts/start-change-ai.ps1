@@ -15,7 +15,7 @@ if ($distros -notcontains $UbuntuDistro) {
 $envPath = Join-Path $root '.env'
 if (-not (Test-Path -LiteralPath $envPath)) { New-Item -ItemType File -Path $envPath | Out-Null }
 $envText = [IO.File]::ReadAllText($envPath)
-foreach ($key in @('OPENCD_TOKEN', 'IMAGE_QUALITY_INTERNAL_TOKEN')) {
+foreach ($key in @('IMAGE_QUALITY_INTERNAL_TOKEN')) {
     if ($envText -notmatch ('(?m)^' + $key + '=\S+')) {
         $bytes = New-Object byte[] 32
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -27,10 +27,9 @@ foreach ($key in @('OPENCD_TOKEN', 'IMAGE_QUALITY_INTERNAL_TOKEN')) {
 }
 [IO.File]::WriteAllText($envPath, $envText, (New-Object Text.UTF8Encoding($false)))
 try {
-    $ready = Invoke-RestMethod 'http://127.0.0.1:8000/ready' -TimeoutSec 3
     $qualityReady = Invoke-RestMethod 'http://127.0.0.1:8000/quality/ready' -TimeoutSec 3
-    if ($ready.status -eq 'READY' -and $qualityReady.status -eq 'READY') {
-        Write-Host 'Image comparison and image quality workers are READY at http://127.0.0.1:8000. Reusing the running worker.' -ForegroundColor Green
+    if ($qualityReady.status -eq 'READY') {
+        Write-Host 'Image quality worker is READY at http://127.0.0.1:8000. Reusing the running worker.' -ForegroundColor Green
         exit 0
     }
 } catch { }

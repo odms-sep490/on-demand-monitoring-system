@@ -586,7 +586,7 @@ public class RefundService {
                         payment.getPaidAt()))
                 .toList();
         return new RefundResponse(refund.getId(), refund.getOrder().getId(), refund.getOrder().getOrderCode(),
-                refund.getOrder().getTitle(), refund.getCustomer().getId(), refund.getCustomer().getFullName(),
+                refund.getCustomer().getId(), refund.getCustomer().getFullName(),
                 refund.getCustomer().getEmail(), refund.getInvoice().getId(), refund.getInvoice().getInvoiceNumber(),
                 depositPayments, refund.getReason(), refund.getStatus(), refund.getRequestedBy().getId(),
                 refund.getRequestedBy().getFullName(), refund.getRequestedAt(),

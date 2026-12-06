@@ -163,7 +163,6 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
             var mission = missions.findById(missionId).orElseThrow();
             assertFalse(org.hibernate.Hibernate.isInitialized(mission.getOrder()));
             assertEquals(id, mission.getOrder().getId());
-            assertEquals("Snapshot order", mission.getOrder().getTitle());
         });
     }
 

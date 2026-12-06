@@ -267,7 +267,7 @@ class ChecklistPostgresTest {
         });
         var timeId = new JdbcTemplate(dataSource).queryForObject("select id from preferred_times", String.class);
         var typeId = new JdbcTemplate(dataSource).queryForObject("select id from deliverable_types", String.class);
-        return OrderCreateRequest.builder().title("Snapshot order").termsAccepted(true).dataRetentionDays(90).serviceId(serviceId).preferredTimeId(timeId)
+        return OrderCreateRequest.builder().termsAccepted(true).dataRetentionDays(30).serviceId(serviceId).preferredTimeId(timeId)
                 .checklistItems(explicitEmpty ? List.of() : null)
                 .monitoringAuthorizationConfirmed(true)
                 .monitoringRelationship(com.ondemandmonitoring.order.enums.MonitoringRelationship.OWNER)

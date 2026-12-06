@@ -52,7 +52,6 @@ class OrderControllerTest {
     @DisplayName("createOrder delegates to OrderService and returns CREATED response")
     void createOrder_Success_ReturnsCreatedResponse() {
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .title("Survey Forest")
                 .serviceId("srv-1")
                 .preferredTimeId("pt-1")
                 .preferredDateFrom(LocalDate.now().plusDays(1))
@@ -68,7 +67,6 @@ class OrderControllerTest {
 
         OrderCreateResponse mockResponse = OrderCreateResponse.builder()
                 .id("ord-123")
-                .title("Survey Forest")
                 .orderStatus(OrderStatus.PENDING)
                 .longitude(105.85)
                 .latitude(21.02)
@@ -93,7 +91,6 @@ class OrderControllerTest {
     void getOrderById_Success_ReturnsOrderDetails() {
         OrderCreateResponse mockResponse = OrderCreateResponse.builder()
                 .id("ord-123")
-                .title("Survey Forest")
                 .orderStatus(OrderStatus.PENDING)
                 .build();
 

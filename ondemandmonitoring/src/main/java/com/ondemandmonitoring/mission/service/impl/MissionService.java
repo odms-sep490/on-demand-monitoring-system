@@ -215,10 +215,6 @@ public class MissionService implements IMissionService {
             order.setPreferredDateFrom(request.orderPreferredDateFrom());
             order.setPreferredDateTo(request.orderPreferredDateTo());
             order.setPreferredTime(preferredTime);
-            if (order.getResultDeadline() != null
-                    && order.getResultDeadline().isBefore(request.orderPreferredDateTo())) {
-                order.setResultDeadline(request.orderPreferredDateTo());
-            }
         }
 
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());

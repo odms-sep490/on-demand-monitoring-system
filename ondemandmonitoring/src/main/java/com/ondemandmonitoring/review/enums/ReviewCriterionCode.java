@@ -69,7 +69,7 @@ public enum ReviewCriterionCode {
     private final String description;
 
     public boolean isActive() {
-        return this != CHECKLIST_REVIEWED && this != FLIGHT_SCALE
+        return type == ReviewCriterionType.MANUAL
                 && this != SENSITIVE_AREA && this != AIRSPACE_PERMIT
                 && this != REQUESTED_SCOPE_FEASIBLE && this != CAPABILITY && this != PRICE_REASONABLE && this != SURVEY_NEEDED;
     }

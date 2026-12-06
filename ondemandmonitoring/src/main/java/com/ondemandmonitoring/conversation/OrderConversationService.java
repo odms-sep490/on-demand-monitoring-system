@@ -30,6 +30,8 @@ public class OrderConversationService {
     private final ServiceDeliverableRepository deliverables;
     private final PreferredTimeRepository times;
     private final IOrderService orders;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ElevenLabsTtsService elevenLabsTts;
@@ -47,9 +49,9 @@ public class OrderConversationService {
     public record Validation(@Min(0) long revision,@NotNull OrderCreateRequest draft) {}
     public record View(String id,long revision,Instant expiresAt,Map<String,Object> state) {}
     private static final Set<String> PROPOSABLE = Set.of("serviceId","description","flightPurpose","otherFlightPurpose",
-        "siteContactName","siteContactPhone","accessNotes","altitudeM","estimatedLengthM","monitoringRelationship",
-        "preferredDateFrom","preferredDateTo","preferredTimeId","resultDeadline","recurrenceType","recurrenceOccurrences",
-        "weatherFallback","checklistItems");
+        "siteContactName","siteContactPhone","accessNotes","altitudeM","monitoringRelationship",
+        "preferredDateFrom","preferredDateTo","preferredTimeId",
+        "checklistItems");
     private View view(OrderConversationSession s) {return new View(s.getId(),s.getRevision(),s.getExpiresAt(),s.getState());}
     private OrderConversationSession owned(String id) {
         var s=sessions.findById(id).orElseThrow(()->new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
@@ -194,7 +196,6 @@ public class OrderConversationService {
             try(var factory=jakarta.validation.Validation.buildDefaultValidatorFactory()) {
                 for(String field:fields.keySet()) {
                     if(field.equals("otherFlightPurpose"))continue; // UI-only detail, not an OrderCreateRequest property.
-                    if(field.equals("estimatedLengthM"))continue; // The conversational form holds this as text until payload conversion.
                     var violations=factory.getValidator().validateProperty(partial,field);
                     if(!violations.isEmpty())throw new ApiException(ErrorCode.INVALID_REQUEST,"Thông tin đề xuất chưa hợp lệ: "+field);
                 }
@@ -243,8 +244,10 @@ public class OrderConversationService {
         var required=Arrays.stream(OrderCreateRequest.class.getDeclaredFields()).filter(field->field.isAnnotationPresent(jakarta.validation.constraints.NotNull.class)
                 || field.isAnnotationPresent(jakarta.validation.constraints.NotBlank.class) || field.isAnnotationPresent(jakarta.validation.constraints.NotEmpty.class))
                 .map(java.lang.reflect.Field::getName).toList();
+        int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
         return Map.of("services",available,"requiredFields",required,"preferredTimes",times.findAll().stream().map(t->Map.of("id",t.getId(),"name",t.getName(),"startTime",t.getStartTime().toString(),"endTime",t.getEndTime().toString())).toList(),
-                "earliestDate",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(7).toString());
+                "earliestDate",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(noticeDays).toString(),
+                "minimumNoticeDays",noticeDays);
     }
     private Map<String,Object> infer(Map<String,Object> payload) {
         if(workerToken.isBlank()) throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa cấu hình kết nối AI.");

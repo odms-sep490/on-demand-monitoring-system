@@ -9,7 +9,6 @@ import org.mapstruct.Mapping;
 @Mapper(componentModel = "spring", builder = @Builder(disableBuilder = true))
 public interface CustomerMissionHistoryMapper {
     @Mapping(target = "orderId", source = "order.id")
-    @Mapping(target = "orderTitle", source = "order.title")
     @Mapping(target = "address", source = "order.address")
     CustomerMissionHistoryResponse toResponse(Mission mission);
 }

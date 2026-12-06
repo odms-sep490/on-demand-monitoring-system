@@ -39,7 +39,6 @@ class CustomerMissionHistoryServiceTest {
         var result = service.listHistory(0, 20);
         assertThat(result.getItems()).hasSize(1);
         assertThat(result.getItems().getFirst().getOrderId()).isEqualTo("order");
-        assertThat(result.getItems().getFirst().getOrderTitle()).isEqualTo("Survey");
         assertThat(result.getItems().getFirst().getStatus()).isEqualTo(MissionStatus.COMPLETED);
     }
 
@@ -67,7 +66,6 @@ class CustomerMissionHistoryServiceTest {
     Mission mission(MissionStatus status) {
         Order order = new Order();
         order.setId("order");
-        order.setTitle("Survey");
         Mission mission = new Mission();
         mission.setId("mission");
         mission.setMissionCode("MS-1");

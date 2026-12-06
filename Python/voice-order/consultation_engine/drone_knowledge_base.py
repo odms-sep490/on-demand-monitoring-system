@@ -162,10 +162,10 @@ DRONE_KNOWLEDGE_DOCS: tuple[KnowledgeDocument, ...] = (
         entities=('scheduling', 'lead_time', 'permit', 'recurring'),
         keywords=('lich bay', 'ngay bay', '7 ngay', 'bao lau', 'khi nao', 'khung gio', 'dinh ky', 'tuan', 'thang', 'sang mai'),
         content_vi=(
-            'Yêu cầu đặt lịch bay mới cần chọn ngày bắt đầu cách hiện tại tối thiểu 7 ngày để đội vận hành kiểm tra vùng bay, thời tiết và thủ tục pháp lý. '
+            'Ngày bay sớm nhất được hiển thị theo cấu hình đặt lịch hiện hành để đội vận hành kiểm tra vùng bay, thời tiết và thủ tục pháp lý. '
             'Một chuyến bay thường kéo dài 30–60 phút tùy diện tích. Nền tảng hỗ trợ giám sát một lần hoặc định kỳ hằng tuần/hằng tháng.'
         ),
-        content_en='Preferred start date must be at least 7 days ahead for airspace and permit checks. Flights typically take 30–60 minutes.',
+        content_en='The earliest available flight date follows the current booking settings for airspace and permit checks. Flights typically take 30–60 minutes.',
     ),
     KnowledgeDocument(
         doc_id='operational_limits_and_safety',

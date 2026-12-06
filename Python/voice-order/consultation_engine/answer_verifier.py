@@ -80,6 +80,6 @@ class AnswerVerifier:
             violations=tuple(violations),
             safe_correction=(
                 'Xin lỗi anh/chị, thông tin vừa rồi chưa đủ căn cứ từ danh mục và quy định hiện hành của hệ thống. '
-                'Tôi chỉ có thể tư vấn dựa trên dịch vụ đang có trong danh mục, giá tham khảo tạm tính và quy trình chuẩn (đặt lịch trước tối thiểu 7 ngày, quản lý xác nhận báo giá chính thức).'
+                'Tôi chỉ có thể tư vấn dựa trên dịch vụ đang có trong danh mục, giá tham khảo tạm tính và quy trình đặt lịch hiện hành; quản lý sẽ xác nhận báo giá chính thức.'
             ),
         )

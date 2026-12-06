@@ -243,9 +243,8 @@ class OrderServiceTest {
                 .build();
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .title("Survey Forest")
                 .termsAccepted(true)
-                .dataRetentionDays(90)
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
@@ -264,7 +263,6 @@ class OrderServiceTest {
         // Assert
         assertNotNull(response);
         assertEquals("ord-123", response.getId());
-        assertEquals("", response.getTitle()); // Current Create Order has no customer-supplied title.
         assertEquals(OrderStatus.PENDING, response.getOrderStatus());
         assertEquals(106.7005, response.getLongitude());
         assertEquals(10.7765, response.getLatitude());
@@ -277,7 +275,6 @@ class OrderServiceTest {
     @Test
     void approveOrder_ReturnsApprovedOrderWhenAlreadyApproved() {
         Order order = Order.builder()
-                .title("Already approved")
                 .orderStatus(OrderStatus.APPROVED)
                 .build();
         order.setId("ord-approved");
@@ -307,9 +304,8 @@ class OrderServiceTest {
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .title("Outside Point")
                 .termsAccepted(true)
-                .dataRetentionDays(90)
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
@@ -360,9 +356,8 @@ class OrderServiceTest {
                         List.of(106.6600, 10.8160),
                         List.of(106.6600, 10.8150))));
         return OrderCreateRequest.builder()
-                .title("Runway check")
                 .termsAccepted(true)
-                .dataRetentionDays(90)
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
@@ -461,9 +456,8 @@ class OrderServiceTest {
             return o;
         });
         return OrderCreateRequest.builder()
-                .title("Delivery options")
                 .termsAccepted(true)
-                .dataRetentionDays(90)
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
@@ -521,7 +515,7 @@ class OrderServiceTest {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
         assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderResultFormat.PHOTO), response.getResultFormats());
         assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderDeliveryMethod.DOWNLOAD), response.getDeliveryMethods());
-        assertEquals(90, response.getDataRetentionDays());
+        assertEquals(30, response.getDataRetentionDays());
         assertNotNull(response.getTermsAcceptedAt());
     }
 
@@ -534,11 +528,11 @@ class OrderServiceTest {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest()
                 .resultFormats(List.of(pdf, photo, pdf))
                 .deliveryMethods(List.of(email, api))
-                .dataRetentionDays(180)
+                .dataRetentionDays(30)
                 .build());
         assertEquals(List.of(pdf, photo), response.getResultFormats());
         assertEquals(List.of(email, api), response.getDeliveryMethods());
-        assertEquals(180, response.getDataRetentionDays());
+        assertEquals(30, response.getDataRetentionDays());
     }
 
     private static final Map<String, Object> AREA_A = Map.of("type", "Polygon", "coordinates",
@@ -565,8 +559,8 @@ class OrderServiceTest {
     private static com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest areaUpdate(
             double longitude, double latitude, Map<String, Object> area) {
         return new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
-                null, null, null, longitude, latitude, null, area, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, longitude, latitude, null, area, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -585,6 +579,30 @@ class OrderServiceTest {
         orderService.updateCustomerOrder(order.getId(), areaUpdate(106.7105, 10.7865, AREA_B));
         assertEquals(com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REVIEWED,
                 order.getFlightAreaReview().getLegalReviewStatus());
+    }
+
+    @Test
+    void customerEditAppendsOptionalSiteDocuments() {
+        Order order = reviewedOrderInAreaA(OrderStatus.PENDING);
+        var document = new com.ondemandmonitoring.order.dto.OrderAuthorizationDocument(
+                "doc-1", com.ondemandmonitoring.order.enums.CustomerAuthorizationDocumentType.OTHER,
+                "so-do-cong.pdf", "so-do-cong.pdf", "application/pdf", 1200,
+                "data:application/pdf;base64,AAAA", null, null, null, null, null, "Sơ đồ cổng");
+        orderService.updateCustomerOrder(order.getId(),
+                new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
+                        null, null, null, null, null, null, null, null, null, null, "Lan", null, null, null,
+                        null, null, null, null, null, null, null, null, null, List.of(document), null, null, null, null));
+        var stored = order.getFlightCompliance().getMonitoringAuthorizationDocuments();
+        assertEquals(1, stored.size());
+        assertEquals("Sơ đồ cổng", stored.getFirst().otherDocumentType());
+        assertEquals(com.ondemandmonitoring.order.enums.DocumentVerificationStatus.PENDING,
+                stored.getFirst().verificationStatus());
+        assertEquals("Lan", order.getSiteContactName());
+        orderService.updateCustomerOrder(order.getId(),
+                new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null, null, List.of("doc-1")));
+        assertEquals(List.of(), order.getFlightCompliance().getMonitoringAuthorizationDocuments());
     }
 
     @Test

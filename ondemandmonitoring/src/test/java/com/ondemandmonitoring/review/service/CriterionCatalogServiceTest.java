@@ -15,6 +15,6 @@ class CriterionCatalogServiceTest {
   assertThatThrownBy(()->service.active("SITE_ACCESS")).isInstanceOf(com.ondemandmonitoring.common.exception.ApiException.class);
   assertThat(service.active("CUSTOM_test").required()).isTrue();
   assertThat(service.active("CUSTOM_test").type().name()).isEqualTo("MANUAL");
-  assertThat(service.active("SERVICE_AREA").type().name()).isEqualTo("AUTO");
+  assertThat(service.list()).noneMatch(row -> row.code().equals("SERVICE_AREA"));
  }
 }

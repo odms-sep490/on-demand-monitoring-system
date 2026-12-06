@@ -74,21 +74,14 @@ public class RuleBasedPricingEngine implements PricingEngine {
         boolean assessmentComplete = true;
         if (legacyCustom) keyed(policy, PricingCategory.RESOURCE, "CUSTOM_BASE").ifPresent(r -> addFixed(result, r, BigDecimal.ONE));
 
-        BigDecimal distanceKm = decimal(order.getEstimatedLengthM()).divide(new BigDecimal("1000"), 4, RoundingMode.HALF_UP);
         BigDecimal areaHa = polygonHectares(order);
         BigDecimal altitudeM = decimal(order.getAltitudeM());
         boolean legacyDimensions = checklistItems.stream().allMatch(i -> i.getPricingSnapshotVersion() == 0);
         if (legacyDimensions) {
-            BigDecimal legacyDistance = distanceKm;
-            ranged(policy, PricingCategory.DISTANCE, legacyDistance).ifPresent(rule -> applyRule(result, rule, legacyDistance, base));
             BigDecimal legacyArea = areaHa;
             ranged(policy, PricingCategory.AREA, legacyArea).ifPresent(rule -> applyRule(result, rule, legacyArea, base));
         }
 
-        // Work done on every visit is billed once per visit; permits, terrain and discounts apply to the order as a whole.
-        // Orders priced before this rule (version-0 checklist snapshots) keep their single-visit price.
-        int occurrences = legacyOrder || legacyDimensions || simpleBasePricing ? 1 : PricingOccurrences.of(order);
-        int visitStart = result.size();
         List<String> pendingQuotes = new ArrayList<>();
         for (OrderChecklistItem item : checklistItems) {
             if (item.getReviewStatus() == ChecklistReviewStatus.REJECTED || item.getReviewStatus() == ChecklistReviewStatus.DUPLICATE) continue;
@@ -123,7 +116,7 @@ public class RuleBasedPricingEngine implements PricingEngine {
                         item.isAltitudePricingEnabledSnapshot(), item.getIncludedAreaHaSnapshot(),
                         item.getIncludedLengthKmSnapshot(), item.getIncludedAltitudeMSnapshot());
                 ChecklistPriceCalculator.RequestContext itemContext = new ChecklistPriceCalculator.RequestContext(
-                        areaHa, distanceKm, altitudeM);
+                        areaHa, null, altitudeM);
                 priced = checklistPrices.price(policy, new ChecklistPriceCalculator.Input(
                         item.getSourceChecklist() == null ? null : item.getSourceChecklist().getId(), item.getContent(),
                         item.getDifficultySnapshot(), customItem, item.getBasePriceSnapshot(),
@@ -136,7 +129,6 @@ public class RuleBasedPricingEngine implements PricingEngine {
                 add(result, line.category(), label + " · " + line.description(), line.quantity(), line.unitPrice(), line.amount(),
                         item.getId());
         }
-        if (!simpleBasePricing) scaleVisitLines(result, visitStart, occurrences);
         // OUTPUT, permit and other order-level charges are calculated once per order, never once per checklist/visit.
         if (!simpleBasePricing) {
             orderLevelPrices.calculate(policy, OrderLevelPriceCalculator.Context.order(order), subtotal(result), base).stream()
@@ -165,18 +157,6 @@ public class RuleBasedPricingEngine implements PricingEngine {
         }
         return policies.findEffectiveActive(Instant.now()).stream().findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.PRICING_POLICY_NOT_FOUND));
-    }
-
-    /** Bills the lines added since {@code from} once per visit: quantity and amount scale, the unit price does not. */
-    private void scaleVisitLines(List<PricingBreakdownItem> items, int from, int occurrences) {
-        if (occurrences <= 1) return;
-        BigDecimal factor = BigDecimal.valueOf(occurrences);
-        for (int i = from; i < items.size(); i++) {
-            PricingBreakdownItem line = items.get(i);
-            items.set(i, new PricingBreakdownItem(line.category(), line.description() + " (× " + occurrences + " lần)",
-                    line.quantity().multiply(factor), line.unitPrice(), money(line.amount().multiply(factor)),
-                    line.orderChecklistItemId()));
-        }
     }
 
     private void applyRule(List<PricingBreakdownItem> out, PricingRule rule, BigDecimal value, BigDecimal base) {

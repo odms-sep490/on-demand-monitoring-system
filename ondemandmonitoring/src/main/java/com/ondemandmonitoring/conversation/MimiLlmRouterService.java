@@ -63,6 +63,9 @@ public class MimiLlmRouterService {
     private final int readTimeoutMs;
 
     @Autowired
+    private com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
+
+    @Autowired
     public MimiLlmRouterService(
             OpenRouterChatClient openRouter,
             ObjectMapper objectMapper,
@@ -194,9 +197,11 @@ public class MimiLlmRouterService {
         }
 
         LocalDate todayVn = LocalDate.now(VN_ZONE);
-        LocalDate minFlightDate = todayVn.plusDays(7);
+        int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
+        LocalDate minFlightDate = todayVn.plusDays(noticeDays);
 
-        String systemPrompt = buildSystemPrompt(todayVn, minFlightDate);
+        String systemPrompt = buildSystemPrompt(todayVn, minFlightDate)
+                .replace("7 ngày", noticeDays + " ngày");
         String userPrompt = buildUserPrompt(req);
 
         if (deepseekApiKey != null && !deepseekApiKey.isBlank()) {

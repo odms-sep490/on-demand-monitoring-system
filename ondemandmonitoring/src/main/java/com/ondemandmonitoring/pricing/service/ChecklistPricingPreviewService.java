@@ -100,9 +100,13 @@ public class ChecklistPricingPreviewService {
         if (request.orderId() != null && !request.orderId().isBlank() && orders != null) {
             existingOrder = orders.findById(request.orderId()).orElse(null);
         }
-        Service service = existingOrder != null && existingOrder.getService() != null
+        // A customer re-picking the service of an existing order is quoted against the new service.
+        boolean serviceChange = existingOrder != null && existingOrder.getService() != null
+                && request.serviceId() != null && !request.serviceId().isBlank()
+                && !request.serviceId().equals(existingOrder.getService().getId());
+        Service service = existingOrder != null && existingOrder.getService() != null && !serviceChange
                 ? existingOrder.getService() : service(request.serviceId());
-        if (existingOrder == null && !Boolean.TRUE.equals(service.getIsActive())) {
+        if ((existingOrder == null || serviceChange) && !Boolean.TRUE.equals(service.getIsActive())) {
             throw new ApiException(ErrorCode.SERVICE_INACTIVE);
         }
         List<OrderChecklistItem> existingOrderItems = existingOrder != null && orderChecklistItems != null
@@ -205,11 +209,6 @@ public class ChecklistPricingPreviewService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal requestedVideos = priced.stream().map(row -> BigDecimal.valueOf(row.requestedVideoCount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        int occurrences = legacyOrder && request.occurrences() != null
-                ? Math.max(1, Math.min(PricingOccurrences.MAX, request.occurrences())) : 1;
-        if (legacyOrder && occurrences > 1) {
-            priced = priced.stream().map(row -> row.times(occurrences)).toList();
-        }
         BigDecimal checklistSubtotal = priced.stream().map(ChecklistPriceBreakdown::subtotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         List<ServicePricePreviewResponse.AddOn> addOns = legacyOrder ? orderLevelPrices.calculate(policy,
@@ -219,7 +218,7 @@ public class ChecklistPricingPreviewService {
                 .map(charge -> new ServicePricePreviewResponse.AddOn(charge.key(), customerDescription(charge),
                         charge.line().amount()))
                 .toList() : List.of();
-        return response(service, policy, ServicePriceResolver.of(checklistSubtotal), priced, List.of(), addOns, occurrences);
+        return response(service, policy, ServicePriceResolver.of(checklistSubtotal), priced, List.of(), addOns);
     }
 
     private ChecklistPriceBreakdown priceExistingSnapshot(PricingPolicy policy, OrderChecklistItem snap,
@@ -342,12 +341,6 @@ public class ChecklistPricingPreviewService {
 
     private ServicePricePreviewResponse response(Service service, PricingPolicy policy, ServicePriceResolver.Resolved resolved,
             List<ChecklistPriceBreakdown> priced, List<String> warnings, List<ServicePricePreviewResponse.AddOn> addOns) {
-        return response(service, policy, resolved, priced, warnings, addOns, 1);
-    }
-
-    private ServicePricePreviewResponse response(Service service, PricingPolicy policy, ServicePriceResolver.Resolved resolved,
-            List<ChecklistPriceBreakdown> priced, List<String> warnings, List<ServicePricePreviewResponse.AddOn> addOns,
-            int occurrences) {
         BigDecimal subtotal = priced.stream().map(ChecklistPriceBreakdown::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal addOnTotal = addOns.stream().map(ServicePricePreviewResponse.AddOn::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal fee = resolved.packageFee();
@@ -356,7 +349,7 @@ public class ChecklistPricingPreviewService {
                 policy != null && policy.getStatus() == PricingPolicyStatus.DRAFT,
                 resolved.source(), fee, List.copyOf(priced), subtotal, fee.add(subtotal).add(addOnTotal),
                 warnings.isEmpty(), List.copyOf(warnings), priced.stream().anyMatch(ChecklistPriceBreakdown::quotePending),
-                List.copyOf(addOns), occurrences);
+                List.copyOf(addOns));
     }
 
     private PricingPolicy activePolicy() {

@@ -2,14 +2,12 @@ package com.ondemandmonitoring.order.dto.response;
 
 import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderRecurrenceType;
 import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
 import com.ondemandmonitoring.order.enums.ExecutionPlanStatus;
 import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
-import com.ondemandmonitoring.order.enums.OrderWeatherFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,14 +42,13 @@ public class OrderCreateResponse {
     String customerCompanyTaxCode;
 
     // General Info
-    String title;
     String serviceId;
     String serviceName;
     String description;
     OrderUsagePurpose usagePurpose;
     com.ondemandmonitoring.order.enums.OrderFlightPurpose flightPurpose;
+    String otherFlightPurpose;
     Double altitudeM;
-    Double estimatedLengthM;
     String siteContactName;
     String siteContactPhone;
     String accessNotes;
@@ -77,10 +74,6 @@ public class OrderCreateResponse {
     LocalDate preferredDateTo;
     String preferredTimeId;
     String preferredTimeName;
-    OrderRecurrenceType recurrenceType;
-    Integer recurrenceOccurrences;
-    OrderWeatherFallback weatherFallback;
-    LocalDate resultDeadline;
 
     // Delivery & terms
     List<OrderResultFormat> resultFormats;

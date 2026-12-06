@@ -242,7 +242,7 @@ public class ManagerDashboardService {
     private ManagerDashboardResponse.ActionItem orderAction(Order order) {
         return new ManagerDashboardResponse.ActionItem("order-" + order.getId(), "ORDER_PENDING", "MEDIUM",
                 order.getId(), order.getOrderCode(), null, null, "Yêu cầu mới chờ xem xét",
-                order.getTitle(), order.getOrderStatus().name(), null, order.getCreatedAt(), "VIEW_ORDER");
+                order.getOrderCode(), order.getOrderStatus().name(), null, order.getCreatedAt(), "VIEW_ORDER");
     }
 
     private ManagerDashboardResponse.ActionItem quoteAction(Quote quote) {

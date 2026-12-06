@@ -2,10 +2,8 @@ package com.ondemandmonitoring.order.dto.request;
 
 import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderRecurrenceType;
 import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
-import com.ondemandmonitoring.order.enums.OrderWeatherFallback;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -38,25 +36,20 @@ import lombok.experimental.FieldDefaults;
 @Schema(description = "Request object for creating a monitoring order")
 public class OrderCreateRequest {
 
-    @Size(max = 255, message = "Title must not exceed 255 characters")
-    @Schema(description = "Title of the order", example = "Forest Area Monitoring")
-    String title;
-
     @Schema(description = "Intended use of the result", example = "INTERNAL")
     OrderUsagePurpose usagePurpose;
 
     @Schema(description = "Purpose of the flight (Decree 288/2025/ND-CP, Article 4.3); defaults to SURVEY_MONITORING")
     com.ondemandmonitoring.order.enums.OrderFlightPurpose flightPurpose;
 
+    @Size(max = 200, message = "Other flight purpose must not exceed 200 characters")
+    @Schema(description = "Customer-written purpose; required when flightPurpose is OTHER")
+    String otherFlightPurpose;
+
     @DecimalMin(value = "10", message = "Flight altitude must be at least 10 m")
     @DecimalMax(value = "120", message = "Flight altitude must not exceed 120 m")
     @Schema(description = "Desired flight altitude in metres (10-120)", example = "60")
     Double altitudeM;
-
-    @DecimalMin(value = "0", inclusive = false, message = "Estimated length must be positive")
-    @DecimalMax(value = "100000", message = "Estimated length must not exceed 100000 m")
-    @Schema(description = "Estimated length in metres for linear targets (roads, runways, pipelines)")
-    Double estimatedLengthM;
 
     @Size(max = 120, message = "Contact name must not exceed 120 characters")
     @Schema(description = "On-site contact person")
@@ -128,20 +121,6 @@ public class OrderCreateRequest {
     @Schema(description = "Preferred time frame ID")
     String preferredTimeId;
 
-    @Schema(description = "Repeat the flight weekly or monthly; defaults to NONE", example = "NONE")
-    OrderRecurrenceType recurrenceType;
-
-    @Min(value = 2, message = "Recurrence must have at least 2 flights")
-    @Max(value = 52, message = "Recurrence must not exceed 52 flights")
-    @Schema(description = "Total number of flights when recurrenceType is not NONE (2-52)", example = "4")
-    Integer recurrenceOccurrences;
-
-    @Schema(description = "What to do when the flight cannot go ahead (weather, no permit, blocked access, equipment failure, safety); defaults to CONTACT_CUSTOMER")
-    OrderWeatherFallback weatherFallback;
-
-    @Schema(description = "Latest date the customer needs the result; must not be before preferredDateTo", example = "2026-10-12")
-    LocalDate resultDeadline;
-
     @Size(max = 5, message = "At most 5 result formats")
     @Schema(description = "Result formats wanted; defaults to [PHOTO]", example = "[\"PHOTO\",\"PDF_REPORT\"]")
     List<@NotNull OrderResultFormat> resultFormats;
@@ -150,9 +129,8 @@ public class OrderCreateRequest {
     @Schema(description = "How the result is received; defaults to [DOWNLOAD]", example = "[\"DOWNLOAD\",\"EMAIL\"]")
     List<@NotNull OrderDeliveryMethod> deliveryMethods;
 
-    @NotNull(message = "Vui lòng chọn thời hạn lưu trữ kết quả.")
     @AllowedRetentionDays
-    @Schema(description = "Days the result data is kept: 30, 90, 180 or 365", example = "90")
+    @Schema(description = "Days the result data is kept; fixed at 30 (defaults to 30 when omitted)", example = "30")
     Integer dataRetentionDays;
 
     @Schema(description = "Customer accepts the terms and the data-security commitment; must be true")

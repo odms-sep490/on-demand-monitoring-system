@@ -8,7 +8,6 @@ import java.util.Map;
 
 /** Customer-editable fields while an Order is still under review. */
 public record OrderCustomerUpdateRequest(
-        @Size(max = 255) String title,
         @Size(max = 4000) String description,
         @Size(max = 2000) String address,
         @DecimalMin("-180") @DecimalMax("180") Double longitude,
@@ -17,8 +16,8 @@ public record OrderCustomerUpdateRequest(
         Map<String, Object> coverageArea,
         OrderUsagePurpose usagePurpose,
         OrderFlightPurpose flightPurpose,
+        @Size(max = 200) String otherFlightPurpose,
         @DecimalMin("10") @DecimalMax("120") Double altitudeM,
-        @DecimalMin(value = "0", inclusive = false) @DecimalMax("100000") Double estimatedLengthM,
         @Size(max = 120) String siteContactName,
         @Pattern(regexp = "^$|^[+0-9 ().-]{8,20}$") String siteContactPhone,
         @Size(max = 1000) String accessNotes,
@@ -29,10 +28,12 @@ public record OrderCustomerUpdateRequest(
         LocalDate permitExpiresOn,
         LocalDate preferredDateFrom,
         LocalDate preferredDateTo,
-        OrderRecurrenceType recurrenceType,
-        @Min(2) @Max(52) Integer recurrenceOccurrences,
-        OrderWeatherFallback weatherFallback,
-        LocalDate resultDeadline,
         @Size(max = 5) List<@NotNull OrderResultFormat> resultFormats,
         @Size(max = 3) List<@NotNull OrderDeliveryMethod> deliveryMethods,
-        Integer dataRetentionDays) {}
+        Integer dataRetentionDays,
+        /** Optional files appended to the existing site/authorization documents. */
+        @Size(max = 10) List<com.ondemandmonitoring.order.dto.OrderAuthorizationDocument> monitoringAuthorizationDocuments,
+        @Size(max = 10) List<@NotNull Map<String, Object>> customerAttachments,
+        @Size(max = 5) List<@NotNull Map<String, Object>> areaFiles,
+        @Size(max = 100) List<@NotBlank String> removedAreaFileNames,
+        @Size(max = 10) List<@NotBlank String> removedAuthorizationDocumentIds) {}

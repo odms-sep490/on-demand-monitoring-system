@@ -220,7 +220,7 @@ public class OrderReadinessService implements IOrderReadinessService {
         if (order.getPoint() == null) return new Verdict(CriterionResult.FAIL, "Đơn chưa có tọa độ");
         return policy
                 .map(value -> new Verdict(CriterionResult.PASS,
-                        "Vị trí và vùng giám sát nằm trong vùng phục vụ " + value.getName()))
+                        "Vị trí và vùng giám sát nằm trong vùng phục vụ: " + value.getName()))
                 .orElseGet(() -> new Verdict(CriterionResult.FAIL,
                         "Không có vùng phục vụ đang hoạt động trong database phù hợp với đơn"));
     }

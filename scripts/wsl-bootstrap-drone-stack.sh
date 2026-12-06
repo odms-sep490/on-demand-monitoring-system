@@ -18,6 +18,16 @@ need_cmd() {
 }
 
 PX4_BUILD_READY=0
+if [ -d "$PX4_ROOT/.git" ]; then
+    actual_px4="$(git -C "$PX4_ROOT" rev-parse HEAD)"
+    if [ "$actual_px4" != "$PX4_COMMIT" ]; then
+        printf '[BOOTSTRAP] PX4 version mismatch at %s\nExpected: %s\nFound:    %s\n' \
+            "$PX4_ROOT" "$PX4_COMMIT" "$actual_px4" >&2
+        echo "[BOOTSTRAP] Preserve local changes and move the existing PX4 checkout aside before rerunning." >&2
+        exit 1
+    fi
+    printf '[BOOTSTRAP] PX4 revision: %s\n' "$actual_px4"
+fi
 if [ -f "$PX4_ROOT/Tools/setup/ubuntu.sh" ] \
     && [ -f "$PX4_ROOT/build/px4_sitl_default/rootfs/gz_env.sh" ]; then
     PX4_BUILD_READY=1

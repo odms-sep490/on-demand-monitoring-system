@@ -1358,8 +1358,8 @@ def normalize_gps_target(payload: dict, current_position: dict | None, in_air: b
     if not all(math.isfinite(value) for value in (latitude, longitude, relative_altitude_m)) \
             or abs(latitude) > 90 or abs(longitude) > 180:
         raise ValueError("GPS target must contain valid WGS84 coordinates")
-    if not 5.0 <= relative_altitude_m <= 50.0:
-        raise ValueError("GPS target altitude must be between 5 and 50 metres")
+    if not 5.0 <= relative_altitude_m <= 120.0:
+        raise ValueError("GPS target altitude must be between 5 and 120 metres")
     if not math.isfinite(requested_speed_m_s) or requested_speed_m_s <= 0.0:
         requested_speed_m_s = 6.0
     requested_speed_m_s = min(45.0, max(3.0, requested_speed_m_s))
@@ -1382,8 +1382,8 @@ def normalize_gps_target(payload: dict, current_position: dict | None, in_air: b
             if not all(math.isfinite(value) for value in (waypoint_latitude, waypoint_longitude, waypoint_altitude_m)) \
                     or abs(waypoint_latitude) > 90 or abs(waypoint_longitude) > 180:
                 raise ValueError("GPS route waypoint must contain valid WGS84 coordinates")
-            if not 5.0 <= waypoint_altitude_m <= 50.0:
-                raise ValueError("GPS route waypoint altitude must be between 5 and 50 metres")
+            if not 5.0 <= waypoint_altitude_m <= 120.0:
+                raise ValueError("GPS route waypoint altitude must be between 5 and 120 metres")
             leg_distance_m = gps_distance_m(
                 previous["latitude"],
                 previous["longitude"],
@@ -3876,6 +3876,8 @@ async def main() -> None:
         set_motion_owner(MotionOwner.AUTO_PLAN)
         print(
             f"[AUTO-PLAN] Started with {len(auto_plan_points)} waypoint(s), "
+            f"max altitude={max(point['altitudeM'] for point in auto_plan_points):.1f}m, "
+            f"media waypoints={sum(bool(point.get('mediaActions')) for point in auto_plan_points)}, "
             f"current target index={auto_plan_index}, "
             f"obstacle safety={'IGNORED' if auto_plan_ignore_obstacles else 'ACTIVE'}",
             flush=True,
@@ -4276,7 +4278,7 @@ async def main() -> None:
             )
             if REALISTIC_FLIGHT:
                 cruise_speed_m_s = max(2.0, min(cruise_speed_m_s, GPS_FLIGHT_CRUISE_SPEED_M_S, REAL_MAX_XY_SPEED_M_S))
-            climb_altitude_m = max(8.0, min(50.0, normalized["relativeAltitudeM"]))
+            climb_altitude_m = normalized["relativeAltitudeM"]
             print(
                 f"[GPS] Real Gazebo flight: climb to {climb_altitude_m:.1f}m, "
                 f"speed={cruise_speed_m_s:.1f}m/s, waypoints={len(normalized['routeWaypoints'])}",
@@ -4284,15 +4286,22 @@ async def main() -> None:
             )
 
             climb_started_s = time.monotonic()
+            initial_altitude_m = float(current_global_position.get("relativeAltitudeM") or 0.0)
+            climb_speed_limit_m_s = REAL_CLIMB_SPEED_M_S if REALISTIC_FLIGHT else 4.0
+            climb_timeout_s = 20.0 + max(0.0, climb_altitude_m - initial_altitude_m) / max(
+                0.1, climb_speed_limit_m_s
+            ) * 2.0
             while True:
                 current_altitude_m = float((current_global_position or {}).get("relativeAltitudeM", 0.0) or 0.0)
                 if current_altitude_m >= climb_altitude_m - 0.8:
                     break
-                if time.monotonic() - climb_started_s >= (45.0 if REALISTIC_FLIGHT else 18.0):
-                    print("[GPS] Climb timeout; continuing toward target", flush=True)
-                    break
+                if time.monotonic() - climb_started_s >= climb_timeout_s:
+                    current_down_m_s = 0.0
+                    stream_motion(0.0, 0.0, 0.0, current_yaw_deg)
+                    print("[GPS] Climb timed out before reaching mission altitude; holding position", flush=True)
+                    return
                 altitude_error_m = climb_altitude_m - current_altitude_m
-                climb_speed_m_s = min(REAL_CLIMB_SPEED_M_S if REALISTIC_FLIGHT else 4.0, max(0.8, altitude_error_m * 0.5))
+                climb_speed_m_s = min(climb_speed_limit_m_s, max(0.8, altitude_error_m * 0.5))
                 first_waypoint = normalized["routeWaypoints"][0]
                 current_yaw_deg = gps_bearing_deg(
                     float(current_global_position["latitude"]),

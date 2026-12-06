@@ -1,5 +1,27 @@
 # Drone Stack Notes
 
+## Comparing a mission on two workstations
+
+Use the same frontend and backend revisions and launch `scripts\RUN_DRONE_STACK.cmd`
+on both Windows machines. The launcher uses the compact scene in Ubuntu-24.04,
+installs the matching PX4 revision on a fresh machine, and reports a mismatch
+if an existing PX4 checkout is on another revision.
+
+Test the same mission (or recreate the same service and order altitude on a
+separate database). Use **Bay tự động** for a checklist flight. **Bay đến điểm**
+uses the order altitude for GPS navigation. The construction checklist flight
+includes capture commands at its survey waypoints.
+
+Compare the controller log on both machines:
+
+- `[AUTO-PLAN] Started` shows waypoint count, maximum altitude and media waypoint count.
+- `[CAMERA] Listening` shows the subscribed camera topic. In the compact
+  scene, verify that the topic publishes frames with `scripts/wsl-check-camera.sh`
+  from the same WSL distro if capture is missing.
+- If the logs agree but the flight differs, compare the Gazebo version and PX4
+  parameter overrides in WSL. Git does not synchronize the external PX4
+  checkout, its saved parameters or local environment overrides.
+
 ## Why the drone disappears
 
 The drone can disappear from Gazebo when old PX4/Gazebo/MAVSDK processes are killed at the wrong time.

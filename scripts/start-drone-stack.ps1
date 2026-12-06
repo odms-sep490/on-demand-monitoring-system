@@ -182,6 +182,9 @@ if (-not (Test-Path -LiteralPath $backendEnvFile -PathType Leaf)) {
 
 if (-not $SkipBootstrap) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "bootstrap-drone-stack.ps1") -UbuntuDistro $ubuntuDistro
+    if ($LASTEXITCODE -ne 0) {
+        throw "Drone stack bootstrap failed. Check the setup output before restarting."
+    }
 }
 
 & wsl.exe -d $ubuntuDistro -- bash -lc "command -v bash >/dev/null && test -r /proc/version"
@@ -196,6 +199,7 @@ $scriptRoot = "$repoRootWsl/scripts"
 $simArg = $SimWorld
 $webOnly = "1"
 $baseWslEnv = "PROJECT_PATH='$repoRootWsl' CONTROL_YAW_STEP_DEG='$YawStepDeg' FAST_DEMO_MODE='1' FAST_DEMO_LIDAR_ENABLED='1' GPS_TARGET_REAL_FLIGHT='1' CONTROL_MOVE_SPEED_M_S='220' CONTROL_VERTICAL_SPEED_M_S='80' PX4_SPEED_LIMIT_M_S='220' GPS_ROUTE_EXPECTED_SPEED_M_S='220'"
+if ($SimWorld -eq "compact") { $baseWslEnv += " ODMS_COMPACT_DEMO_PROFILE='1'" }
 if ($forest3DPathWsl) { $baseWslEnv += " FOREST3D_PATH='$forest3DPathWsl'" }
 if ($hasHomeLatitude -or (-not $PSBoundParameters.ContainsKey("HomeLatitude") -and -not $PSBoundParameters.ContainsKey("HomeLongitude"))) {
     $culture = [System.Globalization.CultureInfo]::InvariantCulture

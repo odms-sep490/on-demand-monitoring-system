@@ -107,7 +107,6 @@ class OrderContractPostgresTest {
           time.setEndTime(LocalTime.of(11, 0));
           em.persist(time);
           Order order = new Order();
-          order.setTitle("Contract test order");
           order.setCustomer(customer);
           order.setService(service);
           order.setPreferredTime(time);

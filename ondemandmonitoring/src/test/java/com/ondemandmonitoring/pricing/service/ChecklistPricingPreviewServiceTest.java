@@ -78,7 +78,7 @@ class ChecklistPricingPreviewServiceTest {
     @Test
     void serviceDefaultAndCustomerBaselineUseTheSameChecklistTotalWithoutPolicy() {
         var defaultPrice = preview.defaultPrice("s1");
-        var customer = preview.customerQuote(new Customer("s1", null, null, null, null, null,
+        var customer = preview.customerQuote(new Customer("s1", null, null, null, null,
                 List.of(OrderResultFormat.VIDEO), OrderPermitStatus.NEED_SUPPORT));
 
         assertThat(defaultPrice.total()).isEqualByComparingTo("5000000");

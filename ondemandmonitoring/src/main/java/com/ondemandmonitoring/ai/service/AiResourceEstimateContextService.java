@@ -79,17 +79,12 @@ public class AiResourceEstimateContextService {
                 order.getUsagePurpose() == null ? null : order.getUsagePurpose().name(),
                 order.getFlightPurpose() == null ? null : order.getFlightPurpose().name(),
                 order.getAltitudeM(),
-                order.getEstimatedLengthM(),
-                order.getEstimatedLengthM() == null ? null
-                        : BigDecimal.valueOf(order.getEstimatedLengthM()).divide(BigDecimal.valueOf(1000), 3, RoundingMode.HALF_UP),
                 areaHectares(order.getTargetArea()),
                 order.getPreferredDateFrom(),
                 order.getPreferredDateTo(),
                 preferredTime == null ? null : preferredTime.getName(),
                 preferredTime == null ? null : preferredTime.getStartTime(),
                 preferredTime == null ? null : preferredTime.getEndTime(),
-                order.getRecurrenceType() == null ? null : order.getRecurrenceType().name(),
-                order.getRecurrenceOccurrences(),
                 checklistInputs);
 
         String userPrompt = "Hãy ước lượng nhu cầu Drone cho mission sau. Chỉ dùng thông tin Order và "
@@ -144,16 +139,12 @@ public class AiResourceEstimateContextService {
             String usagePurpose,
             String flightPurpose,
             Double altitudeM,
-            Double estimatedLengthM,
-            BigDecimal estimatedLengthKm,
             BigDecimal targetAreaHa,
             java.time.LocalDate preferredDateFrom,
             java.time.LocalDate preferredDateTo,
             String preferredTime,
             java.time.LocalTime fixedStartTime,
             java.time.LocalTime fixedEndTime,
-            String recurrenceType,
-            Integer recurrenceOccurrences,
             List<ChecklistInput> checklists) {
     }
 

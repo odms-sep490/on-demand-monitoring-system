@@ -8,9 +8,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
-import java.util.Arrays;
 import java.util.Locale;
-import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Polygon;
 import org.springframework.stereotype.Component;
 import java.util.List;
@@ -21,26 +19,27 @@ import java.util.ArrayList;
 public class BaseChecklistPriceCalculator {
     private static final BigDecimal SQUARE_METERS_PER_HECTARE = BigDecimal.valueOf(10_000);
     private static final BigDecimal VND_ROUNDING_UNIT = BigDecimal.valueOf(1_000);
+    private static final double EARTH_RADIUS_M = 6_371_008.8d;
 
     public record Calculation(BigDecimal basePrice, BigDecimal standardAreaM2,
             BigDecimal actualAreaM2, BigDecimal calculatedPrice, String display) {}
 
-    /** Measures the submitted WGS84 polygon using the same local projection used by the legacy area calculator. */
+    /** Measures a submitted WGS84 polygon with the same spherical-area formula used by the customer map. */
     public BigDecimal measureSquareMeters(Polygon polygon) {
         if (polygon == null || polygon.isEmpty())
             throw new ApiException(ErrorCode.PRICING_CALCULATION_FAILED, "Actual area must be greater than zero");
-        Coordinate[] points = polygon.getExteriorRing().getCoordinates();
+        var points = polygon.getExteriorRing().getCoordinates();
         if (points.length < 4)
             throw new ApiException(ErrorCode.PRICING_CALCULATION_FAILED, "Actual area must be greater than zero");
-        double lat0 = Arrays.stream(points).mapToDouble(c -> c.y).average().orElse(0);
-        double sx = 111_320d * Math.cos(Math.toRadians(lat0));
-        double sy = 110_540d;
-        double twiceArea = 0;
+        double sphericalArea = 0;
         for (int i = 0; i < points.length - 1; i++) {
-            twiceArea += points[i].x * sx * points[i + 1].y * sy
-                    - points[i + 1].x * sx * points[i].y * sy;
+            double longitudeDelta = Math.toRadians(points[i + 1].x - points[i].x);
+            double latitude = Math.toRadians(points[i].y);
+            double nextLatitude = Math.toRadians(points[i + 1].y);
+            sphericalArea += longitudeDelta * (2d + Math.sin(latitude) + Math.sin(nextLatitude));
         }
-        BigDecimal area = BigDecimal.valueOf(Math.abs(twiceArea) / 2d).setScale(3, RoundingMode.HALF_UP);
+        BigDecimal area = BigDecimal.valueOf(Math.abs(sphericalArea * EARTH_RADIUS_M * EARTH_RADIUS_M / 2d))
+                .setScale(3, RoundingMode.HALF_UP);
         if (area.signum() <= 0)
             throw new ApiException(ErrorCode.PRICING_CALCULATION_FAILED, "Actual area must be greater than zero");
         return area;

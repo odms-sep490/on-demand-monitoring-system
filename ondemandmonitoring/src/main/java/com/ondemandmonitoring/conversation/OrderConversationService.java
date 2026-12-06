@@ -30,16 +30,17 @@ public class OrderConversationService {
     private final ServiceDeliverableRepository deliverables;
     private final PreferredTimeRepository times;
     private final IOrderService orders;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ElevenLabsTtsService elevenLabsTts;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EdgeTtsService edgeTts;
     private final java.util.concurrent.Semaphore inferenceSlots = new java.util.concurrent.Semaphore(2);
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
     @Value("${DESCRIPTION_AI_TOKEN:}") private String workerToken;
     public record Revision(@Min(0) long revision) {}
-    public record DescriptionReview(@Min(0) long revision, @NotBlank String serviceId,
-            @NotBlank @Size(max=2000) String originalText,
-            @Size(max=2000) String answer, @NotBlank @Pattern(regexp="review|generate|restart") String action) {}
     public record Message(@Min(0) long revision,@NotBlank @Size(max=80) String requestId,@NotBlank @Size(max=2000) String text,
             @Size(max=20) Map<String,Object> customerContext) {
         public Message(long revision,String requestId,String text){this(revision,requestId,text,Map.of());}
@@ -48,9 +49,9 @@ public class OrderConversationService {
     public record Validation(@Min(0) long revision,@NotNull OrderCreateRequest draft) {}
     public record View(String id,long revision,Instant expiresAt,Map<String,Object> state) {}
     private static final Set<String> PROPOSABLE = Set.of("serviceId","description","flightPurpose","otherFlightPurpose",
-        "siteContactName","siteContactPhone","accessNotes","altitudeM","estimatedLengthM","monitoringRelationship",
-        "preferredDateFrom","preferredDateTo","preferredTimeId","resultDeadline","recurrenceType","recurrenceOccurrences",
-        "weatherFallback","checklistItems");
+        "siteContactName","siteContactPhone","accessNotes","altitudeM","monitoringRelationship",
+        "preferredDateFrom","preferredDateTo","preferredTimeId",
+        "checklistItems");
     private View view(OrderConversationSession s) {return new View(s.getId(),s.getRevision(),s.getExpiresAt(),s.getState());}
     private OrderConversationSession owned(String id) {
         var s=sessions.findById(id).orElseThrow(()->new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
@@ -79,46 +80,6 @@ public class OrderConversationService {
         sessions.delete(s);
     }
     @Transactional(readOnly=true) public View read(String id) {return view(owned(id));}
-    @SuppressWarnings("unchecked")
-    @Transactional public View reviewDescription(String id, DescriptionReview input) {
-        var session=owned(id); revision(session,input.revision());
-        Map<String,Object> service=((List<Map<String,Object>>)catalog().get("services")).stream()
-                .filter(row->input.serviceId().equals(row.get("id"))).findFirst()
-                .orElseThrow(()->new ApiException(ErrorCode.SERVICE_NOT_FOUND));
-        Map<String,Object> previous=(Map<String,Object>)session.getState().getOrDefault("descriptionReview",Map.of());
-        boolean restart=input.action().equals("restart") || !input.serviceId().equals(previous.get("serviceId"))
-                || !input.originalText().equals(previous.get("originalText"));
-        List<String> statements=new ArrayList<>();
-        if(!restart && previous.get("statements") instanceof List<?> saved) {
-            for(Object statement:saved) statements.add(Objects.toString(statement,""));
-        } else statements.add(input.originalText());
-        if(input.answer()!=null && !input.answer().isBlank()) statements.add(input.answer().strip());
-        if(statements.size()>25) throw new ApiException(ErrorCode.INVALID_REQUEST,"Cuộc tư vấn đã đủ dài. Hãy xem và áp dụng mô tả hiện tại.");
-        if(workerToken.isBlank()) throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa cấu hình kết nối AI.");
-        if(!inferenceSlots.tryAcquire()) throw new ApiException(ErrorCode.INVALID_REQUEST,"Trợ lý đang bận. Vui lòng thử lại.");
-        try {
-            var payload=Map.of("service",service,"originalText",input.originalText(),"statements",statements,
-                    "action",input.action().equals("generate")?"generate":"review");
-            var request=HttpRequest.newBuilder(URI.create(workerUrl+"/conversation/description-review"))
-                    .timeout(Duration.ofSeconds(85)).header("Content-Type","application/json")
-                    .header("X-Internal-Token",workerToken)
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build();
-            var response=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()
-                    .send(request,HttpResponse.BodyHandlers.ofString());
-            if(response.statusCode()!=200 || response.body().length()>60000)
-                throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa đánh giá được mô tả. Câu trả lời trước vẫn được giữ.");
-            Map<String,Object> result=json.readValue(response.body(),new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
-            result.put("serviceId",input.serviceId());
-            session.getState().put("descriptionReview",result);
-            // Description consultation never mutates canonical fields or creates an Order.
-            return save(session);
-        } catch(InterruptedException error) {
-            Thread.currentThread().interrupt();
-            throw new ApiException(ErrorCode.INVALID_REQUEST,"Đã dừng đánh giá mô tả.");
-        } catch(ApiException error) {throw error;}
-        catch(Exception error) {throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được trợ lý mô tả. Hãy thử lại.");}
-        finally {inferenceSlots.release();}
-    }
     @Transactional(readOnly=true) public ElevenLabsTtsService.SpeechAudio speech(String id,String text) {
         owned(id);
         return synthesizeSpeechAudio(text);
@@ -127,52 +88,35 @@ public class OrderConversationService {
         owned(id);
         return synthesizeSpeechStream(text);
     }
+    // Speech order: ElevenLabs when it is the primary provider, otherwise (or on failure) Edge TTS.
     public ElevenLabsTtsService.StreamingSpeech synthesizeSpeechStream(String text) {
-        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+        var edge = requireEdgeTts();
+        if (!edge.isPrimaryProvider() && elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
             try {
                 return elevenLabsTts.synthesizeStream(text);
             } catch (ApiException e) {
-                if (!elevenLabsTts.isFallbackToLocalEnabled()) {
-                    throw e;
-                }
+                LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
             }
         }
-        byte[] wav = synthesizeLocalWorkerSpeech(text);
-        return new ElevenLabsTtsService.StreamingSpeech(
-                out -> { out.write(wav); out.flush(); },
-                "audio/wav", "local_worker", "zerotts", false, 0L);
+        return edge.synthesizeStream(text);
     }
     public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String text) {
-        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+        var edge = requireEdgeTts();
+        if (!edge.isPrimaryProvider() && elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
             try {
                 return elevenLabsTts.synthesize(text);
             } catch (ApiException e) {
-                if (!elevenLabsTts.isFallbackToLocalEnabled()) {
-                    throw e;
-                }
+                LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
             }
         }
-        return new ElevenLabsTtsService.SpeechAudio(synthesizeLocalWorkerSpeech(text), "audio/wav", "local_worker", "zerotts", false, 0L);
+        return edge.synthesize(text);
     }
     public byte[] synthesizeSpeech(String text) {
         return synthesizeSpeechAudio(text).bytes();
     }
-    private byte[] synthesizeLocalWorkerSpeech(String text) {
-        try {
-            var request=HttpRequest.newBuilder(URI.create(workerUrl+"/conversation/speech"))
-                .timeout(Duration.ofSeconds(245)).header("Content-Type","application/json")
-                .header("X-Internal-Token",workerToken)
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("text",text)))).build();
-            var response=HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build()
-                    .send(request,HttpResponse.BodyHandlers.ofByteArray());
-            var audio=response.body();
-            if(response.statusCode()!=200 || audio.length<44 || audio.length>20*1024*1024
-                || audio[0]!='R' || audio[1]!='I' || audio[2]!='F' || audio[3]!='F')
-                throw new ApiException(ErrorCode.INVALID_REQUEST,"Dịch vụ giọng nói đang bận. Hãy thử nghe lại.");
-            return audio;
-        } catch(InterruptedException e) { Thread.currentThread().interrupt(); throw new ApiException(ErrorCode.INVALID_REQUEST,"Đã dừng giọng nói."); }
-        catch(ApiException e) { throw e; }
-        catch(Exception e) { throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được giọng đọc tiếng Việt."); }
+    private EdgeTtsService requireEdgeTts() {
+        if (edgeTts == null) throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được giọng đọc tiếng Việt.");
+        return edgeTts;
     }
     @SuppressWarnings("unchecked")
     @Transactional public View message(String id,Message input) {
@@ -252,7 +196,6 @@ public class OrderConversationService {
             try(var factory=jakarta.validation.Validation.buildDefaultValidatorFactory()) {
                 for(String field:fields.keySet()) {
                     if(field.equals("otherFlightPurpose"))continue; // UI-only detail, not an OrderCreateRequest property.
-                    if(field.equals("estimatedLengthM"))continue; // The conversational form holds this as text until payload conversion.
                     var violations=factory.getValidator().validateProperty(partial,field);
                     if(!violations.isEmpty())throw new ApiException(ErrorCode.INVALID_REQUEST,"Thông tin đề xuất chưa hợp lệ: "+field);
                 }
@@ -301,8 +244,10 @@ public class OrderConversationService {
         var required=Arrays.stream(OrderCreateRequest.class.getDeclaredFields()).filter(field->field.isAnnotationPresent(jakarta.validation.constraints.NotNull.class)
                 || field.isAnnotationPresent(jakarta.validation.constraints.NotBlank.class) || field.isAnnotationPresent(jakarta.validation.constraints.NotEmpty.class))
                 .map(java.lang.reflect.Field::getName).toList();
+        int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
         return Map.of("services",available,"requiredFields",required,"preferredTimes",times.findAll().stream().map(t->Map.of("id",t.getId(),"name",t.getName(),"startTime",t.getStartTime().toString(),"endTime",t.getEndTime().toString())).toList(),
-                "earliestDate",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(7).toString());
+                "earliestDate",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(noticeDays).toString(),
+                "minimumNoticeDays",noticeDays);
     }
     private Map<String,Object> infer(Map<String,Object> payload) {
         if(workerToken.isBlank()) throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa cấu hình kết nối AI.");

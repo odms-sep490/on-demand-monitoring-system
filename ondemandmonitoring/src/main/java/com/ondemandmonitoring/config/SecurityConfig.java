@@ -59,6 +59,7 @@ public class SecurityConfig {
             "/api/auth/logout",
             "/api/payments/vnpay/ipn",
             "/api/payments/vnpay/return",
+            "/api/payments/vnpay/return/mobile",
             "/api/v1/auth/register",
             "/api/v1/auth/verify-otp",
             "/api/v1/auth/resend-otp",
@@ -73,7 +74,6 @@ public class SecurityConfig {
             "/v3/api-docs/**",
             "/ws",
             "/ws/**",
-            "/api/dev/ai/knowledge/index",
             "/api/planning/environment",
             "/api/planning/environment/**",
             "/api/geocoding/search",
@@ -153,7 +153,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOriginPatterns(List.of(allowedOrigins.split(",")));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Operator-Id", "X-XSRF-TOKEN"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Operator-Id", "X-XSRF-TOKEN", "X-MiMi-Trace-Id"));
         configuration.setExposedHeaders(List.of("Authorization"));
         configuration.setAllowCredentials(true);
 

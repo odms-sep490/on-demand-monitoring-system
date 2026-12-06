@@ -20,6 +20,7 @@ import com.ondemandmonitoring.media.service.IMediaObjectStorage;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
+import com.ondemandmonitoring.order.enums.OrderCancellationReason;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.repository.OrderRepository;
@@ -88,7 +89,6 @@ class RefundServiceRequestTest {
         order = new Order();
         order.setId("order-1");
         order.setOrderCode("ORD-001");
-        order.setTitle("Survey");
         order.setCustomer(customer);
         order.setOrderStatus(OrderStatus.APPROVED);
         order.getFlightCompliance().setPermitRequired(true);
@@ -117,6 +117,61 @@ class RefundServiceRequestTest {
             return saved;
         });
         when(attempts.findAllByRefundIdOrderByAttemptNumberAsc("refund-1")).thenReturn(List.of());
+    }
+
+    @Test
+    void managerCancellationRequestsRefundForVerifiedDepositEvenWhenUnderpaid() {
+        markManagerCancelled();
+        when(payments.findAllByInvoiceIdForUpdate("invoice-1")).thenReturn(List.of(firstDeposit));
+
+        service.requestDepositRefundOnOrderCancellation("order-1", "Customer changed plans");
+
+        ArgumentCaptor<Refund> saved = ArgumentCaptor.forClass(Refund.class);
+        verify(refunds).saveAndFlush(saved.capture());
+        assertEquals(RefundStatus.REQUESTED, saved.getValue().getStatus());
+        assertEquals(new BigDecimal("70"), saved.getValue().getRefundableAmount());
+        assertEquals(List.of(firstDeposit), saved.getValue().getDepositPayments());
+    }
+
+    @Test
+    void managerCancellationSkipsUnpaidOrders() {
+        markManagerCancelled();
+        when(payments.findAllByInvoiceIdForUpdate("invoice-1")).thenReturn(List.of());
+
+        service.requestDepositRefundOnOrderCancellation("order-1", "Customer changed plans");
+
+        verify(refunds, never()).saveAndFlush(any(Refund.class));
+    }
+
+    @Test
+    void managerCancellationKeepsAnExistingRefund() {
+        markManagerCancelled();
+        when(refunds.existsByOrderId("order-1")).thenReturn(true);
+
+        service.requestDepositRefundOnOrderCancellation("order-1", "Customer changed plans");
+
+        verify(refunds, never()).saveAndFlush(any(Refund.class));
+    }
+
+    @Test
+    void managerCancellationRequestsRefundWhenWorkCannotContinueAfterExecutionStarted() {
+        markManagerCancelled();
+        var previousMission = new com.ondemandmonitoring.mission.domain.Mission();
+        previousMission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.COMPLETED);
+        when(missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc("order-1"))
+                .thenReturn(List.of(previousMission));
+
+        service.requestDepositRefundOnOrderCancellation("order-1", "Cannot continue remaining work");
+
+        ArgumentCaptor<Refund> saved = ArgumentCaptor.forClass(Refund.class);
+        verify(refunds).saveAndFlush(saved.capture());
+        assertEquals(RefundStatus.REQUESTED, saved.getValue().getStatus());
+        assertEquals(new BigDecimal("100"), saved.getValue().getRefundableAmount());
+    }
+
+    private void markManagerCancelled() {
+        order.setOrderStatus(OrderStatus.CANCELLED);
+        order.setCancellationReason(OrderCancellationReason.MANAGER_REQUEST);
     }
 
     @Test

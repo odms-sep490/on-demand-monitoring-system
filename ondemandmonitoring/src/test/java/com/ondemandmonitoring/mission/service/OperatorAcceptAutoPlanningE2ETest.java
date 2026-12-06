@@ -137,7 +137,6 @@ class OperatorAcceptAutoPlanningE2ETest {
         order.setCustomer(createActor(RoleCode.CUSTOMER));
         order.setService(services.findAll().getFirst());
         order.setPreferredTime(preferredTimes.findAll().getFirst());
-        order.setTitle("Operator acceptance integration fixture");
         order.setPoint(point(106.70, 10.77));
         order.setPreferredDateFrom(java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2));
         order.setPreferredDateTo(order.getPreferredDateFrom());

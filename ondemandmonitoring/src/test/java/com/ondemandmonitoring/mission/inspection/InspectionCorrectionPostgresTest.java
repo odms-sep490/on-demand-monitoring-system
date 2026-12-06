@@ -114,7 +114,6 @@ class InspectionCorrectionPostgresTest {
           time.setEndTime(LocalTime.of(11, 0));
           em.persist(time);
           Order order = new Order();
-          order.setTitle("Inspection test");
           order.setCustomer(user);
           order.setService(catalog);
           order.setPreferredTime(time);

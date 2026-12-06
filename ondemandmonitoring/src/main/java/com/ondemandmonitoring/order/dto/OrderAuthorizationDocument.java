@@ -16,4 +16,5 @@ public record OrderAuthorizationDocument(
         DocumentVerificationStatus verificationStatus,
         String verifiedBy,
         Instant verifiedAt,
-        String rejectionReason) {}
+        String rejectionReason,
+        String otherDocumentType) {}

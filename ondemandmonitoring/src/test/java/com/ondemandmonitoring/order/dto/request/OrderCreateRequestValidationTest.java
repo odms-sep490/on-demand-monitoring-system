@@ -11,21 +11,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class OrderCreateRequestValidationTest {
 
     @Test
-    void requiresAnAllowedResultRetentionPeriod() {
+    void acceptsOnlyTheFixedThirtyDayRetentionPeriod() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
 
             assertTrue(validator.validate(OrderCreateRequest.builder().build()).stream()
-                    .anyMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")));
+                    .noneMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")));
+            assertTrue(validator.validate(OrderCreateRequest.builder().dataRetentionDays(30).build()).stream()
+                    .noneMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")));
 
-            for (int allowed : new int[] {30, 90, 180, 365}) {
-                assertTrue(validator.validate(OrderCreateRequest.builder().dataRetentionDays(allowed).build()).stream()
-                        .noneMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")),
-                        "retention " + allowed);
+            for (int rejected : new int[] {60, 90, 180, 365}) {
+                assertTrue(validator.validate(OrderCreateRequest.builder().dataRetentionDays(rejected).build()).stream()
+                        .anyMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")),
+                        "retention " + rejected);
             }
-
-            assertTrue(validator.validate(OrderCreateRequest.builder().dataRetentionDays(60).build()).stream()
-                    .anyMatch(v -> v.getPropertyPath().toString().equals("dataRetentionDays")));
         }
     }
 
@@ -73,21 +72,6 @@ class OrderCreateRequestValidationTest {
             var validRequest = OrderCreateRequest.builder().checklistItems(List.of(valid)).build();
             assertTrue(factory.getValidator().validate(validRequest).stream()
                     .noneMatch(v -> v.getPropertyPath().toString().startsWith("checklistItems")));
-        }
-    }
-
-    @Test
-    void rejectsRecurrenceOutsideTwoToFiftyTwoFlights() {
-        try (var factory = Validation.buildDefaultValidatorFactory()) {
-            for (int bad : new int[] {1, 53}) {
-                var request = OrderCreateRequest.builder().recurrenceOccurrences(bad).build();
-                var paths = factory.getValidator().validate(request).stream()
-                        .map(v -> v.getPropertyPath().toString()).toList();
-                assertTrue(paths.contains("recurrenceOccurrences"), "occurrences " + bad);
-            }
-            var ok = OrderCreateRequest.builder().recurrenceOccurrences(4).build();
-            assertTrue(factory.getValidator().validate(ok).stream()
-                    .noneMatch(v -> v.getPropertyPath().toString().equals("recurrenceOccurrences")));
         }
     }
 }

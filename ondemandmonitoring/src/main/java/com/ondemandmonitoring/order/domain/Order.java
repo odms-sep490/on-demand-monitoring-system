@@ -2,13 +2,11 @@ package com.ondemandmonitoring.order.domain;
 
 import com.ondemandmonitoring.common.entity.BaseEntity;
 import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
-import com.ondemandmonitoring.order.enums.OrderRecurrenceType;
 import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
 import com.ondemandmonitoring.order.enums.OrderFlightPurpose;
 import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
-import com.ondemandmonitoring.order.enums.OrderWeatherFallback;
 import com.ondemandmonitoring.service.domain.Service;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.warehouse.domain.PreferredTime;
@@ -79,9 +77,6 @@ public class Order extends BaseEntity {
     @JoinColumn(name = "user_id", nullable = false)
     private User customer;
 
-    @Column(name = "title", nullable = false)
-    private String title;
-
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "service_id", nullable = false)
     private Service service;
@@ -95,11 +90,13 @@ public class Order extends BaseEntity {
     @Column(name = "flight_purpose", length = 30)
     private OrderFlightPurpose flightPurpose;
 
+    /** Free-text purpose the customer writes when {@code flightPurpose} is OTHER. */
+    @Column(name = "other_flight_purpose", length = 200)
+    private String otherFlightPurpose;
+
     @Column(name = "altitude_m")
     private Double altitudeM;
 
-    @Column(name = "estimated_length_m")
-    private Double estimatedLengthM;
 
     @Column(name = "site_contact_name", length = 120)
     private String siteContactName;
@@ -148,22 +145,6 @@ public class Order extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "preferred_time_id", nullable = false)
     private PreferredTime preferredTime;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "recurrence_type", length = 20)
-    private OrderRecurrenceType recurrenceType;
-
-    /** Total number of flights when the order repeats (2-52); null when it does not repeat. */
-    @Column(name = "recurrence_occurrences")
-    private Integer recurrenceOccurrences;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "weather_fallback", length = 30)
-    private OrderWeatherFallback weatherFallback;
-
-    /** Latest date by which the customer needs the result. */
-    @Column(name = "result_deadline")
-    private LocalDate resultDeadline;
 
     /** Requested result formats (photo, video, PDF report, orthomosaic, 3D model). */
     @JdbcTypeCode(SqlTypes.JSON)

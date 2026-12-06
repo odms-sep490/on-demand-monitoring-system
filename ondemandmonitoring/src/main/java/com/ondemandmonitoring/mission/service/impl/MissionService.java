@@ -137,6 +137,8 @@ public class MissionService implements IMissionService {
     IMissionChecklistExecutionService checklistExecutionService;
 
     MissionPlanningActivationService missionPlanningActivationService;
+    @Autowired(required = false) @NonFinal
+    com.ondemandmonitoring.mission.service.IMissionCancellationService missionCancellationService;
     @Autowired @NonFinal
     IMissionReworkContextSnapshotService reworkContextSnapshots;
     com.ondemandmonitoring.mission.service.IMissionChecklistAssignmentService checklistAssignmentService;
@@ -213,10 +215,6 @@ public class MissionService implements IMissionService {
             order.setPreferredDateFrom(request.orderPreferredDateFrom());
             order.setPreferredDateTo(request.orderPreferredDateTo());
             order.setPreferredTime(preferredTime);
-            if (order.getResultDeadline() != null
-                    && order.getResultDeadline().isBefore(request.orderPreferredDateTo())) {
-                order.setResultDeadline(request.orderPreferredDateTo());
-            }
         }
 
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());
@@ -714,21 +712,67 @@ public class MissionService implements IMissionService {
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         requireStatus(mission, MissionStatus.READY);
 
+        return missionMapper.toResponse(cancelUnstartedMission(mission, reason));
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public void cancelUnstartedMissionsForOrder(String orderId, String reason) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        List<Mission> unstarted = new ArrayList<>();
+        List<Mission> started = new ArrayList<>();
+        for (String missionId : missionRepository.findIdsByOrderIdOrderById(orderId)) {
+            Mission mission = missionRepository.findByIdForUpdate(missionId)
+                    .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
+            switch (mission.getStatus()) {
+                case CANCELLED, COMPLETED, FAILED -> { }
+                case PLANNING, PENDING_CONFIRMATION, READY -> {
+                    if (mission.getActualStartAt() != null) {
+                        started.add(mission);
+                    } else {
+                        unstarted.add(mission);
+                    }
+                }
+                case IN_PROGRESS, AWAITING_REVIEW, PENDING_REVIEW -> started.add(mission);
+            }
+        }
+        if (!started.isEmpty()) {
+            if (missionCancellationService == null) {
+                throw new ApiException(ErrorCode.MISSION_CANCELLATION_NOT_ALLOWED);
+            }
+            String cancellationReason = reason == null || reason.isBlank() ? "Order cancelled" : reason.strip();
+            for (Mission mission : started) {
+                missionCancellationService.cancel(mission.getId(), new MissionCancelRequest(
+                        order.getExecutionPlan().getRevision(), cancellationReason));
+            }
+        }
+        if (unstarted.isEmpty()) return;
+
+        requireRevisionAvailable(order);
+        for (Mission mission : unstarted) {
+            cancelUnstartedMission(mission, reason);
+        }
+        order.getExecutionPlan().setRevision(order.getExecutionPlan().getRevision() + 1);
+    }
+
+    private Mission cancelUnstartedMission(Mission mission, String reason) {
+        String missionId = mission.getId();
         Instant cancelledAt = Instant.now();
         String releaseReason = "MISSION_CANCELLED";
 
         resources.release(missionId, releaseReason);
 
-        Device device = getCurrentDevice(missionId);
-        if (device != null && device.getStatus() == DeviceStatus.RESERVED) {
-            device.setStatus(DeviceStatus.AVAILABLE);
-            deviceRepository.save(device);
-        }
-
         List<MissionDeviceAssignment> deviceAssignments = missionDeviceAssignmentRepository.findByMissionId(missionId);
         for (MissionDeviceAssignment assignment : deviceAssignments) {
             if (!Boolean.TRUE.equals(assignment.getIsCurrent()) || assignment.getReleasedAt() != null) {
                 continue;
+            }
+            Device device = assignment.getDevice();
+            if (device != null && device.getStatus() == DeviceStatus.RESERVED) {
+                device.setStatus(DeviceStatus.AVAILABLE);
+                deviceRepository.save(device);
             }
             assignment.setReleasedAt(cancelledAt);
             assignment.setReleaseReason(releaseReason);
@@ -752,6 +796,7 @@ public class MissionService implements IMissionService {
             missionStaffAssignmentRepository.saveAll(staffAssignments);
         }
 
+        releaseMissionSchedules(missionId, releaseReason);
         mission.setStatus(MissionStatus.CANCELLED);
         mission.setCancellationAt(cancelledAt);
         mission.setCancelledBy(authenticatedUserResolver.getCurrentUserId());
@@ -761,7 +806,7 @@ public class MissionService implements IMissionService {
             checklistAssignmentStatusSync.syncForMission(mission);
         }
 
-        return missionMapper.toResponse(missionRepository.saveAndFlush(mission));
+        return missionRepository.saveAndFlush(mission);
     }
 
     @Override
@@ -2501,6 +2546,10 @@ public class MissionService implements IMissionService {
             missionStaffAssignmentRepository.saveAll(staffAssignments);
         }
 
+        releaseMissionSchedules(missionId, reason);
+    }
+
+    private void releaseMissionSchedules(String missionId, String reason) {
         UserScheduleStatus releasedScheduleStatus = "MISSION_COMPLETE".equals(reason)
                 ? UserScheduleStatus.COMPLETED
                 : UserScheduleStatus.CANCELLED;

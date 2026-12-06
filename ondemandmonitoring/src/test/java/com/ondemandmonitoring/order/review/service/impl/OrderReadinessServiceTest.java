@@ -51,7 +51,7 @@ class OrderReadinessServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new OrderReadinessService(catalog, customAnswers, orders, items, records, users, regionPolicies);
+        service = new OrderReadinessService(catalog, customAnswers, orders, records, users, regionPolicies);
         when(catalog.list()).thenReturn(java.util.Arrays.stream(ReviewCriterionCode.values())
                 .filter(ReviewCriterionCode::isActive)
                 .map(code -> new com.ondemandmonitoring.review.service.CriterionCatalogService.Definition(
@@ -103,7 +103,7 @@ class OrderReadinessServiceTest {
         assertThat(result.blockingReasons()).anyMatch(reason -> reason.contains("Quyền truy cập hiện trường"));
         assertThat(result.criteria()).noneMatch(
                 criterion -> criterion.code().equals(ReviewCriterionCode.AIRSPACE_PERMIT.name()));
-        assertThat(find(result, ReviewCriterionCode.SERVICE_AREA).result()).isEqualTo(CriterionResult.PASS);
+        assertThat(result.criteria()).allMatch(criterion -> criterion.type() == ReviewCriterionType.MANUAL);
     }
 
     @Test
@@ -112,21 +112,8 @@ class OrderReadinessServiceTest {
         var result = service.evaluate("o1");
         assertThat(result.canApprove()).isTrue();
         assertThat(result.blockingReasons()).isEmpty();
-        // No site contact was entered, so the system still suggests noting the concern.
-        assertThat(result.recommendation()).isEqualTo(ReadinessRecommendation.APPROVE_WITH_NOTES);
+        assertThat(result.recommendation()).isEqualTo(ReadinessRecommendation.APPROVE);
         service.requireApprovable("o1");
-    }
-
-    @Test
-    void siteContactCriterionShowsTheActualContactForManagerVerification() {
-        order.setSiteContactName("Nguyễn Văn An");
-        order.setSiteContactPhone("0901234567");
-
-        var criterion = find(service.evaluate("o1"), ReviewCriterionCode.SITE_CONTACT);
-
-        assertThat(criterion.result()).isEqualTo(CriterionResult.PASS);
-        assertThat(criterion.reason()).isEqualTo(
-                "Người liên hệ: Nguyễn Văn An · SĐT: 0901234567");
     }
 
     @Test
@@ -202,13 +189,12 @@ class OrderReadinessServiceTest {
     }
 
     @Test
-    void orderOutsideEveryDatabaseRegionFailsServiceAreaCriterion() {
+    void serviceAreaDoesNotAddAnAutomaticApprovalCriterion() {
         order.setPoint(GeoReader.createPoint(110.0, 20.0));
+        answerRequired(CriterionResult.PASS);
 
-        var result = service.evaluate("o1");
-
-        assertThat(find(result, ReviewCriterionCode.SERVICE_AREA).result()).isEqualTo(CriterionResult.FAIL);
-        assertThat(find(result, ReviewCriterionCode.SERVICE_AREA).reason()).contains("database");
+        assertThat(service.evaluate("o1").canApprove()).isTrue();
+        service.requireApprovable("o1");
     }
 
     @Test
@@ -219,11 +205,10 @@ class OrderReadinessServiceTest {
     }
 
     @Test
-    void approvalStoresTheAutomaticVerdictsAsEvidence() {
+    void approvalDoesNotStoreAutomaticVerdicts() {
         answerRequired(CriterionResult.PASS);
         service.requireApprovable("o1");
-        assertThat(store).anyMatch(r -> r.getType() == ReviewCriterionType.AUTO
-                && r.getCode() == ReviewCriterionCode.SERVICE_AREA && r.getResult() == CriterionResult.PASS);
+        assertThat(store).noneMatch(r -> r.getType() == ReviewCriterionType.AUTO);
     }
 
     private void answerRequired(CriterionResult result) {

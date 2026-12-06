@@ -20,7 +20,7 @@ class RuleBasedPricingEngineTest {
     CustomWorkAssessmentRepository assessments = mock(CustomWorkAssessmentRepository.class);
     RuleBasedPricingEngine engine = new RuleBasedPricingEngine(policies, assessments, new ChecklistPriceCalculator());
 
-    @Test void calculatesExplainableDistanceChecklistAndOutputComponents() {
+    @Test void calculatesChecklistAndOutputWithoutRemovedRouteLength() {
         PricingPolicy policy = policy();
         policy.replaceRules(List.of(
                 percent(PricingCategory.DISTANCE, "D20", "Distance 5-20 km", "5", "20", "10", 1),
@@ -29,15 +29,15 @@ class RuleBasedPricingEngineTest {
                 multiplier("FLAT", "Flat terrain", "1.0", 4)));
         when(policies.findEffectiveActive(any(Instant.class))).thenReturn(List.of(policy));
         when(assessments.findByOrderId("o1")).thenReturn(Optional.empty());
-        Order order = order("5000000"); order.setEstimatedLengthM(10_000d); order.setResultFormats(List.of(OrderResultFormat.VIDEO));
+        Order order = order("5000000"); order.setResultFormats(List.of(OrderResultFormat.VIDEO));
         OrderChecklistItem checklist = new OrderChecklistItem(); checklist.setDifficultySnapshot(ChecklistDifficulty.HARD);
         checklist.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE); checklist.setReviewStatus(ChecklistReviewStatus.INCLUDED);
 
         var result = engine.calculate(order, List.of(checklist));
 
-        assertThat(result.systemCalculatedAmount()).isEqualByComparingTo("5950000");
+        assertThat(result.systemCalculatedAmount()).isEqualByComparingTo("5450000");
         assertThat(result.items()).extracting(item -> item.category()).containsExactly(
-                PricingCategory.PACKAGE, PricingCategory.DISTANCE, PricingCategory.CHECKLIST, PricingCategory.OUTPUT);
+                PricingCategory.PACKAGE, PricingCategory.CHECKLIST, PricingCategory.OUTPUT);
     }
 
     @Test void legacyCustomWorkNoLongerRequiresACompletedAssessment() {

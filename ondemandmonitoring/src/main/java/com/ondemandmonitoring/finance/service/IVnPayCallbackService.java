@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service;
 
+import com.ondemandmonitoring.finance.enums.PaymentClientPlatform;
 import java.util.Map;
 
 /**
@@ -9,4 +10,7 @@ import java.util.Map;
 public interface IVnPayCallbackService {
     Map<String, String> handleIpn(Map<String, String> parameters);
     String buildReturnRedirect(Map<String, String> parameters);
+    default String buildReturnRedirect(Map<String, String> parameters, PaymentClientPlatform platform) {
+        return buildReturnRedirect(parameters);
+    }
 }

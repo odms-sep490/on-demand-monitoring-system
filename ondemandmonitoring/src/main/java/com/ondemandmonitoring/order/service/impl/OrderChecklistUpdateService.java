@@ -12,6 +12,7 @@ import com.ondemandmonitoring.finance.repository.QuoteRepository;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.domain.OrderChecklistItem;
 import com.ondemandmonitoring.order.domain.OrderChecklistRevision;
+import com.ondemandmonitoring.order.domain.OrderDeliverable;
 import com.ondemandmonitoring.order.dto.request.OrderChecklistUpdateItemRequest;
 import com.ondemandmonitoring.order.dto.request.OrderChecklistUpdateRequest;
 import com.ondemandmonitoring.order.dto.response.OrderCreateResponse;
@@ -34,6 +35,8 @@ import com.ondemandmonitoring.pricing.service.ChecklistPriceCalculator;
 import com.ondemandmonitoring.pricing.service.BaseChecklistPriceCalculator;
 import com.ondemandmonitoring.pricing.service.ServicePriceResolver;
 import com.ondemandmonitoring.service.domain.Service;
+import com.ondemandmonitoring.service.domain.ServiceDeliverable;
+import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
@@ -75,6 +78,12 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
     private final AuthenticatedUserResolver currentUser;
     private final IOrderService orderService;
     private BaseChecklistPriceCalculator baseChecklistPrices = new BaseChecklistPriceCalculator();
+    private ServiceDeliverableRepository serviceDeliverables;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setServiceDeliverables(ServiceDeliverableRepository serviceDeliverables) {
+        this.serviceDeliverables = serviceDeliverables;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setBaseChecklistPrices(BaseChecklistPriceCalculator baseChecklistPrices) {
@@ -109,11 +118,27 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         List<OrderChecklistItem> currentItems = snapshots
                 .findAllByOrderIdAndChecklistRevisionOrderByDisplayOrderAscIdAsc(orderId, currentRevision);
 
-        Service service = services.findByIdForUpdate(order.getService().getId())
-                .or(() -> services.findById(order.getService().getId()))
+        String requestedServiceId = request.getServiceId() == null || request.getServiceId().isBlank()
+                ? null : request.getServiceId().strip();
+        boolean serviceChange = requestedServiceId != null
+                && !Objects.equals(requestedServiceId, order.getService().getId());
+        String serviceId = serviceChange ? requestedServiceId : order.getService().getId();
+        Service service = services.findByIdForUpdate(serviceId)
+                .or(() -> services.findById(serviceId))
                 .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
         if (!Boolean.TRUE.equals(service.getIsActive())) {
             throw new ApiException(ErrorCode.SERVICE_INACTIVE);
+        }
+        if (serviceChange) {
+            Map<String, OrderChecklistItem> currentById = currentItems.stream()
+                    .collect(Collectors.toMap(OrderChecklistItem::getId, Function.identity()));
+            for (OrderChecklistUpdateItemRequest item : requested) {
+                if (item == null || item.getExistingItemId() == null) continue;
+                OrderChecklistItem existing = currentById.get(item.getExistingItemId());
+                if (existing != null && existing.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM) {
+                    throw invalid("Select the checklist of the new service again");
+                }
+            }
         }
 
         List<String> templateIds = assignments.findTemplateChecklistIds(service.getId());
@@ -144,8 +169,12 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         List<OrderChecklistItem> candidateItems = buildCandidateItems(
                 order, service, currentRevision, nextRevision, currentItems, requested, membership, overrides, policy);
 
-        if (isNoOp(currentItems, candidateItems, requested)) {
+        if (!serviceChange && isNoOp(currentItems, candidateItems, requested)) {
             return orderService.getOrderById(orderId);
+        }
+        if (serviceChange) {
+            order.setService(service);
+            remapDeliverables(order, service);
         }
 
         if (policy != null && order.getPricingPolicyId() == null) {
@@ -191,6 +220,38 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
 
         orderRepository.saveAndFlush(order);
         return orderService.getOrderById(orderId);
+    }
+
+    /** Points each deliverable at a deliverable type of the (new) service, keeping its requirement. */
+    private void remapDeliverables(Order order, Service service) {
+        if (serviceDeliverables == null || order.getDeliverables() == null) return;
+        List<ServiceDeliverable> options = serviceDeliverables.findAllByServiceId(service.getId());
+        if (options.isEmpty()) {
+            throw invalid("The selected service has no deliverable types");
+        }
+        Set<String> allowed = options.stream()
+                .map(option -> option.getDeliverableType().getId())
+                .collect(Collectors.toSet());
+        for (OrderDeliverable deliverable : order.getDeliverables()) {
+            if (deliverable.getDeliverableType() != null
+                    && allowed.contains(deliverable.getDeliverableType().getId())) {
+                continue;
+            }
+            Object mediaType = deliverable.getRequirement() == null
+                    ? null : deliverable.getRequirement().get("mediaType");
+            String wanted = "VIDEO".equals(mediaType) ? "video" : null;
+            ServiceDeliverable picked = options.stream()
+                    .filter(option -> matchesMedia(option.getDeliverableType().getName(), wanted))
+                    .findFirst()
+                    .orElse(options.get(0));
+            deliverable.setDeliverableType(picked.getDeliverableType());
+        }
+    }
+
+    private static boolean matchesMedia(String typeName, String wanted) {
+        String name = typeName == null ? "" : typeName.toLowerCase(Locale.ROOT);
+        if (wanted != null) return name.contains(wanted);
+        return name.contains("ảnh") || name.contains("photo") || name.contains("image");
     }
 
     private boolean isIdempotentRetry(
@@ -453,22 +514,35 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
             return;
         }
 
+        boolean custom = existing.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM;
+        boolean singleCustomMediaEvidence = custom && explicitEvidence
+                && (item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                        || item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO);
+        int singleEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+        if (singleCustomMediaEvidence && (singleEvidenceCount < 1 || singleEvidenceCount > 50)) {
+            throw invalid("A custom checklist evidence count must be between 1 and 50");
+        }
         int requestedImages = item.getRequestedImageCount() != null
                 ? item.getRequestedImageCount()
-                : (explicitEvidence ? 0 : existing.getRequestedImageCount());
+                : singleCustomMediaEvidence
+                        ? item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE ? singleEvidenceCount : 0
+                        : explicitEvidence ? 0 : existing.getRequestedImageCount();
         int requestedVideos = item.getRequestedVideoCount() != null
                 ? item.getRequestedVideoCount()
-                : (explicitEvidence ? 0 : existing.getRequestedVideoCount());
+                : singleCustomMediaEvidence
+                        ? item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO ? singleEvidenceCount : 0
+                        : explicitEvidence ? 0 : existing.getRequestedVideoCount();
 
-        if (explicitMedia && requestedImages + requestedVideos < 1) {
+        if ((explicitMedia || singleCustomMediaEvidence) && requestedImages + requestedVideos < 1) {
             throw invalid("A checklist needs at least one image or video");
         }
-        if (explicitEvidence
+        if (explicitEvidence && !singleCustomMediaEvidence
                 && existing.getIncludedImageCountSnapshot() + existing.getIncludedVideoCountSnapshot() > 0) {
             throw invalid("A checklist with included media allowance must specify requested media counts");
         }
 
-        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, requestedImages, requestedVideos);
+        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, singleCustomMediaEvidence,
+                requestedImages, requestedVideos);
     }
 
     private void populateNewSnapshot(
@@ -501,9 +575,24 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
                     "Configure a positive standard area for checklist: " + source.getContent());
         }
 
-        int requestedImages = item.getRequestedImageCount() == null ? includedImages : item.getRequestedImageCount();
-        int requestedVideos = item.getRequestedVideoCount() == null ? includedVideos : item.getRequestedVideoCount();
-        if (explicitMedia && requestedImages + requestedVideos < 1) {
+        boolean singleCustomMediaEvidence = custom && explicitEvidence
+                && (item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                        || item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO);
+        int singleEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+        if (singleCustomMediaEvidence && (singleEvidenceCount < 1 || singleEvidenceCount > 50)) {
+            throw invalid("A custom checklist evidence count must be between 1 and 50");
+        }
+        int requestedImages = item.getRequestedImageCount() != null ? item.getRequestedImageCount()
+                : custom && (explicitMedia || singleCustomMediaEvidence)
+                        ? singleCustomMediaEvidence && item.getRequiredEvidenceType() == RequiredEvidenceType.IMAGE
+                                ? singleEvidenceCount : 0
+                        : includedImages;
+        int requestedVideos = item.getRequestedVideoCount() != null ? item.getRequestedVideoCount()
+                : custom && (explicitMedia || singleCustomMediaEvidence)
+                        ? singleCustomMediaEvidence && item.getRequiredEvidenceType() == RequiredEvidenceType.VIDEO
+                                ? singleEvidenceCount : 0
+                        : includedVideos;
+        if ((explicitMedia || singleCustomMediaEvidence) && requestedImages + requestedVideos < 1) {
             throw invalid("A checklist needs at least one image or video");
         }
 
@@ -523,7 +612,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         entity.setIncludedLengthKmSnapshot(BigDecimal.ZERO);
         entity.setIncludedAltitudeMSnapshot(BigDecimal.ZERO);
 
-        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, requestedImages, requestedVideos);
+        applyEvidenceAndMedia(entity, item, explicitMedia, explicitEvidence, singleCustomMediaEvidence,
+                requestedImages, requestedVideos);
 
         entity.setSourceChecklist(source);
         entity.setDifficultySnapshot(ChecklistDifficulty.BASIC);
@@ -555,11 +645,13 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
             OrderChecklistUpdateItemRequest item,
             boolean explicitMedia,
             boolean explicitEvidence,
+            boolean singleCustomMediaEvidence,
             int requestedImages,
             int requestedVideos) {
         entity.setRequestedImageCount(requestedImages);
         entity.setRequestedVideoCount(requestedVideos);
-        if (explicitMedia || (!explicitEvidence && requestedImages + requestedVideos > 0)) {
+        if (explicitMedia || singleCustomMediaEvidence
+                || (!explicitEvidence && requestedImages + requestedVideos > 0)) {
             entity.setEvidencePolicyVersion(3);
             entity.setMinimumImageCount(requestedImages);
             entity.setMinimumVideoCount(requestedVideos);
@@ -571,7 +663,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
                 throw invalid(
                         "Image-and-video evidence needs requestedImageCount and requestedVideoCount, not a single minimum");
             }
-            int minimumEvidenceCount = item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
+            int minimumEvidenceCount = singleCustomMediaEvidence ? requestedImages + requestedVideos
+                    : item.getMinimumEvidenceCount() == null ? 1 : item.getMinimumEvidenceCount();
             RequiredEvidenceType requiredEvidenceType = item.getRequiredEvidenceType() == null
                     ? RequiredEvidenceType.IMAGE_OR_VIDEO
                     : item.getRequiredEvidenceType();

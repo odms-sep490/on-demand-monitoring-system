@@ -16,7 +16,6 @@ public interface MissionMapper {
     @Mapping(source = "replacesMissionId", target = "replacesMissionId")
     @Mapping(source = "order.orderCode", target = "orderCode")
     @Mapping(source = "order.orderStatus", target = "orderStatus")
-    @Mapping(source = "order.title", target = "orderTitle")
     @Mapping(source = "order.preferredDateFrom", target = "orderPreferredDateFrom")
     @Mapping(source = "order.preferredDateTo", target = "orderPreferredDateTo")
     @Mapping(source = "order.preferredTime.name", target = "orderPreferredTimeName")

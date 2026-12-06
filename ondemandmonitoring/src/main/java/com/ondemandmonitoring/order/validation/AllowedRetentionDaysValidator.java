@@ -5,7 +5,7 @@ import jakarta.validation.ConstraintValidatorContext;
 import java.util.Set;
 
 public class AllowedRetentionDaysValidator implements ConstraintValidator<AllowedRetentionDays, Integer> {
-    private static final Set<Integer> ALLOWED = Set.of(30, 90, 180, 365);
+    private static final Set<Integer> ALLOWED = Set.of(30);
 
     @Override
     public boolean isValid(Integer value, ConstraintValidatorContext context) {

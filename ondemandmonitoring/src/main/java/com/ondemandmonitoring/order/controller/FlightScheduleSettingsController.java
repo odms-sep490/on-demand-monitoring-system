@@ -1,7 +1,7 @@
 package com.ondemandmonitoring.order.controller;
 
 import com.ondemandmonitoring.common.api.ApiResponse;
-import com.ondemandmonitoring.order.service.FlightScheduleSettingsService;
+import com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;

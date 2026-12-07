@@ -1,4 +1,4 @@
-package com.ondemandmonitoring.order.service;
+package com.ondemandmonitoring.order.service.impl;
 
 import com.ondemandmonitoring.order.domain.FlightScheduleSettings;
 import com.ondemandmonitoring.order.repository.FlightScheduleSettingsRepository;

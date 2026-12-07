@@ -81,7 +81,7 @@ public class OrderService implements IOrderService {
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
-    com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
+    FlightScheduleSettingsService flightScheduleSettings;
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired

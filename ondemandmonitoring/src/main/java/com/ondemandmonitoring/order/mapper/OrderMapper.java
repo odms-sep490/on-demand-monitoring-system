@@ -55,6 +55,8 @@ public interface OrderMapper {
     @Mapping(source = "service.name", target = "serviceName")
     @Mapping(source = "preferredTimeId", target = "preferredTimeId")
     @Mapping(source = "preferredTimeName", target = "preferredTimeName")
+    @Mapping(source = "preferredTimeStart", target = "preferredTimeStart")
+    @Mapping(source = "preferredTimeEnd", target = "preferredTimeEnd")
     @Mapping(source = "reviewBy.id", target = "reviewById")
     @Mapping(source = "reviewBy.fullName", target = "reviewByName")
     @Mapping(source = "flightCompliance.permitStatus", target = "permitStatus")

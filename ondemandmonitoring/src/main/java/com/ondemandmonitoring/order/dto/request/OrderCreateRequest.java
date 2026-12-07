@@ -93,7 +93,6 @@ public class OrderCreateRequest {
     String description;
 
     @Size(max=255)
-
     @Schema(description = "Address of the monitoring target location")
     String address;
 

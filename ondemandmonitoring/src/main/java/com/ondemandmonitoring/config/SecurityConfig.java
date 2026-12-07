@@ -123,7 +123,9 @@ public class SecurityConfig {
                                         "frame-ancestors 'self';")))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/api/order-policies/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/simulation-viewer/simulation_map_top.png").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/simulation-viewer/simulation_map_top.png",
+                                "/simulation-viewer/simulation-map.json").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/internal/ai/prompts/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()
                         .anyRequest().authenticated())

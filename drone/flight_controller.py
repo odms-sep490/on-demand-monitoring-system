@@ -1503,11 +1503,14 @@ class PreflightPersistenceBridge:
         self.base_url: str | None = None
         self.sent_items: dict[str, tuple[str, str]] = {}
         self.warned_unavailable = False
+        self.authorization_rejected = False
 
     def start(self) -> str | None:
         self.run_id = None
         self.base_url = None
         self.sent_items.clear()
+        if not self.access_token or self.authorization_rejected:
+            return None
 
         for base_url in self.backend_urls.candidates():
             try:
@@ -1516,6 +1519,9 @@ class PreflightPersistenceBridge:
                     headers=self._headers(),
                     timeout=1.5,
                 )
+                if response.status_code in (401, 403):
+                    self._reject_authorization()
+                    return None
                 if response.status_code >= 400:
                     continue
 
@@ -1545,7 +1551,7 @@ class PreflightPersistenceBridge:
         return None
 
     def sync(self, payload: dict) -> None:
-        if not self.run_id or not self.base_url:
+        if not self.run_id or not self.base_url or not self.access_token or self.authorization_rejected:
             return
 
         for item in payload.get("checks", []):
@@ -1567,6 +1573,9 @@ class PreflightPersistenceBridge:
                     json={"status": status, "message": message},
                     timeout=1.0,
                 )
+                if response.status_code in (401, 403):
+                    self._reject_authorization()
+                    return
                 if response.status_code < 400:
                     self.sent_items[check_type] = state
             except httpx.HTTPError:
@@ -1575,7 +1584,13 @@ class PreflightPersistenceBridge:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.access_token}"} if self.access_token else {}
 
+    def _reject_authorization(self) -> None:
+        self.authorization_rejected = True
+        print("[PRE-DEVICE-DB] Authorization rejected; rebind the flight session with a fresh access token before syncing.", flush=True)
+
     def verify_media_upload_cycle(self, jpeg: bytes) -> tuple[bool, str]:
+        if not self.access_token or self.authorization_rejected:
+            return False, "Pre-device authorization unavailable; rebind the flight session"
         if not self.base_url:
             return False, "Backend run was not created, cannot verify media upload"
         if not self.run_id:

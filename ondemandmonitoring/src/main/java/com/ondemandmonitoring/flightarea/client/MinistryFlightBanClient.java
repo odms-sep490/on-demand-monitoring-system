@@ -38,10 +38,18 @@ public class MinistryFlightBanClient {
     }
 
     public MinistryFlightBan check(double latitude, double longitude, double radiusMeters) {
+        return checkFeature(feature(latitude, longitude, radiusMeters));
+    }
+
+    public MinistryFlightBan checkPolygon(Map<String, Object> geometry) {
+        return checkFeature(Map.of("type", "Feature", "properties", Map.of(), "geometry", geometry));
+    }
+
+    private MinistryFlightBan checkFeature(Map<String, Object> feature) {
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            Map<String, Object> body = Map.of("feature", feature(latitude, longitude, radiusMeters));
+            Map<String, Object> body = Map.of("feature", feature);
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restTemplate.postForObject(
                     properties.getMinistryFlightBan().getBaseUrl() + properties.getMinistryFlightBan().getPath(),

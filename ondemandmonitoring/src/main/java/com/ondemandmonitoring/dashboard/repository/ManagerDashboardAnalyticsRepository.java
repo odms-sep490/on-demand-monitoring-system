@@ -53,7 +53,7 @@ public class ManagerDashboardAnalyticsRepository {
     /** Active field staff (STAFF role). */
     public long countActiveStaff() {
         return ((Number) entityManager.createNativeQuery("""
-                select count(*) from users u join roles r on r.id = u.role_id
+                select count(*) from users u join roles r on r.role_id = u.role_id
                 where r.code = 'STAFF' and u.is_active = true
                 """).getSingleResult()).longValue();
     }

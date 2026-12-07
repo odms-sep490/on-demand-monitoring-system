@@ -1,5 +1,10 @@
 package com.ondemandmonitoring.device.maintenance.policy;
 
+import com.ondemandmonitoring.device.domain.Device;
+import com.ondemandmonitoring.device.domain.MaintenanceTicket;
+import com.ondemandmonitoring.device.maintenance.dto.MaintenanceWorkflowDtos.ActorSummary;
+import com.ondemandmonitoring.device.maintenance.dto.MaintenanceWorkflowDtos.QualifiedTechnicalOption;
+import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
 import com.ondemandmonitoring.mission.enums.MissionStatus;
 import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;

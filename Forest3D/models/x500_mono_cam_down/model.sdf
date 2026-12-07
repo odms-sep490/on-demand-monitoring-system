@@ -7,8 +7,30 @@
       <uri>model://x500</uri>
     </include>
 
-    <link name="camera_link">
+    <link name="camera_roll_link">
       <pose relative_to="base_link">0 0 -0.20 0 0 0</pose>
+      <inertial>
+        <mass>0.005</mass>
+        <inertia><ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz></inertia>
+      </inertial>
+      <gravity>false</gravity>
+    </link>
+    <joint name="CameraRollJoint" type="revolute">
+      <parent>base_link</parent><child>camera_roll_link</child>
+      <pose relative_to="base_link">0 0 -0.20 0 0 0</pose>
+      <axis>
+        <xyz>1 0 0</xyz>
+        <limit><lower>-1.57079632679</lower><upper>1.57079632679</upper><effort>0.3</effort><velocity>6</velocity></limit>
+        <dynamics><damping>0.002</damping><friction>0</friction></dynamics>
+      </axis>
+    </joint>
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>CameraRollJoint</joint_name>
+      <p_gain>0.2</p_gain><i_gain>0</i_gain><d_gain>0.005</d_gain>
+      <i_max>0</i_max><i_min>0</i_min><cmd_max>0.3</cmd_max><cmd_min>-0.3</cmd_min>
+    </plugin>
+    <link name="camera_link">
+      <pose relative_to="camera_roll_link">0 0 0 0 0 0</pose>
       <inertial>
         <pose>0.03 0.03 0.03 0 0 0</pose>
         <mass>0.050</mass>
@@ -43,13 +65,27 @@
         <camera>
           <horizontal_fov>1.74</horizontal_fov>
           <image>
-            <width>960</width>
-            <height>720</height>
+            <width>1280</width>
+            <height>960</height>
           </image>
           <clip>
             <near>0.1</near>
             <far>3000</far>
           </clip>
+        </camera>
+        <always_on>false</always_on>
+        <update_rate>8</update_rate>
+        <visualize>false</visualize>
+      </sensor>
+      <!-- Separate recording lens keeps close inspection photos unchanged. -->
+      <sensor name="camera_video" type="camera">
+        <gz_frame_id>camera_link</gz_frame_id>
+        <pose>0.4 0 0 0 0 0</pose>
+        <camera>
+          <horizontal_fov>2.14</horizontal_fov>
+          <image><width>1280</width><height>960</height></image>
+          <!-- Exclude the aircraft/gimbal itself from the wide-angle view. -->
+          <clip><near>2</near><far>3000</far></clip>
         </camera>
         <always_on>false</always_on>
         <update_rate>8</update_rate>
@@ -61,8 +97,8 @@
         <camera>
           <horizontal_fov>1.74</horizontal_fov>
           <image>
-            <width>960</width>
-            <height>720</height>
+            <width>1280</width>
+            <height>960</height>
           </image>
           <clip>
             <near>0.1</near>
@@ -78,20 +114,20 @@
     </link>
 
     <joint name="CameraJoint" type="revolute">
-      <parent>base_link</parent>
+      <parent>camera_roll_link</parent>
       <child>camera_link</child>
-      <pose relative_to="base_link">0 0 -0.20 0 0 0</pose>
+      <pose relative_to="camera_roll_link">0 0 0 0 0 0</pose>
       <axis>
         <xyz>0 1 0</xyz>
         <limit>
-          <lower>0</lower>
+          <lower>-1.57079632679</lower>
           <upper>1.57079632679</upper>
           <effort>2</effort>
-          <velocity>2</velocity>
+          <velocity>6</velocity>
         </limit>
         <dynamics>
-          <damping>1.0</damping>
-          <friction>0.08</friction>
+          <damping>0.002</damping>
+          <friction>0</friction>
         </dynamics>
       </axis>
     </joint>
@@ -99,9 +135,12 @@
     <plugin filename="gz-sim-joint-position-controller-system"
             name="gz::sim::systems::JointPositionController">
       <joint_name>CameraJoint</joint_name>
-      <p_gain>12.0</p_gain>
+      <!-- Small camera inertia needs bounded, lightly damped servo gains. -->
+      <p_gain>0.2</p_gain>
       <i_gain>0.0</i_gain>
-      <d_gain>1.5</d_gain>
+      <d_gain>0.005</d_gain>
+      <cmd_max>0.3</cmd_max>
+      <cmd_min>-0.3</cmd_min>
       <i_max>0.0</i_max>
       <i_min>0.0</i_min>
     </plugin>

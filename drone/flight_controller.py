@@ -32,8 +32,9 @@ from video.video_recorder import RecordingResult, VideoRecorder
 from battery_simulator import BatterySimulator, battery_state, preflight_battery_check
 from media_uploader import BackendUrlResolver
 from media_review import LocalMediaLibrary
-from flight_smoothing import SimClockRate, approach_speed, slew_yaw, vertical_velocity_down, yaw_error_deg
+from flight_smoothing import SimClockRate, approach_speed, slew_yaw, vertical_velocity_down, yaw_error_deg, waypoint_velocity
 from fresh_frame_capture import FreshFrameCapture
+from simulation_capture import prepare_simulation_capture
 from devicecheck_media_probe import verify_media_storage_probe
 from thermal_camera_gateway import ThermalCameraGateway
 
@@ -213,7 +214,7 @@ AUTO_PLAN_ALTITUDE_TOLERANCE_M = float(os.getenv(
 ))
 AUTO_PLAN_MAX_SPEED_M_S = float(os.getenv(
     "AUTO_PLAN_MAX_SPEED_M_S",
-    "4.0" if REALISTIC_FLIGHT else "220.0" if FAST_DEMO_MODE else "8.0",
+    "8.0" if REALISTIC_FLIGHT else "220.0" if FAST_DEMO_MODE else "8.0",
 ))
 AUTO_PLAN_MIN_SPEED_M_S = float(os.getenv(
     "AUTO_PLAN_MIN_SPEED_M_S",
@@ -225,7 +226,7 @@ AUTO_PLAN_SLOWDOWN_RADIUS_M = float(os.getenv(
 ))
 AUTO_PLAN_VERTICAL_MAX_SPEED_M_S = float(os.getenv(
     "AUTO_PLAN_VERTICAL_MAX_SPEED_M_S",
-    "1.5" if REALISTIC_FLIGHT else "80.0" if FAST_DEMO_MODE else "0.5",
+    "3.0" if REALISTIC_FLIGHT else "80.0" if FAST_DEMO_MODE else "0.5",
 ))
 AUTO_PLAN_VERTICAL_GAIN = float(os.getenv(
     "AUTO_PLAN_VERTICAL_GAIN",
@@ -259,6 +260,7 @@ GPS_ROUTE_EXPECTED_SPEED_M_S = float(os.getenv("GPS_ROUTE_EXPECTED_SPEED_M_S", "
 REAL_TAKEOFF_SPEED_M_S = float(os.getenv("REAL_TAKEOFF_SPEED_M_S", "2.0"))
 REAL_CLIMB_SPEED_M_S = float(os.getenv("REAL_CLIMB_SPEED_M_S", "2.5"))
 REAL_DESCENT_SPEED_M_S = float(os.getenv("REAL_DESCENT_SPEED_M_S", "1.5"))
+REAL_LAND_SPEED_M_S = float(os.getenv("REAL_LAND_SPEED_M_S", "0.7"))
 DEMO_LAND_SPEED_M_S = float(os.getenv("DEMO_LAND_SPEED_M_S", "3.0"))
 REAL_MAX_XY_SPEED_M_S = float(os.getenv("REAL_MAX_XY_SPEED_M_S", "12.0"))
 REAL_ACC_HOR_M_S2 = float(os.getenv("REAL_ACC_HOR_M_S2", "2.5"))
@@ -379,6 +381,9 @@ CAMERA_FRONT_TOPIC = os.getenv(
     "GAZEBO_CAMERA_FRONT_TOPIC",
     f"/world/{DEFAULT_GAZEBO_WORLD}/model/x500_mono_cam_down_0/link/camera_link/sensor/camera_front/image",
 )
+# Optional wide-angle sensor in the compact simulator; physical cameras keep
+# their existing recording source when this is not configured.
+CAMERA_VIDEO_TOPIC = os.getenv("GAZEBO_CAMERA_VIDEO_TOPIC", "").strip()
 GZ_MODEL_NAME = os.getenv("GZ_MODEL_NAME", "x500_0" if SIM_WORLD == "light" else "x500_mono_cam_down_0")
 CAMERA_DEFAULT_VIEW = os.getenv("CAMERA_DEFAULT_VIEW", "FRONT").strip().upper()
 CAMERA_TOGGLE_DEBOUNCE_S = float(os.getenv("CAMERA_TOGGLE_DEBOUNCE_S", "0.35"))
@@ -408,6 +413,7 @@ CAMERA_LEGACY_DOWN_SENSOR_ENABLED = (
 )
 CAMERA_STREAM_JPEG_QUALITY = int(os.getenv("CAMERA_STREAM_JPEG_QUALITY", "92"))
 CAMERA_CAPTURE_JPEG_QUALITY = int(os.getenv("CAMERA_CAPTURE_JPEG_QUALITY", "88"))
+SIM_CAMERA_CAPTURE_ENHANCE = os.getenv("SIM_CAMERA_CAPTURE_ENHANCE", "false").lower() in {"1", "true", "yes"}
 GAZEBO_THERMAL_CAMERA_TOPIC = os.getenv(
     "GAZEBO_THERMAL_CAMERA_TOPIC",
     "/thermal_camera",
@@ -796,6 +802,8 @@ class CameraGateway:
         self.lock = threading.Lock()
         self.node = None
         self.active_topic: str | None = None
+        self.video_topic_active = False
+        self.video_transit = False
         self.video_recorder = video_recorder
         self.media_library = media_library
 
@@ -833,12 +841,56 @@ class CameraGateway:
                     msg.header.stamp.sec + msg.header.stamp.nsec / 1e9, time.monotonic())
                 self.latest_frame_versions[mode] = self.latest_frame_versions.get(mode, 0) + 1
                 is_active_mode = mode == self.current_mode
-            if is_active_mode and self.video_recorder is not None and self.video_recorder.is_recording():
+            if (is_active_mode and not self.video_topic_active
+                    and self.video_recorder is not None and self.video_recorder.is_recording()):
                 self.video_recorder.submit_frame(msg)
         return _on_frame
 
+    def start_video_recording(self, mission_id: str) -> Path:
+        if self.video_recorder is None:
+            raise RuntimeError("Video recorder unavailable")
+        if CAMERA_VIDEO_TOPIC and not self.video_topic_active:
+            if self.node is None or not self.node.subscribe(GzImage, CAMERA_VIDEO_TOPIC, self._on_video_frame):
+                raise RuntimeError("Wide-angle video sensor unavailable")
+            self.video_topic_active = True
+        try:
+            return self.video_recorder.start_recording(mission_id)
+        except RuntimeError:
+            # An earlier recording may still be finalizing: keep its source alive.
+            if not self.video_recorder.is_recording():
+                self.stop_video_stream()
+            raise
+
+    def _on_video_frame(self, msg: GzImage, *_args) -> None:
+        with self.lock:
+            self.latest_frames["VIDEO"] = msg
+            self.latest_frame_time_s["VIDEO"] = time.monotonic()
+            self.latest_frame_versions["VIDEO"] = self.latest_frame_versions.get("VIDEO", 0) + 1
+            if self.video_transit:
+                self.sim_clock.update(msg.header.stamp.sec + msg.header.stamp.nsec / 1e9, time.monotonic())
+        if self.video_recorder is not None and self.video_recorder.is_recording():
+            self.video_recorder.submit_frame(msg)
+
+    def set_video_transit(self, enabled: bool) -> None:
+        enabled = bool(enabled and self.video_topic_active and self.current_mode == "FRONT")
+        if enabled == self.video_transit:
+            return
+        self.video_transit = enabled
+        if enabled:
+            if self.active_topic is not None and self.node is not None:
+                self.node.unsubscribe(self.active_topic)
+                self.active_topic = None
+        else:
+            self._subscribe_mode(self.current_mode)
+
+    def stop_video_stream(self) -> None:
+        self.set_video_transit(False)
+        if self.video_topic_active and self.node is not None:
+            self.node.unsubscribe(CAMERA_VIDEO_TOPIC)
+        self.video_topic_active = False
+
     def latest_frame_age_s(self, mode: str | None = None) -> float | None:
-        target_mode = (mode or self.current_mode).strip().upper()
+        target_mode = (mode or ("VIDEO" if self.video_transit else self.current_mode)).strip().upper()
         with self.lock:
             timestamp = self.latest_frame_time_s.get(target_mode)
             if timestamp is None:
@@ -854,7 +906,8 @@ class CameraGateway:
             return
         with self.lock:
             self.current_mode = normalized
-        self._subscribe_mode(normalized)
+        if not (self.video_transit and normalized == "FRONT"):
+            self._subscribe_mode(normalized)
 
     def _latest_jpeg(self, *, preview: bool = False) -> bytes | None:
         snapshot = self._jpeg_snapshot(preview=preview)
@@ -863,6 +916,12 @@ class CameraGateway:
     def _jpeg_snapshot(self, *, preview: bool = False) -> tuple[str, int, bytes] | None:
         with self.lock:
             mode = self.current_mode
+            # Keep the live preview on one lens throughout recording. Resuming
+            # the photo sensor near a waypoint does not immediately replace its
+            # cached frame from the previous waypoint with a fresh image.
+            if (preview and self.video_topic_active and mode == "FRONT"
+                    and "VIDEO" in self.latest_frames):
+                mode = "VIDEO"
             frame = self.latest_frames.get(mode)
             if frame is None:
                 mode = "DOWN" if "DOWN" in self.latest_frames else "FRONT"
@@ -891,6 +950,8 @@ class CameraGateway:
             return None
 
         quality = CAMERA_CAPTURE_JPEG_QUALITY
+        if not preview and SIM_CAMERA_CAPTURE_ENHANCE:
+            image = prepare_simulation_capture(image)
         if preview:
             quality = CAMERA_STREAM_JPEG_QUALITY
             if CAMERA_STREAM_MAX_WIDTH > 0 and width > CAMERA_STREAM_MAX_WIDTH:
@@ -941,6 +1002,10 @@ class CameraGateway:
 
 class CameraOrientationController:
     def __init__(self, on_mode_change=None) -> None:
+        self._stabilized_gimbal = None
+        if os.getenv("CAMERA_STABILIZE_WORLD", "0").strip().lower() in {"1", "true", "yes"}:
+            from camera_gimbal import StabilizedCameraGimbal
+            self._stabilized_gimbal = StabilizedCameraGimbal(DEFAULT_GAZEBO_WORLD, GZ_MODEL_NAME)
         self.current_mode = CAMERA_DEFAULT_VIEW if CAMERA_DEFAULT_VIEW in {"DOWN", "FRONT"} else "FRONT"
         self.current_pitch_deg = -90.0 if self.current_mode == "DOWN" else 0.0
         self._pitch_direction = 1.0 if self.current_pitch_deg <= -90.0 else -1.0
@@ -986,6 +1051,8 @@ class CameraOrientationController:
             print(f"[CAMERA] State write failed: {exc}", flush=True)
 
     def request_pitch(self, pitch_deg: float) -> bool:
+        if self._stabilized_gimbal is not None:
+            return self._stabilized_gimbal.set_world_pitch(pitch_deg)
         # UI pitch is expressed as 0..-90 degrees. Use the configured Gazebo
         # joint positions so the sign matches the actual simulation model.
         down_ratio = abs(max(-90.0, min(0.0, pitch_deg))) / 90.0
@@ -1090,7 +1157,9 @@ async def configure_px4_speed_limits(
             "MPC_XY_VEL_ALL": xy,
             "MPC_Z_VEL_MAX_UP": min(vertical, REAL_CLIMB_SPEED_M_S),
             "MPC_Z_VEL_MAX_DN": min(vertical, REAL_DESCENT_SPEED_M_S),
+            "MPC_Z_V_AUTO_DN": min(vertical, REAL_DESCENT_SPEED_M_S),
             "MPC_TKO_SPEED": REAL_TAKEOFF_SPEED_M_S,
+            "MPC_LAND_SPEED": REAL_LAND_SPEED_M_S,
             "MPC_ACC_HOR_MAX": REAL_ACC_HOR_M_S2,
             "MPC_ACC_HOR": REAL_ACC_HOR_M_S2,
             "MPC_ACC_UP_MAX": REAL_ACC_VERT_M_S2,
@@ -3133,6 +3202,7 @@ async def main() -> None:
     auto_plan_status = "IDLE"
     auto_plan_desired_altitude_m: float | None = None
     auto_plan_last_update_s: float | None = None
+    auto_plan_camera_task: asyncio.Task | None = None
     auto_plan_land_on_complete = False
     auto_plan_ignore_obstacles = False
     auto_plan_media_hold_index: int | None = None
@@ -3643,8 +3713,12 @@ async def main() -> None:
     def update_in_air(in_air: bool) -> None:
         nonlocal current_in_air
         nonlocal current_armed
+        nonlocal auto_plan_status
         if current_in_air and not in_air:
             current_armed = False
+            if auto_plan_status == "LANDING":
+                auto_plan_status = "COMPLETE"
+                print("[AUTO-PLAN] Landing confirmed: COMPLETE", flush=True)
             if motion_owner == MotionOwner.RETURNING:
                 set_motion_owner(MotionOwner.MANUAL)
                 print("[RTL] Drone landed at launch point", flush=True)
@@ -3917,7 +3991,7 @@ async def main() -> None:
                     print("[AUTO-PLAN] Video skipped: no bound mission", flush=True)
                     continue
                 try:
-                    path = video_recorder.start_recording(active_mission_id)
+                    path = camera.start_video_recording(active_mission_id)
                     print(f"[AUTO-PLAN] Checklist video started path={path}", flush=True)
                 except RuntimeError as exc:
                     print(f"[AUTO-PLAN] Video unavailable: {exc}", flush=True)
@@ -3931,8 +4005,11 @@ async def main() -> None:
                     flush=True,
                 )
             elif action == "video_stop":
-                stop_video_recording(retain=True)
-                print("[AUTO-PLAN] Checklist video completed", flush=True)
+                result = stop_video_recording(retain=True)
+                if result is not None:
+                    print("[AUTO-PLAN] Checklist video completed", flush=True)
+                elif video_recorder.is_recording():
+                    print("[AUTO-PLAN] Video still finishing; landing will retry finalization", flush=True)
 
     async def update_auto_plan() -> None:
         nonlocal auto_plan_index, auto_plan_status
@@ -3940,6 +4017,7 @@ async def main() -> None:
         nonlocal current_north_m_s, current_east_m_s, current_down_m_s, current_yaw_deg
         nonlocal auto_plan_desired_altitude_m
         nonlocal auto_plan_last_update_s
+        nonlocal auto_plan_camera_task
         nonlocal auto_plan_media_hold_index, auto_plan_media_hold_started_s
 
         if not auto_plan_active:
@@ -3957,7 +4035,7 @@ async def main() -> None:
         if auto_plan_index >= len(auto_plan_points):
             should_land = auto_plan_land_on_complete
             auto_plan_status = "LANDING" if should_land else "COMPLETE"
-            stop_auto_plan("complete")
+            stop_auto_plan("COMPLETE")
             active_drone = await set_motion(connection_manager, 0.0, 0.0, 0.0, current_yaw_deg)
             if active_drone is not None and avoidance is not None:
                 avoidance.set_drone(active_drone)
@@ -3989,73 +4067,53 @@ async def main() -> None:
             auto_plan_desired_altitude_m += math.copysign(AUTO_PLAN_ALTITUDE_RAMP_M, altitude_target_delta)
         altitude_error = auto_plan_desired_altitude_m - altitude_m
 
-        if (
-                horizontal_distance <= reached_radius_m
-                and abs(altitude_error) <= AUTO_PLAN_ALTITUDE_TOLERANCE_M
-                and (
-                    str(target.get("reason", "")).upper() != "RETURN"
-                    or math.hypot(
-                        current_velocity_north_m_s,
-                        current_velocity_east_m_s,
-                    ) <= 0.6
-                )
-        ):
-            target_yaw_deg = target.get("yawDeg")
-            if target_yaw_deg is not None and target.get("mediaActions"):
-                current_forward_m_s = 0.0
-                current_right_m_s = 0.0
-                current_north_m_s = 0.0
-                current_east_m_s = 0.0
-                current_down_m_s = 0.0
-                current_yaw_deg = slew_yaw(
-                    current_yaw_deg, float(target_yaw_deg), AUTO_PLAN_YAW_RATE_DEG_S, delta_s)
-                active_drone = await set_motion(
-                    connection_manager,
-                    0.0,
-                    0.0,
-                    0.0,
-                    current_yaw_deg,
-                )
-                if active_drone is not None and avoidance is not None:
-                    avoidance.set_drone(active_drone)
-
-                horizontal_speed = math.hypot(
-                    current_velocity_north_m_s,
-                    current_velocity_east_m_s,
-                )
-                if (
-                        horizontal_speed > AUTO_PLAN_MEDIA_STOP_SPEED_M_S
-                        or abs(yaw_error_deg(current_yaw_deg, float(target_yaw_deg))) > 2.0
-                ):
-                    auto_plan_media_hold_index = auto_plan_index
-                    auto_plan_media_hold_started_s = None
-                    return
-
+        # Use the final altitude, not the intermediate climb ramp, to decide arrival.
+        # Keep position feedback active while braking/turning: sending zero velocity
+        # here let PX4 drift outside the radius and repeatedly chase the corner.
+        target_yaw_deg = target.get("yawDeg")
+        has_media = bool(target.get("mediaActions"))
+        if CAMERA_VIDEO_TOPIC and video_recorder.is_recording():
+            camera.set_video_transit(not has_media or horizontal_distance > 20.0)
+        at_position = (
+            horizontal_distance <= reached_radius_m
+            and abs(target["altitudeM"] - altitude_m) <= AUTO_PLAN_ALTITUDE_TOLERANCE_M
+        )
+        stable = (
+            math.hypot(current_velocity_north_m_s, current_velocity_east_m_s)
+            <= AUTO_PLAN_MEDIA_STOP_SPEED_M_S
+            and abs(current_down_m_s) <= 0.3
+            and (not has_media or auto_plan_camera_task is None or auto_plan_camera_task.done())
+            and (target_yaw_deg is None
+                 or abs(yaw_error_deg(current_yaw_deg, float(target_yaw_deg))) <= 2.0)
+        )
+        if at_position and (not has_media or stable):
+            if has_media:
                 if auto_plan_media_hold_index != auto_plan_index or auto_plan_media_hold_started_s is None:
-                    if "video_start" in target["mediaActions"] and str(target["reason"]).startswith("CHECKLIST_PHOTO_"):
-                        # Frame the middle of the scaled building from the orbit corner.
-                        corner_distance_m = math.hypot(83.495, 87.5)
-                        pitch = -math.degrees(math.atan2(max(0.0, altitude_m - 27.65), corner_distance_m))
-                        camera_orientation.set_pitch(pitch)
                     auto_plan_media_hold_index = auto_plan_index
                     auto_plan_media_hold_started_s = now_s
-                if now_s - auto_plan_media_hold_started_s < AUTO_PLAN_MEDIA_SETTLE_S:
-                    return
-
-            print(
-                f"[AUTO-PLAN] Reached waypoint {target['sequence']} "
-                f"dist={horizontal_distance:.1f}m alt_err={altitude_error:.1f}m",
-                flush=True,
-            )
-            await run_auto_plan_media_actions(target)
-            auto_plan_index += 1
-            auto_plan_media_hold_index = None
+                ready = now_s - auto_plan_media_hold_started_s >= AUTO_PLAN_MEDIA_SETTLE_S
+            else:
+                ready = str(target.get("reason", "")).upper() != "RETURN" or stable
+            if ready:
+                print(
+                    f"[AUTO-PLAN] Reached waypoint {target['sequence']} "
+                    f"dist={horizontal_distance:.1f}m alt_err={target['altitudeM'] - altitude_m:.1f}m",
+                    flush=True,
+                )
+                await run_auto_plan_media_actions(target)
+                auto_plan_index += 1
+                auto_plan_media_hold_index = None
+                auto_plan_media_hold_started_s = None
+                return
+        else:
             auto_plan_media_hold_started_s = None
-            return
 
         plan_speed = min(float(target["speedMps"]), control_speed_m_s, AUTO_PLAN_MAX_SPEED_M_S)
         if horizontal_distance <= reached_radius_m:
-            speed = 0.0
+            speed = approach_speed(
+                horizontal_distance, plan_speed,
+                min(AUTO_PLAN_DECEL_M_S2, AUTO_PLAN_HORIZONTAL_ACCEL_M_S2),
+                AUTO_PLAN_APPROACH_GAIN)
         else:
             slowdown_span = max(1.0, slowdown_radius_m - reached_radius_m)
             slowdown_ratio = min(
@@ -4076,14 +4134,22 @@ async def main() -> None:
             if stops_here:
                 # Brake to a standstill; the minimum cruise speed would overshoot and circle back.
                 speed = approach_speed(
-                    horizontal_distance, plan_speed, AUTO_PLAN_DECEL_M_S2, AUTO_PLAN_APPROACH_GAIN)
+                    horizontal_distance, plan_speed,
+                    min(AUTO_PLAN_DECEL_M_S2, AUTO_PLAN_HORIZONTAL_ACCEL_M_S2),
+                    AUTO_PLAN_APPROACH_GAIN)
 
-        if horizontal_distance <= reached_radius_m:
+        if horizontal_distance <= 0.01:
             north_m_s = 0.0
             east_m_s = 0.0
         else:
             east_m_s = (dx / horizontal_distance) * speed
             north_m_s = (dy / horizontal_distance) * speed
+
+        if has_media or str(target.get("reason", "")).upper() == "RETURN":
+            north_m_s, east_m_s = waypoint_velocity(
+                dx, dy, current_velocity_east_m_s, current_velocity_north_m_s,
+                plan_speed, min(AUTO_PLAN_DECEL_M_S2, AUTO_PLAN_HORIZONTAL_ACCEL_M_S2),
+                AUTO_PLAN_APPROACH_GAIN)
 
         # No dead band: switching the climb on and off at its edge made the drone bounce.
         down_m_s = vertical_velocity_down(
@@ -4096,6 +4162,13 @@ async def main() -> None:
         # Slew velocity setpoints at a physical acceleration rate. The previous
         # demo profile stepped from one full velocity vector to another every
         # 100 ms, which made the drone lurch at each orbit waypoint.
+        # Filter the requested velocity BEFORE enforcing acceleration limits.
+        # Filtering after the clamp reduced braking to acceleration * smoothing,
+        # while the stopping profile assumed the full deceleration was available.
+        smoothing = min(1.0, max(0.0, AUTO_PLAN_SETPOINT_SMOOTHING))
+        north_m_s = current_north_m_s + (north_m_s - current_north_m_s) * smoothing
+        east_m_s = current_east_m_s + (east_m_s - current_east_m_s) * smoothing
+        down_m_s = current_down_m_s + (down_m_s - current_down_m_s) * smoothing
         horizontal_delta_n = north_m_s - current_north_m_s
         horizontal_delta_e = east_m_s - current_east_m_s
         horizontal_delta = math.hypot(horizontal_delta_n, horizontal_delta_e)
@@ -4111,10 +4184,6 @@ async def main() -> None:
             -max_vertical_delta,
             min(max_vertical_delta, vertical_delta),
         )
-        smoothing = min(1.0, max(0.0, AUTO_PLAN_SETPOINT_SMOOTHING))
-        north_m_s = current_north_m_s + (north_m_s - current_north_m_s) * smoothing
-        east_m_s = current_east_m_s + (east_m_s - current_east_m_s) * smoothing
-        down_m_s = current_down_m_s + (down_m_s - current_down_m_s) * smoothing
         desired_yaw_deg = current_yaw_deg
         target_yaw_deg = target.get("yawDeg")
         photo_points = [
@@ -4124,10 +4193,26 @@ async def main() -> None:
         if len(photo_points) == 4 and str(target.get("reason", "")).startswith("CHECKLIST_"):
             center_x = sum(point["simX"] for point in photo_points) / 4
             center_y = sum(point["simY"] for point in photo_points) / 4
-            desired_yaw_deg = math.degrees(
-                math.atan2(center_x - sim_x_m, center_y - sim_y_m)
-            ) % 360.0
-        elif target_yaw_deg is not None and not target.get("mediaActions"):
+            # Lock the corner heading near arrival so position noise cannot rotate
+            # the camera while we wait to capture; track the building during transit.
+            desired_yaw_deg = (
+                float(target_yaw_deg) if target_yaw_deg is not None and horizontal_distance <= reached_radius_m
+                else math.degrees(math.atan2(center_x - sim_x_m, center_y - sim_y_m)) % 360.0
+            )
+            distance_to_building = math.hypot(center_x - sim_x_m, center_y - sim_y_m)
+            pitch = -math.degrees(math.atan2(max(0.0, altitude_m - 27.65), max(1.0, distance_to_building)))
+            if (CAMERA_VIDEO_TOPIC and video_recorder.is_recording()
+                    and (not has_media or horizontal_distance > 20.0)):
+                # Keep yaw tracking the building, without extra facade turns.
+                # Pitch down a little more during transit while keeping the
+                # original route and close corner framing for photos.
+                pitch = -35.0
+            if (abs(camera_orientation.current_pitch_deg - pitch) >= 1.0
+                    and (auto_plan_camera_task is None or auto_plan_camera_task.done())):
+                # Gazebo CLI can block for seconds; never stall flight setpoints.
+                auto_plan_camera_task = asyncio.create_task(asyncio.to_thread(camera_orientation.set_pitch, pitch))
+                track_background_task(auto_plan_camera_task, "AUTO-PLAN-CAMERA")
+        elif target_yaw_deg is not None:
             desired_yaw_deg = float(target_yaw_deg) % 360.0
         elif math.hypot(north_m_s, east_m_s) > 0.5:
             desired_yaw_deg = (math.degrees(math.atan2(east_m_s, north_m_s)) + 360.0) % 360.0
@@ -4556,9 +4641,14 @@ async def main() -> None:
         if not video_recorder.is_recording():
             return None
         print("[VIDEO] Stopping recording...", flush=True)
-        result = video_recorder.stop_recording()
+        try:
+            result = video_recorder.stop_recording()
+        except RuntimeError as exc:
+            print(f"[VIDEO] Finalization pending: {exc}; retry stopping the video", flush=True)
+            return None
         if result is None:
             return None
+        camera.stop_video_stream()
         print(
             f"[VIDEO] Recording stopped frames={result.frames_written} "
             f"duration={result.duration_s:.2f}s path={result.path}",
@@ -5010,7 +5100,7 @@ async def main() -> None:
                 print("[VIDEO] Bind an assigned mission before recording", flush=True)
             else:
                 try:
-                    path = video_recorder.start_recording(active_mission_id)
+                    path = camera.start_video_recording(active_mission_id)
                 except RuntimeError as exc:
                     print(f"[VIDEO] Recording unavailable: {exc}", flush=True)
                 else:

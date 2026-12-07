@@ -98,7 +98,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             "aircraft_connection", "command_link", "flight_controller",
             "aircraft_readiness", "monitoring_connection");
 
-    static boolean isActiveCheckType(String checkType) {
+    public static boolean isActiveCheckType(String checkType) {
         return !IGNORED_CHECK_TYPES.contains(checkType);
     }
 
@@ -374,26 +374,11 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             run.setCompletedAt(Instant.now());
         }
 
-        if (request.getStatus() == PreDeviceItemStatus.FAILED) {
-            openMaintenanceTicketForFailedItem(run, item);
-        } else if (previousStatus == PreDeviceItemStatus.FAILED) {
+        if (request.getStatus() != PreDeviceItemStatus.FAILED && previousStatus == PreDeviceItemStatus.FAILED) {
             cancelMaintenanceTicketIfCorrected(run);
         }
 
         return PersistedPreDeviceCheckResponse.from(run);
-    }
-
-    /**
-     * A drone that fails a manual preflight inspection goes straight to the shared Technical queue.
-     * Idempotent per drone: an already open ticket is reused.
-     */
-    private void openMaintenanceTicketForFailedItem(PersistedPreDeviceCheck run, PersistedPreDeviceCheckItem item) {
-        Device device = run.getMissionDeviceAssignment() == null ? null : run.getMissionDeviceAssignment().getDevice();
-        if (maintenanceWorkflowService == null || device == null) return;
-        String label = item.getCheckName() == null || item.getCheckName().isBlank() ? item.getCheckType() : item.getCheckName();
-        String summary = item.getMessage() == null || item.getMessage().isBlank()
-                ? label : label + ": " + item.getMessage().trim();
-        maintenanceWorkflowService.openPreflightFailureTicket(device, authenticatedUserResolver.getCurrentUser(), summary);
     }
 
     /**

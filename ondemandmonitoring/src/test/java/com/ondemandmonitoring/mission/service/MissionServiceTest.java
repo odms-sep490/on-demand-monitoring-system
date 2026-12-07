@@ -128,7 +128,6 @@ class MissionServiceTest {
                 missionPlanRepository,
                 controlHandoverRepository,
                 postDeviceCheckRepository,
-                maintenanceTicketRepository,
                 orderRepository,
                 null,
                 invoiceRepository,

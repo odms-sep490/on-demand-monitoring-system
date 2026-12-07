@@ -103,6 +103,12 @@ public class MaintenanceWorkflowService {
     private IMediaObjectStorage mediaObjectStorage;
 
     @Transactional
+    public MaintenanceWorkflowDetailResponse createAndSubmitHandover(CreateTicketWithHandoverRequest request) {
+        var draft = createTicketWithInboundDraft(request);
+        return submitInboundHandover(draft.ticketId(), new SubmitInboundHandoverRequest(draft.version(), null));
+    }
+
+    @Transactional
     public MaintenanceWorkflowDetailResponse createTicketWithInboundDraft(CreateTicketWithHandoverRequest request) {
         User actor = requireAuthenticatedNonCustomer();
         Device device = deviceRepository.findById(request.deviceId())

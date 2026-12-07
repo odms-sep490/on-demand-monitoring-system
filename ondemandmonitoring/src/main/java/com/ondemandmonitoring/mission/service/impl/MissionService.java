@@ -80,8 +80,6 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
-import com.ondemandmonitoring.device.domain.MaintenanceTicket;
-import com.ondemandmonitoring.device.repository.MaintenanceTicketRepository;
 import com.ondemandmonitoring.mission.domain.*;
 import com.ondemandmonitoring.mission.repository.*;
 import com.ondemandmonitoring.weather.domain.MissionWeatherCheck;
@@ -120,7 +118,6 @@ public class MissionService implements IMissionService {
     PersistedPreDeviceCheckRepository preDeviceCheckRepository;
     @Autowired @NonFinal
     MissionWeatherCheckRepository missionWeatherCheckRepository;
-    MaintenanceTicketRepository maintenanceTicketRepository;
     OrderRepository orderRepository;
     com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository preferredTimeRepository;
     InvoiceRepository invoiceRepository;
@@ -156,8 +153,6 @@ public class MissionService implements IMissionService {
     com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository resultRevisionCaseItems;
     @Autowired(required = false) @NonFinal
     com.ondemandmonitoring.resourcelifecycle.service.MissionUsageRecorder missionUsageRecorder;
-    @Autowired(required = false) @NonFinal
-    com.ondemandmonitoring.device.maintenance.service.MaintenanceWorkflowService maintenanceWorkflowService;
     // =========================================================================
     // Query Methods
     // =========================================================================
@@ -1370,12 +1365,6 @@ public class MissionService implements IMissionService {
             assignment.setReplacementRequestedBy(authenticatedUserResolver.getCurrentUserId());
             missionDeviceAssignmentRepository.save(assignment);
         }
-        // The failed drone goes straight to the shared Technical queue; no Manager assignment needed.
-        // Idempotent, so a request sent before this existed still gets its ticket on retry.
-        if (maintenanceWorkflowService != null && assignment.getDevice() != null) {
-            maintenanceWorkflowService.openPreflightFailureTicket(
-                    assignment.getDevice(), authenticatedUserResolver.getCurrentUser(), request.reason());
-        }
         return missionMapper.toResponse(mission);
     }
 
@@ -2025,16 +2014,22 @@ public class MissionService implements IMissionService {
                 .stream().filter(a -> a.getReleasedAt() == null && a.getDevice() != null).toList();
         var runs = preDeviceCheckRepository.findByMissionIdOrderByCreatedAtDesc(missionId);
         for (var assignment : assignments) {
+            String deviceCode = assignment.getDevice().getDeviceCode();
             var run = runs.stream().filter(r -> r.getMissionDeviceAssignment() != null
                     && assignment.getId().equals(r.getMissionDeviceAssignment().getId())).findFirst()
                     .orElseThrow(() -> new ApiException(ErrorCode.INVALID_REQUEST,
-                            "Every assigned drone must complete preflight before handover."));
-            boolean blocked = run.getItems().stream().anyMatch(item ->
-                    !"weather_conditions".equals(item.getCheckType()) && Boolean.TRUE.equals(item.getRequired())
-                            && item.getStatus() != PreDeviceItemStatus.PASSED);
-            if (blocked || run.getStatus() == com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus.CANCELLED) {
+                            "Thiết bị " + deviceCode + " chưa có kết quả kiểm tra trước bay."));
+            var blockingItem = run.getItems().stream().filter(item ->
+                    com.ondemandmonitoring.devicecheck.service.impl.PersistedPreDeviceCheckService
+                            .isActiveCheckType(item.getCheckType()) && Boolean.TRUE.equals(item.getRequired())
+                            && item.getStatus() != PreDeviceItemStatus.PASSED).findFirst();
+            if (run.getStatus() == com.ondemandmonitoring.devicecheck.enums.PreDeviceCheckStatus.CANCELLED) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
-                        "Every assigned drone must pass preflight before handover.");
+                        "Kết quả kiểm tra trước bay của thiết bị " + deviceCode + " đã bị hủy.");
+            }
+            if (blockingItem.isPresent()) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST,
+                        "Thiết bị " + deviceCode + " chưa đạt mục: " + blockingItem.get().getCheckName());
             }
         }
     }
@@ -2364,7 +2359,7 @@ public class MissionService implements IMissionService {
                 auditNotes,
                 results,
                 telemetrySnapshot,
-                !recoveringMissingPostflight, deviceId);
+                deviceId);
     }
 
     private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus,
@@ -2375,19 +2370,12 @@ public class MissionService implements IMissionService {
     private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus,
             String notes, Map<String, InspectionResult> results,
             PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot) {
-        return savePostFlightStatus(missionId, newDeviceStatus, notes, results, telemetrySnapshot, true);
-    }
-
-    private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus,
-            String notes, Map<String, InspectionResult> results,
-            PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot,
-            boolean createMaintenanceTicket) {
-        return savePostFlightStatus(missionId, newDeviceStatus, notes, results, telemetrySnapshot, createMaintenanceTicket, null);
+        return savePostFlightStatus(missionId, newDeviceStatus, notes, results, telemetrySnapshot, null);
     }
 
     private MissionResponse savePostFlightStatus(String missionId, DeviceStatus newDeviceStatus, String notes,
             Map<String, InspectionResult> results, PostFlightStatusRequest.TelemetrySnapshot telemetrySnapshot,
-            boolean createMaintenanceTicket, String deviceId) {
+            String deviceId) {
         Mission mission = getRuntimeMissionOrThrow(missionId);
         MissionDeviceAssignment selectedAssignment = resolvePostflightAssignment(mission.getId(), deviceId);
         Device device = selectedAssignment.getDevice();
@@ -2396,23 +2384,6 @@ public class MissionService implements IMissionService {
         }
         device.setStatus(newDeviceStatus);
         deviceRepository.save(device);
-
-        // Auto-create MaintenanceTicket if device requires maintenance post-flight
-        if (newDeviceStatus == DeviceStatus.MAINTENANCE && createMaintenanceTicket) {
-            MaintenanceTicket ticket = new MaintenanceTicket();
-            ticket.setTicketCode("TKT-POSTFLIGHT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-            ticket.setDevice(device); // device field — device-type agnostic
-            ticket.setReportedBy(getCurrentStaffId(mission.getId()));
-            ticket.setIssueType("POSTFLIGHT_DAMAGE");
-            ticket.setSeverity("HIGH");
-            ticket.setDescription("Post-flight physical inspection flagged maintenance needed for device "
-                    + device.getDeviceCode() + ". Notes: " + notes);
-            ticket.setStatus("OPEN");
-            ticket.setOpenedAt(Instant.now());
-            maintenanceTicketRepository.save(ticket);
-            log.error("[MAINTENANCE] Auto-created MaintenanceTicket {} for device {}", ticket.getTicketCode(),
-                    device.getDeviceCode());
-        }
 
         persistedPostDeviceCheckService.recordInspection(mission.getId(), device.getId(), results, telemetrySnapshot);
         MissionDeviceAssignment deviceAssignment = selectedAssignment;

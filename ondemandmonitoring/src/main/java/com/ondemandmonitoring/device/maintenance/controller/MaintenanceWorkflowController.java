@@ -48,6 +48,12 @@ public class MaintenanceWorkflowController {
         return ResponseEntity.ok(ApiResponse.ok(workflowService.createTicketWithInboundDraft(request)));
     }
 
+    @PostMapping("/handover-submissions")
+    public ResponseEntity<ApiResponse<MaintenanceWorkflowDetailResponse>> createAndSubmitHandover(
+            @Valid @RequestBody CreateTicketWithHandoverRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(workflowService.createAndSubmitHandover(request)));
+    }
+
     @Operation(summary = "Get maintenance workflow full detail, actions, blockers, and timeline")
     @GetMapping("/{id}/workflow")
     public ResponseEntity<ApiResponse<MaintenanceWorkflowDetailResponse>> getWorkflow(@PathVariable String id) {

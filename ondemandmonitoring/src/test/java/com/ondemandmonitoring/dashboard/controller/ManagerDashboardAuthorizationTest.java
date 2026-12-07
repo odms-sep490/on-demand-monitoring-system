@@ -87,7 +87,7 @@ class ManagerDashboardAuthorizationTest {
 
     private ManagerDashboardResponse emptyDashboard() {
         return new ManagerDashboardResponse(
-                new ManagerDashboardResponse.Summary(0, java.math.BigDecimal.ZERO, 0, 0, 0, 0, 0),
+                new ManagerDashboardResponse.Summary(0, java.math.BigDecimal.ZERO, 0, 0, 0, 0, 0, 0, 0),
                 List.of(), List.of(), List.of(),
                 new ManagerDashboardResponse.PriceAdjustmentSummary(0, 0), List.of(), List.of(),
                 List.of(), List.of(),

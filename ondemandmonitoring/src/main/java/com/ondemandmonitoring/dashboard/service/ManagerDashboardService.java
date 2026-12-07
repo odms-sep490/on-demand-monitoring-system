@@ -43,6 +43,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -109,7 +110,8 @@ public class ManagerDashboardService {
         var summary = new ManagerDashboardResponse.Summary(
                 analytics.countOrders(periodFrom, periodTo), analytics.totalCurrentQuoteValue(periodFrom, periodTo),
                 pendingOrders, pendingPricing,
-                waitingDeposit, activeMissionCount, attention);
+                waitingDeposit, activeMissionCount, attention,
+                analytics.countActiveStaff(), analytics.countDevices());
         var pipeline = new ManagerDashboardResponse.PricingPipeline(
                 pendingPricing,
                 orders.countQuoteReadyOrders(
@@ -213,10 +215,16 @@ public class ManagerDashboardService {
                             planning ? "Nhiệm vụ cần hoàn tất kế hoạch" : "Kết quả nhiệm vụ chờ duyệt", mission.getMissionCode(), mission.getStatus().name(), null,
                             mission.getUpdatedAt(), "VIEW_MISSION"));
                 });
+        var seen = new HashSet<List<String>>();
         return result.stream()
                 .sorted(Comparator.comparingInt((ManagerDashboardResponse.ActionItem item) -> priority(item.priority()))
                         .thenComparing(ManagerDashboardResponse.ActionItem::createdAt,
                                 Comparator.nullsLast(Comparator.naturalOrder())))
+                .filter(item -> seen.add(item.missionId() != null
+                        ? List.of("mission", item.missionId())
+                        : item.checklistItemId() != null
+                            ? List.of(item.type(), item.checklistItemId())
+                            : List.of(item.type(), item.orderId() != null ? item.orderId() : item.id())))
                 .limit(PREVIEW_LIMIT).toList();
     }
 

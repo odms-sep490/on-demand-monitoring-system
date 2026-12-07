@@ -74,6 +74,8 @@ public class OrderCreateResponse {
     LocalDate preferredDateTo;
     String preferredTimeId;
     String preferredTimeName;
+    java.time.LocalTime preferredTimeStart;
+    java.time.LocalTime preferredTimeEnd;
 
     // Delivery & terms
     List<OrderResultFormat> resultFormats;

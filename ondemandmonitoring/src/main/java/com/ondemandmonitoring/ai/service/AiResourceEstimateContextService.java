@@ -71,7 +71,6 @@ public class AiResourceEstimateContextService {
         List<ChecklistInput> checklistInputs = assignedItems.stream()
                 .map(item -> toChecklistInput(item, capabilitiesByChecklist))
                 .toList();
-        var preferredTime = order.getPreferredTime();
         var input = new EstimateInput(
                 mission.getScopeLabel(),
                 order.getService().getName(),
@@ -82,9 +81,9 @@ public class AiResourceEstimateContextService {
                 areaHectares(order.getTargetArea()),
                 order.getPreferredDateFrom(),
                 order.getPreferredDateTo(),
-                preferredTime == null ? null : preferredTime.getName(),
-                preferredTime == null ? null : preferredTime.getStartTime(),
-                preferredTime == null ? null : preferredTime.getEndTime(),
+                order.getPreferredTimeName(),
+                order.getPreferredTimeStart(),
+                order.getPreferredTimeEnd(),
                 checklistInputs);
 
         String userPrompt = "Hãy ước lượng nhu cầu Drone cho mission sau. Chỉ dùng thông tin Order và "

@@ -58,6 +58,20 @@ class MissionPlanningScheduleTest {
                 .isInstanceOf(ApiException.class).hasMessageContaining("same day");
     }
 
+    @Test
+    void customOrderWindowUsesBothLocalTimeBoundaries() {
+        order.setCustomTimeStart(LocalTime.of(7, 0));
+        order.setCustomTimeEnd(LocalTime.of(14, 0));
+        Instant start = Instant.parse("2026-11-09T00:00:00Z");
+        Instant end = Instant.parse("2026-11-09T07:00:00Z");
+
+        assertThatCode(() -> validate(start, end, MissionPurpose.ORIGINAL)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validate(start.minusSeconds(60), end, MissionPurpose.ORIGINAL))
+                .isInstanceOf(ApiException.class).hasMessageContaining("customer preferred time slot");
+        assertThatThrownBy(() -> validate(start, end.plusSeconds(60), MissionPurpose.ORIGINAL))
+                .isInstanceOf(ApiException.class).hasMessageContaining("customer preferred time slot");
+    }
+
     private void validate(Instant start, Instant end, MissionPurpose purpose) {
         ReflectionTestUtils.invokeMethod(service, "validatePlanningSchedule", start, end, order, purpose);
     }

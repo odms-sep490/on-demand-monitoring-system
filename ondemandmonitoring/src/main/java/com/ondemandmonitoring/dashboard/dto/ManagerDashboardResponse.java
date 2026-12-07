@@ -36,7 +36,9 @@ public record ManagerDashboardResponse(
             long pendingAdditionalChecklistCount,
             long waitingDepositCount,
             long activeMissionCount,
-            long attentionRequiredCount) {}
+            long attentionRequiredCount,
+            long totalStaff,
+            long totalDevices) {}
 
     public record DistributionPoint(String key, long count) {}
 

@@ -18,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,7 +65,7 @@ public class MimiLlmRouterService {
     private final int readTimeoutMs;
 
     @Autowired
-    private com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
+    private FlightScheduleSettingsService flightScheduleSettings;
 
     @Autowired
     public MimiLlmRouterService(

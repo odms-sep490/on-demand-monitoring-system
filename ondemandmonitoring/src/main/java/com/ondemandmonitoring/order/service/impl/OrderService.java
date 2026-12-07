@@ -82,7 +82,7 @@ public class OrderService implements IOrderService {
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
-    com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
+    FlightScheduleSettingsService flightScheduleSettings;
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
@@ -91,6 +91,21 @@ public class OrderService implements IOrderService {
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
     com.ondemandmonitoring.mission.service.IMissionService missionService;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository serviceRegions;
+
+    private void validateServiceArea(org.locationtech.jts.geom.Point point, org.locationtech.jts.geom.Geometry area) {
+        if (serviceRegions == null) {
+            ServiceAreaPolicy.assertSupported(point, area);
+            return;
+        }
+        ServiceAreaPolicy.assertSupported(point, area,
+                serviceRegions.findAllByActiveTrueOrderByPriorityDescCodeAsc().stream()
+                        .map(com.ondemandmonitoring.review.domain.ReviewRegionPolicy::getServiceArea)
+                        .toList());
+    }
 
     @Override
     @Transactional
@@ -307,7 +322,14 @@ public class OrderService implements IOrderService {
         }
 
         // 3. Validate & fetch Preferred Time
-        PreferredTime preferredTime = preferredTimeRepository.findById(request.getPreferredTimeId())
+        boolean customTime = "CUSTOM".equals(request.getPreferredTimeId());
+        if (customTime && (request.getCustomTimeStart() == null || request.getCustomTimeEnd() == null
+                || !request.getCustomTimeStart().isBefore(request.getCustomTimeEnd()))) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Custom start time must be before end time");
+        }
+        PreferredTime preferredTime = (customTime
+                ? preferredTimeRepository.findByCode(com.ondemandmonitoring.warehouse.enums.PreferredTimeCode.ANY_TIME)
+                : preferredTimeRepository.findById(request.getPreferredTimeId()))
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
                         "Preferred time not found with id: " + request.getPreferredTimeId()));
 
@@ -354,7 +376,7 @@ public class OrderService implements IOrderService {
         if (targetArea == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid coverageArea GeoJSON");
         }
-        ServiceAreaPolicy.assertSupported(location, targetArea);
+        validateServiceArea(location, targetArea);
 
         // 5b. The customer self-checks the official portal and declares the result.
         OrderPermitStatus permitStatus = request.getPermitStatus() == null
@@ -400,6 +422,10 @@ public class OrderService implements IOrderService {
         order.setCustomer(customer);
         order.setService(service);
         order.setPreferredTime(preferredTime);
+        if (customTime) {
+            order.setCustomTimeStart(request.getCustomTimeStart());
+            order.setCustomTimeEnd(request.getCustomTimeEnd());
+        }
         order.setPoint(location);
         order.setTargetArea(targetArea);
         order.setOrderStatus(OrderStatus.PENDING);
@@ -747,7 +773,7 @@ public class OrderService implements IOrderService {
             }
             var point = orderMapper.toPoint(request.longitude(), request.latitude());
             var targetArea = orderMapper.toPolygon(request.coverageArea());
-            com.ondemandmonitoring.order.util.ServiceAreaPolicy.assertSupported(point, targetArea);
+            validateServiceArea(point, targetArea);
             monitoringAreaChanged = !java.util.Objects.equals(point, order.getPoint())
                     || !java.util.Objects.equals(targetArea, order.getTargetArea());
             order.setPoint(point);

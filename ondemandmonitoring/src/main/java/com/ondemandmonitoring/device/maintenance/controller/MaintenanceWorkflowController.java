@@ -242,7 +242,14 @@ public class MaintenanceWorkflowController {
         return ResponseEntity.ok(ApiResponse.ok(workflowService.listManagerAcceptanceQueue(includeAll)));
     }
 
-    @Operation(summary = "List active qualified Technical staff (TECHNICAL license or MAINTAINER assignment)")
+    @PutMapping("/qualified-technicals/{userId}")
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public ResponseEntity<Void> setOfficeMaintenance(@PathVariable String userId, @RequestParam boolean assigned) {
+        workflowService.setOfficeMaintenance(userId, assigned);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "List staff assigned to office maintenance")
     @GetMapping("/qualified-technicals")
     public ResponseEntity<ApiResponse<List<QualifiedTechnicalOption>>> listQualifiedTechnicals() {
         return ResponseEntity.ok(ApiResponse.ok(workflowService.listQualifiedTechnicals()));

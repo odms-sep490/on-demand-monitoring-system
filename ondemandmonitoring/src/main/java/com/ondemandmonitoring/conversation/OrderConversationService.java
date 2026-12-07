@@ -5,6 +5,7 @@ import com.ondemandmonitoring.common.exception.*;
 import com.ondemandmonitoring.order.dto.request.OrderCreateRequest;
 import com.ondemandmonitoring.order.service.IOrderService;
 import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
+import com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
@@ -31,7 +32,7 @@ public class OrderConversationService {
     private final PreferredTimeRepository times;
     private final IOrderService orders;
     @org.springframework.beans.factory.annotation.Autowired
-    private com.ondemandmonitoring.order.service.FlightScheduleSettingsService flightScheduleSettings;
+    private FlightScheduleSettingsService flightScheduleSettings;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ElevenLabsTtsService elevenLabsTts;

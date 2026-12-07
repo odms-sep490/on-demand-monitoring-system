@@ -109,7 +109,8 @@ public class ManagerDashboardService {
         var summary = new ManagerDashboardResponse.Summary(
                 analytics.countOrders(periodFrom, periodTo), analytics.totalCurrentQuoteValue(periodFrom, periodTo),
                 pendingOrders, pendingPricing,
-                waitingDeposit, activeMissionCount, attention);
+                waitingDeposit, activeMissionCount, attention,
+                analytics.countActiveStaff(), analytics.countDevices());
         var pipeline = new ManagerDashboardResponse.PricingPipeline(
                 pendingPricing,
                 orders.countQuoteReadyOrders(
@@ -214,13 +215,16 @@ public class ManagerDashboardService {
                             planning ? "Nhiệm vụ cần hoàn tất kế hoạch" : "Kết quả nhiệm vụ chờ duyệt", mission.getMissionCode(), mission.getStatus().name(), null,
                             mission.getUpdatedAt(), "VIEW_MISSION"));
                 });
-        java.util.Set<String> actionIds = new java.util.HashSet<>();
+        var seen = new java.util.HashSet<List<String>>();
         return result.stream()
                 .sorted(Comparator.comparingInt((ManagerDashboardResponse.ActionItem item) -> priority(item.priority()))
                         .thenComparing(ManagerDashboardResponse.ActionItem::createdAt,
                                 Comparator.nullsLast(Comparator.naturalOrder())))
-                .filter(item -> actionIds.add(item.missionId() != null ? "mission:" + item.missionId()
-                        : item.orderId() != null ? "order:" + item.orderId() : item.id()))
+                .filter(item -> seen.add(item.missionId() != null
+                        ? List.of("mission", item.missionId())
+                        : item.checklistItemId() != null
+                            ? List.of(item.type(), item.checklistItemId())
+                            : List.of(item.type(), item.orderId() != null ? item.orderId() : item.id())))
                 .limit(PREVIEW_LIMIT).toList();
     }
 

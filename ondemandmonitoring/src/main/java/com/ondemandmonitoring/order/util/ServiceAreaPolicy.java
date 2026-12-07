@@ -35,19 +35,23 @@ public final class ServiceAreaPolicy {
     }
 
     public static void assertSupported(Point point, Geometry coverageArea) {
+        assertSupported(point, coverageArea, java.util.List.of(HCMC_SERVICE_AREA));
+    }
+
+    public static void assertSupported(Point point, Geometry coverageArea, java.util.List<Polygon> serviceAreas) {
         if (point != null && coverageArea != null && !coverageArea.covers(point)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Vùng giám sát phải bao quanh điểm giám sát đã chọn.");
         }
-        if (!contains(point)) {
+        if (point == null || serviceAreas.stream().noneMatch(area -> area.covers(point))) {
             throw new ApiException(
                     ErrorCode.INVALID_REQUEST,
-                    "Service is currently limited to Ho Chi Minh City.");
+                    "Vị trí đã chọn nằm ngoài vùng hoạt động.");
         }
-        if (coverageArea != null && !HCMC_SERVICE_AREA.covers(coverageArea)) {
+        if (coverageArea != null && serviceAreas.stream().noneMatch(area -> area.covers(coverageArea))) {
             throw new ApiException(
                     ErrorCode.INVALID_REQUEST,
-                    "Monitoring area must stay inside Ho Chi Minh City service area.");
+                    "Vùng giám sát phải nằm trọn trong một vùng hoạt động.");
         }
     }
 

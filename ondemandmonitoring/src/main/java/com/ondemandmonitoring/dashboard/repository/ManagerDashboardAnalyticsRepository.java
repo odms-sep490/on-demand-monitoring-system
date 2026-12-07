@@ -50,6 +50,19 @@ public class ManagerDashboardAnalyticsRepository {
         return new ManagerDashboardResponse.Finance(cashFlow, recent);
     }
 
+    /** Active field staff (STAFF role). */
+    public long countActiveStaff() {
+        return ((Number) entityManager.createNativeQuery("""
+                select count(*) from users u join roles r on r.role_id = u.role_id
+                where r.code = 'STAFF' and u.is_active = true
+                """).getSingleResult()).longValue();
+    }
+
+    public long countDevices() {
+        return ((Number) entityManager.createNativeQuery("select count(*) from devices").getSingleResult())
+                .longValue();
+    }
+
     public long countOrders(Instant from, Instant to) {
         return number("select count(*) from orders where created_at >= :from and created_at < :to", from, to).longValue();
     }

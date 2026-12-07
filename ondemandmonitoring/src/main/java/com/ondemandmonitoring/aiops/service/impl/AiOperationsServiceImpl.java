@@ -41,9 +41,6 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
     private final ObjectMapper json;
     private final AuthenticatedUserResolver users;
 
-    @Value("${IMAGE_AI_URL:http://localhost:8000}")
-    private String imageWorkerUrl;
-
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}")
     private String aiWorkerUrl;
 
@@ -310,12 +307,10 @@ public class AiOperationsServiceImpl implements IAiOperationsService {
 
     // Internal only: live worker probes feed the model catalog status column.
     private List<ServiceHealthView> probeWorkers() {
-        String imgBase = normalizeBase(imageWorkerUrl, "http://localhost:8000");
         String workerBase = normalizeBase(aiWorkerUrl, "http://localhost:8002");
         String ollamaBase = normalizeBase(ollamaUrl, "http://localhost:11434");
 
         return List.of(
-                probeEndpoint("image-worker", "Image Quality Worker", imgBase + "/quality/ready", false),
                 probeEndpoint("ai-worker", "AI Worker (Qwen, ASR, Reports)", workerBase + "/conversation/health", false),
                 probeEndpoint("ollama-runtime", "Ollama Local LLM Runtime", ollamaBase + "/api/tags", true)
         );

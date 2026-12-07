@@ -45,7 +45,6 @@ public class MissionRecommendationDataAdapter implements MissionRecommendationDa
         var mission = missions.findByIdWithOrder(missionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         var order = mission.getOrder();
-        var preferredTime = order.getPreferredTime();
         var activeChecklistAssignments = checklistAssignments
                 .findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc(missionId);
         Set<String> checklistDefinitionIds = activeChecklistAssignments.stream()
@@ -73,8 +72,8 @@ public class MissionRecommendationDataAdapter implements MissionRecommendationDa
                 mission.getId(), mission.getStatus().name(), mission.getCancellationAt() != null,
                 planRevision, mission.getScheduleRevision() == null ? 0 : mission.getScheduleRevision(),
                 order.getPreferredDateFrom(), order.getPreferredDateTo(),
-                preferredTime == null ? null : preferredTime.getStartTime(),
-                preferredTime == null ? null : preferredTime.getEndTime(), checklistCapabilities);
+                order.getPreferredTimeStart(),
+                order.getPreferredTimeEnd(), checklistCapabilities);
     }
 
     @Override

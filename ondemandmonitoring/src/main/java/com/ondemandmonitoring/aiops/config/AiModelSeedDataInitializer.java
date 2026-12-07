@@ -22,16 +22,12 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
 
     private final JdbcTemplate db;
 
-    @Value("${IMAGE_AI_URL:http://localhost:8000}")
-    private String imageWorkerUrl;
-
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}")
     private String aiWorkerUrl;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        String imgBase = normalizeBase(imageWorkerUrl, "http://localhost:8000");
         String workerBase = normalizeBase(aiWorkerUrl, "http://localhost:8002");
 
         List<Object[]> defaults = List.of(
@@ -39,22 +35,6 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
                         "v1", "COMPUTER_VISION", "Assess checklist image criteria", "Configured provider",
                         "Provider-specific", "deployment-managed", "Chat completions", "Provider",
                         "", "N/A", "{}"},
-                new Object[]{
-                        "mdl-imgqual",
-                        "image-quality-worker",
-                        "Image Quality Worker",
-                        "v1.0",
-                        "COMPUTER_VISION",
-                        "Đánh giá chất lượng ảnh bàn giao",
-                        "Internal CV Pipeline",
-                        "Proprietary",
-                        "local-pipeline",
-                        "OpenCV / PyTorch",
-                        "CPU",
-                        imgBase + "/quality/ready",
-                        "~180 MB",
-                        "{\"blurThreshold\":100,\"timeoutSec\":30}"
-                },
                 new Object[]{
                         "mdl-qwen-order",
                         "odm-order-qwen-3b",

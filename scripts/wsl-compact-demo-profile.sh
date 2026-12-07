@@ -1,5 +1,5 @@
 # Shared simulator profile for the standard compact demo launcher.
-export FAST_DEMO_MODE=1 FAST_DEMO_LIDAR_ENABLED=1
+export FAST_DEMO_MODE=1 FAST_DEMO_LIDAR_ENABLED=0
 export REALISTIC_FLIGHT=1 GPS_TARGET_REAL_FLIGHT=1
 # Physical PX4 flight with a faster, repeatable presentation profile (~4 minutes
 # for the construction orbit at 60 m). These values apply only to this simulator.

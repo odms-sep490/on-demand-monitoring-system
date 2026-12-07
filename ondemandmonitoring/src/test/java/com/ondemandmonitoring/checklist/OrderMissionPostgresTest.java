@@ -253,7 +253,6 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
                     null,
                     null,
                     null,
-                    null,
                     orders,
                     null,
                     invoiceRepository,

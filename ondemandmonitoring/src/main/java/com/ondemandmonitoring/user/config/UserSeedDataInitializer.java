@@ -22,7 +22,18 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class UserSeedDataInitializer implements ApplicationRunner {
 
+    private static final String TECHNICIAN_SEED_ID = "00000000-0000-0000-0000-000000000004";
+    private static final String TECHNICIAN_SEED_EMAIL = "seed.system.operator@odms.local";
+
     private static final List<SeedUser> SEED_USERS = List.of(
+            new SeedUser(
+                    TECHNICIAN_SEED_ID,
+                    "Seed Staff Technician",
+                    RoleCode.STAFF,
+                    TECHNICIAN_SEED_EMAIL,
+                    "20000000-0000-0000-0000-000000000004",
+                    "792ab50c-9061-7069-6f70-b6729473926c"
+            ),
             new SeedUser(
                     "00000000-0000-0000-0000-000000000001",
                     "Seed Customer 1",
@@ -145,8 +156,6 @@ public class UserSeedDataInitializer implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        jdbcTemplate.update("UPDATE users SET is_active = false WHERE id = ? AND email = ?",
-                "00000000-0000-0000-0000-000000000004", "seed.system.operator@odms.local");
         for (SeedUser seed : SEED_USERS) {
             Role role = roleRepository.findByCode(seed.role())
                     .orElseThrow(() ->
@@ -160,6 +169,26 @@ public class UserSeedDataInitializer implements ApplicationRunner {
             insertIdentity(seed);
             provisionCustomerProfile(seed);
         }
+        initializeTechnicianMaintenance();
+    }
+
+    private void initializeTechnicianMaintenance() {
+        // Apply this default once so an explicit removal survives backend restarts.
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS user_seed_applied_defaults (default_key varchar(100) PRIMARY KEY)");
+        jdbcTemplate.update("""
+                WITH first_run AS (
+                    INSERT INTO user_seed_applied_defaults (default_key)
+                    SELECT 'technician-office-maintenance' WHERE EXISTS (
+                        SELECT 1 FROM users WHERE id = ? AND email = ?
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING default_key
+                )
+                UPDATE users SET is_active = true, office_maintenance = true
+                WHERE id = ? AND email = ? AND EXISTS (SELECT 1 FROM first_run)
+                """,
+                TECHNICIAN_SEED_ID, TECHNICIAN_SEED_EMAIL,
+                TECHNICIAN_SEED_ID, TECHNICIAN_SEED_EMAIL);
     }
 
     private void seedStaffPhone(SeedUser seed) {

@@ -21,7 +21,8 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
     @Query("""
             SELECT COUNT(DISTINCT mda.mission.id) FROM MissionDeviceAssignment mda
             WHERE mda.deviceRole = com.ondemandmonitoring.mission.enums.DeviceRole.MAIN
-              AND mda.isCurrent = true
+              AND mda.isCurrent = true AND mda.releasedAt is null
+              AND mda.mission.status not in ('COMPLETED','FAILED','CANCELLED')
               AND mda.status = :status
             """)
     long countCurrentMainMissionsByStatus(MissionDeviceAssignmentStatus status);

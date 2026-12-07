@@ -111,8 +111,8 @@ public interface MissionRepository extends JpaRepository<Mission, String>, JpaSp
     @Query("""
             select count(m) from Mission m
             where m.status in :statuses
-              and (not exists (select a.id from MissionStaffAssignment a where a.mission = m and a.isCurrent = true)
-                or not exists (select d.id from MissionDeviceAssignment d where d.mission = m and d.isCurrent = true))
+              and (not exists (select a.id from MissionStaffAssignment a where a.mission = m and a.isCurrent = true and a.releasedAt is null and a.assignedRole = 'PILOT')
+                or not exists (select d.id from MissionDeviceAssignment d where d.mission = m and d.isCurrent = true and d.releasedAt is null and d.deviceRole = 'MAIN'))
             """)
     long countMissingResources(@Param("statuses") java.util.Collection<MissionStatus> statuses);
 
@@ -120,11 +120,14 @@ public interface MissionRepository extends JpaRepository<Mission, String>, JpaSp
     @Query("""
             select m from Mission m
             where m.status in :statuses
-              and (not exists (select a.id from MissionStaffAssignment a where a.mission = m and a.isCurrent = true)
-                or not exists (select d.id from MissionDeviceAssignment d where d.mission = m and d.isCurrent = true))
+              and (not exists (select a.id from MissionStaffAssignment a where a.mission = m and a.isCurrent = true and a.releasedAt is null and a.assignedRole = 'PILOT')
+                or not exists (select d.id from MissionDeviceAssignment d where d.mission = m and d.isCurrent = true and d.releasedAt is null and d.deviceRole = 'MAIN'))
             order by m.scheduledStartAt asc
             """)
     List<Mission> findMissingResources(
             @Param("statuses") java.util.Collection<MissionStatus> statuses, Pageable pageable);
 
+    @EntityGraph(attributePaths = "order")
+    Page<Mission> findByStatusInAndUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
+            java.util.Collection<MissionStatus> statuses, java.time.Instant from, java.time.Instant to, Pageable pageable);
 }

@@ -48,15 +48,21 @@ public interface InvoiceRepository extends JpaRepository<Invoice, String> {
 
     @Query("""
             select count(i) from Invoice i
-            where i.status in :openStatuses
+            where i.order.orderStatus = 'APPROVED'
+              and i.paidAmount < i.depositAmount
+              and (i.contractRequired = false or i.contractConfirmedAt is not null)
+              and (i.depositExpiresAt is null or i.depositExpiresAt > :now)
+              and i.status in :openStatuses
               and (i.depositStatus = 'WAITING_DEPOSIT'
                    or (i.depositStatus is null and i.paidAmount < i.depositAmount))
             """)
-    long countWaitingDeposit(@Param("openStatuses") Collection<InvoiceStatus> openStatuses);
+    long countWaitingDeposit(@Param("openStatuses") Collection<InvoiceStatus> openStatuses, @Param("now") Instant now);
 
     @Query("""
             select count(distinct i.id) from Invoice i
-            where exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'FAILED')
+            where i.order.orderStatus = 'APPROVED'
+              and i.status in ('ISSUED','PARTIALLY_PAID') and i.paidAmount < i.depositAmount
+              and exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'FAILED')
               and not exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'SUCCESS')
             """)
     long countDepositPaymentIssues();
@@ -64,14 +70,16 @@ public interface InvoiceRepository extends JpaRepository<Invoice, String> {
     @EntityGraph(attributePaths = "order")
     @Query("""
             select distinct i from Invoice i
-            where exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'FAILED')
+            where i.order.orderStatus = 'APPROVED'
+              and i.status in ('ISSUED','PARTIALLY_PAID') and i.paidAmount < i.depositAmount
+              and exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'FAILED')
               and not exists (select p.id from Payment p where p.invoice = i and p.paymentType = 'DEPOSIT' and p.status = 'SUCCESS')
             order by i.updatedAt desc
             """)
     List<Invoice> findDepositPaymentIssues(Pageable pageable);
 
     @EntityGraph(attributePaths = "order")
-    @Query("select i from Invoice i where i.order.orderStatus = 'APPROVED' and i.status not in ('CANCELLED','REFUNDED','OVERDUE') and i.contractRequired = true and i.contractConfirmedAt is null and i.contractSubmittedAt is not null order by i.updatedAt asc")
+    @Query("select i from Invoice i where i.order.orderStatus = 'APPROVED' and i.status not in ('CANCELLED','REFUNDED','OVERDUE') and i.contractRequired = true and i.contractConfirmedAt is null and exists (select c.id from OrderContract c where c.invoice = i and c.status = 'PENDING_VERIFICATION') order by i.updatedAt asc")
     List<Invoice> findContractsAwaitingConfirmation(Pageable pageable);
 
     @EntityGraph(attributePaths = "order")
@@ -81,4 +89,11 @@ public interface InvoiceRepository extends JpaRepository<Invoice, String> {
     @EntityGraph(attributePaths = "order")
     @Query("select i from Invoice i where i.order.customer.id = :customerId and i.order.orderStatus = 'APPROVED' and i.status in ('ISSUED','PARTIALLY_PAID') and i.paidAmount < i.depositAmount and (i.contractRequired = false or i.contractConfirmedAt is not null) and (i.depositExpiresAt is null or i.depositExpiresAt > :now) order by i.issuedAt desc")
     List<Invoice> findCustomerDepositsRequired(@Param("customerId") String customerId, @Param("now") Instant now, Pageable pageable);
+    @Query("""
+            select count(distinct i.order.id) from Invoice i
+            where i.order.orderStatus = 'APPROVED' and i.status in ('ISSUED','PARTIALLY_PAID','PAID')
+              and i.paidAmount >= i.depositAmount
+              and (i.contractRequired = false or i.contractConfirmedAt is not null)
+            """)
+    long countOrdersWithDepositPaid();
 }

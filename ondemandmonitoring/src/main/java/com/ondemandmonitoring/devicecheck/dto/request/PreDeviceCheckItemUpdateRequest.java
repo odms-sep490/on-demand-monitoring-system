@@ -15,5 +15,8 @@ public class PreDeviceCheckItemUpdateRequest {
     String message;
 
     String measuredValue;
+
+    /** Telemetry may fill a pending item but must not overwrite a staff decision. */
+    Boolean onlyIfPending;
 }
 

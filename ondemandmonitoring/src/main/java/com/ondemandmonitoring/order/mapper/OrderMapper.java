@@ -30,6 +30,7 @@ public interface OrderMapper {
     @Mapping(target = "flightCompliance", ignore = true)
     @Mapping(target = "flightAreaReview", ignore = true)
     @Mapping(target = "executionPlan", ignore = true)
+    @Mapping(target = "policyAcceptance", ignore = true)
     @Mapping(target = "termsAcceptedAt", ignore = true)
     @Mapping(target = "rejectReason", ignore = true)
     @Mapping(target = "requestedUpdateScope", ignore = true)

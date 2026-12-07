@@ -77,7 +77,8 @@ class OrderServiceTest {
                 checklistSnapshots,
                 mock(OrderReviewRecordInitializer.class),
                 quotes,
-                mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class)
+                mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),
+                new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC())
         );
 
         String userId = UUID.randomUUID().toString();
@@ -243,7 +244,7 @@ class OrderServiceTest {
                 .build();
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .termsAccepted(true)
+                .termsAccepted(true).policyConsent(policyReference())
                 .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
@@ -304,7 +305,7 @@ class OrderServiceTest {
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .termsAccepted(true)
+                .termsAccepted(true).policyConsent(policyReference())
                 .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
@@ -356,7 +357,7 @@ class OrderServiceTest {
                         List.of(106.6600, 10.8160),
                         List.of(106.6600, 10.8150))));
         return OrderCreateRequest.builder()
-                .termsAccepted(true)
+                .termsAccepted(true).policyConsent(policyReference())
                 .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
@@ -456,7 +457,7 @@ class OrderServiceTest {
             return o;
         });
         return OrderCreateRequest.builder()
-                .termsAccepted(true)
+                .termsAccepted(true).policyConsent(policyReference())
                 .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
@@ -655,5 +656,23 @@ class OrderServiceTest {
         var calls = org.mockito.Mockito.inOrder(missionService, refunds);
         calls.verify(missionService).cancelUnstartedMissionsForOrder(order.getId(), "Khach doi y");
         calls.verify(refunds).requestDepositRefundOnOrderCancellation(order.getId(), "Khach doi y");
+    }
+    private static com.ondemandmonitoring.order.policy.OrderPolicyReference policyReference() {
+        var catalog = new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()).current();
+        return new com.ondemandmonitoring.order.policy.OrderPolicyReference(catalog.version(), catalog.contentHash(), "vi");
+    }
+    @Test
+    void createOrderRecordsTheAuthenticatedIdentityAndReturnsAnAcceptanceReceipt() {
+        var response = orderService.createOrder(deliveryRequest().build());
+        assertNotNull(response.getPolicyAcceptance());
+        assertEquals(authenticatedUserResolver.getCurrentUser().getId(), response.getPolicyAcceptance().acceptedBy());
+        assertEquals(response.getTermsAcceptedAt(), response.getPolicyAcceptance().acceptedAt());
+        assertEquals(policyReference().contentHash(), response.getPolicyAcceptance().contentHash());
+    }
+
+    @Test
+    void createOrderRejectsAnAcceptedFlagWithoutTheCurrentPolicyReference() {
+        assertThrows(ApiException.class, () -> orderService.createOrder(deliveryRequest().policyConsent(null).build()));
+        verify(orderRepository, never()).save(any(Order.class));
     }
 }

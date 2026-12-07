@@ -24,7 +24,7 @@ class OrderDraftValidationTest {
     final OrderService service=new OrderService(repository,services,types,associated,times,users,
         mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),Mappers.getMapper(OrderMapper.class),checklists,
         mock(com.ondemandmonitoring.review.service.OrderReviewRecordInitializer.class),
-        mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class));
+        mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()));
     OrderCreateRequest valid() {
         var user=com.ondemandmonitoring.user.domain.User.builder().fullName("Customer").build();user.setId("customer");
         when(users.getCurrentUser()).thenReturn(user);
@@ -41,7 +41,7 @@ class OrderDraftValidationTest {
             .preferredDateFrom(LocalDate.now().plusDays(10)).preferredDateTo(LocalDate.now().plusDays(10))
             .latitude(10.7765).longitude(106.7005)
             .coverageArea(Map.of("type","Polygon","coordinates",List.of(List.of(List.of(106.700,10.776),List.of(106.701,10.776),List.of(106.701,10.777),List.of(106.700,10.777),List.of(106.700,10.776)))))
-            .monitoringRelationship(MonitoringRelationship.OWNER).monitoringAuthorizationConfirmed(true).termsAccepted(true).dataRetentionDays(30)
+            .monitoringRelationship(MonitoringRelationship.OWNER).monitoringAuthorizationConfirmed(true).termsAccepted(true).policyConsent(new com.ondemandmonitoring.order.policy.OrderPolicyReference("2026-12-06",new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()).current().contentHash(),"vi")).dataRetentionDays(30)
             .deliverables(List.of(OrderDeliverableRequest.builder().deliverableTypeId("photo").requirement(Map.of("quantity",4)).build())).build();
     }
     @Test void validDraftIsReadyWithoutCreatingAnything() {

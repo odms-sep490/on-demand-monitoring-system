@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public enum ErrorCode {
+    ORDER_POLICY_CHANGED("Điều khoản hoặc chính sách đã thay đổi. Vui lòng tải lại tài liệu, đọc và đồng ý lại trước khi gửi đơn.", HttpStatus.CONFLICT),
     INSPECTION_CORRECTION_PENDING("Complete inspection corrections before publishing the result", HttpStatus.CONFLICT),
     INSPECTION_CORRECTION_STATE_CONFLICT("Inspection correction state changed", HttpStatus.CONFLICT),
     CONTRACT_NOT_FOUND("Contract not found", HttpStatus.NOT_FOUND),

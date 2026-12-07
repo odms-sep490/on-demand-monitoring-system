@@ -611,7 +611,8 @@ class ChecklistPostgresTest {
                     mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),
                     Mappers.getMapper(OrderMapper.class), snapshots, reviewRecords,
                     mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),
-                    mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class));
+                    mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),
+                    new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()));
         }
 
         @Bean com.ondemandmonitoring.review.service.OrderReviewRecordInitializer reviewRecords() {

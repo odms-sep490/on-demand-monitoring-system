@@ -122,6 +122,7 @@ public class SecurityConfig {
                                         "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; " +
                                         "frame-ancestors 'self';")))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/order-policies/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/simulation-viewer/simulation_map_top.png").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/internal/ai/prompts/**").permitAll()
                         .requestMatchers(PUBLIC_ENDPOINTS).permitAll()

@@ -1,0 +1,203 @@
+{
+  "version": "2026-12-06",
+  "effectiveDate": "2026-12-06",
+  "retentionDays": 30,
+  "translations": {
+    "vi": {
+      "terms": {
+        "title": "Điều khoản sử dụng dịch vụ",
+        "sections": [
+          {
+            "heading": "1. Phạm vi dịch vụ",
+            "paragraphs": [
+              "OnDemand Monitor hỗ trợ tiếp nhận yêu cầu giám sát bằng drone, lập và thực hiện nhiệm vụ, nghiệm thu và bàn giao kết quả theo đơn hàng. Phạm vi thực hiện được xác định bằng checklist, báo giá và hợp đồng của đơn hàng."
+            ]
+          },
+          {
+            "heading": "2. Thông tin và quyền giám sát",
+            "paragraphs": [
+              "Bạn cần cung cấp thông tin chính xác về địa điểm, người liên hệ và mục đích giám sát; xác nhận quyền yêu cầu giám sát và cung cấp tài liệu ủy quyền hoặc giấy tờ cần thiết. Không gửi nội dung hoặc yêu cầu thu thập dữ liệu ngoài quyền cho phép của mình."
+            ]
+          },
+          {
+            "heading": "3. Báo giá, hợp đồng và thanh toán",
+            "paragraphs": [
+              "Chi phí khi tạo đơn là dự kiến. Yêu cầu ngoài gói được quản lý xem xét và định giá. Bạn xác nhận báo giá, gửi bản hợp đồng đã ký và chờ quản lý xác minh trước khi thanh toán cọc theo điều kiện của hệ thống. Việc đồng ý điều khoản sử dụng không thay thế việc ký hợp đồng dịch vụ."
+            ]
+          },
+          {
+            "heading": "4. Thực hiện và kiểm tra kết quả",
+            "paragraphs": [
+              "Nhiệm vụ được thực hiện theo kế hoạch, phân công, giấy phép và các điều kiện vận hành được xác nhận. Nhân sự kiểm tra checklist và bằng chứng trước khi công bố kết quả. Bạn kiểm tra kết quả, phản hồi theo luồng của đơn hàng và thực hiện nghĩa vụ thanh toán trước khi nhận tệp gốc theo điều kiện bàn giao."
+            ]
+          },
+          {
+            "heading": "5. Điều chỉnh, hủy và hoàn tiền",
+            "paragraphs": [
+              "Yêu cầu bổ sung, thực hiện lại, thay đổi hợp đồng hoặc hủy đơn được xử lý theo tình trạng đơn, thỏa thuận đã xác nhận và kết quả xem xét trách nhiệm. Quyết định hoàn tiền được ghi nhận và xử lý theo quy trình của hệ thống; không mặc định mọi trường hợp hủy đều không được hoàn."
+            ]
+          },
+          {
+            "heading": "6. Truy cập và sử dụng kết quả",
+            "paragraphs": [
+              "Chỉ sử dụng kết quả trong phạm vi quyền và mục đích đã được xác nhận. Tải và lưu bản sao cần thiết trong thời hạn truy cập. Chính sách xử lý dữ liệu đi kèm mô tả thời hạn ảnh/video kết quả và phạm vi lưu các hồ sơ liên quan."
+            ]
+          },
+          {
+            "heading": "7. Đồng ý và hỗ trợ",
+            "paragraphs": [
+              "Khi gửi đơn, hệ thống ghi nhận tài khoản, thời điểm, ngôn ngữ, phiên bản và bản nội dung điều khoản/chính sách mà bạn đồng ý. Bạn có thể yêu cầu hỗ trợ qua Trung tâm hỗ trợ trong tài khoản hoặc đầu mối được ghi trong hợp đồng. Thay đổi tài liệu sau này không thay thế bản nội dung đã ghi nhận cho đơn hàng này."
+            ]
+          }
+        ]
+      },
+      "privacy": {
+        "title": "Chính sách xử lý dữ liệu",
+        "sections": [
+          {
+            "heading": "1. Dữ liệu được xử lý",
+            "paragraphs": [
+              "Đơn vị vận hành nền tảng OnDemand Monitor xử lý thông tin tài khoản, liên hệ, vị trí giám sát, giấy tờ được cung cấp, nội dung checklist, ảnh/video, kết quả đánh giá và dữ liệu giao dịch, hỗ trợ, nhật ký thao tác liên quan đến đơn hàng. Chỉ cung cấp thông tin cần thiết và bảo đảm quyền chia sẻ tài liệu, hình ảnh của người khác."
+            ]
+          },
+          {
+            "heading": "2. Mục đích xử lý",
+            "paragraphs": [
+              "Dữ liệu phục vụ tiếp nhận và xác minh yêu cầu, xác thực tài khoản, lập kế hoạch và thực hiện nhiệm vụ, kiểm tra chất lượng ảnh/video, nghiệm thu, bàn giao, thanh toán và giải quyết phản hồi, sự cố. Sự đồng ý này không bao gồm việc công khai hình ảnh hoặc sử dụng cho quảng cáo hay mục đích huấn luyện AI không liên quan đến việc cung cấp dịch vụ."
+            ]
+          },
+          {
+            "heading": "3. Quyền truy cập và nhà cung cấp kỹ thuật",
+            "paragraphs": [
+              "Khách hàng xem kết quả thuộc đơn của mình theo trạng thái công bố, thanh toán và thời hạn truy cập. Nhân sự được phân quyền xử lý theo công việc. Hệ thống sử dụng các dịch vụ lưu trữ, xác thực, xử lý ảnh/video và AI theo cấu hình triển khai để cung cấp dịch vụ; không coi tệp tải lên là tài liệu công khai."
+            ]
+          },
+          {
+            "heading": "4. Thời hạn ảnh/video kết quả: 30 ngày",
+            "paragraphs": [
+              "Thời hạn lưu ảnh/video kết quả là 30 ngày tính từ mốc bàn giao bản gốc đủ điều kiện được hệ thống ghi nhận cho đơn hàng, không tính từ ngày tạo đơn hoặc upload. Với đơn có nhiều nhiệm vụ, hệ thống chỉ thiết lập mốc khi các kết quả nhiệm vụ hiệu lực đã được nghiệm thu, được khách hàng chấp nhận và không còn yêu cầu làm lại đang mở, tại lần bàn giao bản gốc đủ điều kiện.",
+              "Mốc hết hạn được lưu chung cho đơn hàng và không tự gia hạn theo từng lần tải, từng nhiệm vụ hoặc từng lần gửi lại kết quả. Kiểm tra thời điểm hết hạn hiển thị trên đơn và tải bản sao cần thiết trước thời điểm đó."
+            ]
+          },
+          {
+            "heading": "5. Khi hết hạn và phạm vi xóa",
+            "paragraphs": [
+              "Sau mốc hết hạn, hệ thống chặn yêu cầu truy cập kết quả mới và đưa tệp gốc, ảnh thu nhỏ, bản xem trước của ảnh/video thuộc đơn vào quy trình xóa. Việc xóa vật lý được thực hiện theo đợt và có thể được thử lại khi kho lưu trữ gặp lỗi; không bảo đảm tất cả bản sao được xóa đúng giây hết hạn. Liên kết đã được cấp có thể còn hiệu lực đến khi liên kết hết hạn hoặc tệp được xóa.",
+              "Mốc 30 ngày này không áp dụng cho toàn bộ dữ liệu tài khoản, hồ sơ đơn, hợp đồng, giao dịch, yêu cầu hỗ trợ và lịch sử đồng ý. Những hồ sơ đó được lưu riêng phục vụ vận hành, đối chiếu, giải quyết yêu cầu và nghĩa vụ áp dụng. Bản sao đã tải về thiết bị của bạn do bạn quản lý."
+            ]
+          },
+          {
+            "heading": "6. Yêu cầu về dữ liệu",
+            "paragraphs": [
+              "Bạn có thể liên hệ qua Trung tâm hỗ trợ trong tài khoản hoặc đầu mối trong hợp đồng để yêu cầu xem, chỉnh sửa, hạn chế xử lý, xóa dữ liệu hoặc rút lại sự đồng ý. Đơn vị vận hành xác minh người yêu cầu, xem xét phạm vi xử lý và thông báo phương án; yêu cầu có thể ảnh hưởng đến việc tiếp tục cung cấp dịch vụ. Việc rút lại sự đồng ý không tự động xóa các hồ sơ cần được lưu theo nghĩa vụ áp dụng."
+            ]
+          },
+          {
+            "heading": "7. An toàn và nội dung được ghi nhận",
+            "paragraphs": [
+              "Hệ thống áp dụng phân quyền, xác thực và kiểm soát truy cập tệp theo luồng nghiệp vụ. Sử dụng tài khoản và liên kết tải xuống cẩn thận, không chia sẻ cho người không có quyền. Bản đồng ý lưu kèm đơn gồm phiên bản, ngôn ngữ, dấu thời gian, tài khoản và bản nội dung để đối chiếu."
+            ]
+          }
+        ]
+      }
+    },
+    "en": {
+      "terms": {
+        "title": "Terms of service",
+        "sections": [
+          {
+            "heading": "1. Service scope",
+            "paragraphs": [
+              "OnDemand Monitor supports drone monitoring requests, mission execution, acceptance and delivery. The order checklist, approved quotation and service contract define the agreed scope."
+            ]
+          },
+          {
+            "heading": "2. Accurate information and monitoring authority",
+            "paragraphs": [
+              "Provide accurate site, contact and monitoring-purpose information. Confirm your authority to request monitoring and provide required authorization or supporting documents. Do not request collection or disclose information beyond your authorization."
+            ]
+          },
+          {
+            "heading": "3. Quotation, contract and payment",
+            "paragraphs": [
+              "Creation-time prices are estimates. A manager reviews and prices additional requirements. Accept the quotation, upload the signed contract and obtain manager verification before paying the deposit under the system workflow. Accepting these terms does not sign or replace the service contract."
+            ]
+          },
+          {
+            "heading": "4. Execution and result review",
+            "paragraphs": [
+              "Missions follow confirmed plans, assignments, permits and operational conditions. Assigned staff review checklist evidence before publishing results. Review published results, submit feedback through the order workflow and meet payment conditions before original-file delivery."
+            ]
+          },
+          {
+            "heading": "5. Changes, cancellation and refunds",
+            "paragraphs": [
+              "Supplementation, repeat missions, contract changes and cancellation are handled according to the order state, confirmed agreement and responsibility assessment. Refund decisions are recorded and processed through the applicable workflow; cancellation is not automatically treated as non-refundable."
+            ]
+          },
+          {
+            "heading": "6. Result access and use",
+            "paragraphs": [
+              "Use results only within your confirmed authority and purpose. Download necessary copies while access remains available. The accompanying data policy describes result-media retention and the separate treatment of related records."
+            ]
+          },
+          {
+            "heading": "7. Acceptance and support",
+            "paragraphs": [
+              "Submission records your account, timestamp, language, policy version and the accepted document content. Contact the in-account Support Center or the contact named in the service contract. Later document changes do not replace the content recorded for this order."
+            ]
+          }
+        ]
+      },
+      "privacy": {
+        "title": "Data processing policy",
+        "sections": [
+          {
+            "heading": "1. Data categories",
+            "paragraphs": [
+              "The OnDemand Monitor operator processes account and contact details, monitoring locations, provided documents, checklist content, photos/videos, review outcomes, transactions, support information and order-related activity records. Provide only necessary information and ensure you are authorized to share other people’s documents or images."
+            ]
+          },
+          {
+            "heading": "2. Processing purposes",
+            "paragraphs": [
+              "Processing supports request verification, authentication, mission planning and execution, media quality checks, acceptance, delivery, payments, feedback and incident handling. This consent does not cover public disclosure, advertising or unrelated AI training."
+            ]
+          },
+          {
+            "heading": "3. Access and technical providers",
+            "paragraphs": [
+              "Customers access their own order results subject to publication, payment and access-expiry conditions. Assigned staff access data according to their responsibilities. Configured storage, authentication, media-processing and AI services support delivery of the service; uploaded files are not treated as public documents."
+            ]
+          },
+          {
+            "heading": "4. Result-media retention: 30 days",
+            "paragraphs": [
+              "Result photos/videos are retained for 30 days from the eligible original-file handover timestamp recorded for the order, not from creation or upload. For multiple missions, expiry is first established at an eligible original-file handover after all effective mission results are accepted and no active rework request remains.",
+              "Expiry is shared by the order. Subsequent downloads, individual missions and repeat deliveries do not automatically renew it. Check the expiry shown on your order and download necessary copies beforehand."
+            ]
+          },
+          {
+            "heading": "5. Expiry and deletion scope",
+            "paragraphs": [
+              "After expiry, new result-access requests are blocked and original photos/videos, thumbnails and previews enter the deletion workflow. Physical deletion runs in batches and retries storage failures; deletion of every copy at the exact expiry second is not guaranteed. Previously issued links may remain usable until the link expires or the object is deleted.",
+              "The 30-day media rule does not cover all account, order, contract, transaction, support or acceptance records. Those are retained separately for operations, reconciliation, request resolution and applicable obligations. You manage copies already downloaded to your devices."
+            ]
+          },
+          {
+            "heading": "6. Data requests",
+            "paragraphs": [
+              "Use the in-account Support Center or the contact in your contract to request access, correction, processing restriction, deletion or withdrawal of consent. The operator verifies the request and explains the available action; such requests may affect continued service. Withdrawal does not automatically delete records that must be retained under applicable obligations."
+            ]
+          },
+          {
+            "heading": "7. Security and acceptance records",
+            "paragraphs": [
+              "The system applies authentication, role-based access and file-access controls within the service workflow. Protect your account and download links from unauthorized sharing. The order keeps the accepted version, language, timestamp, account and document content for later reference."
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

@@ -121,6 +121,9 @@ public class OrderCreateRequest {
     @Schema(description = "Preferred time frame ID")
     String preferredTimeId;
 
+    java.time.LocalTime customTimeStart;
+    java.time.LocalTime customTimeEnd;
+
     @Size(max = 5, message = "At most 5 result formats")
     @Schema(description = "Result formats wanted; defaults to [PHOTO]", example = "[\"PHOTO\",\"PDF_REPORT\"]")
     List<@NotNull OrderResultFormat> resultFormats;

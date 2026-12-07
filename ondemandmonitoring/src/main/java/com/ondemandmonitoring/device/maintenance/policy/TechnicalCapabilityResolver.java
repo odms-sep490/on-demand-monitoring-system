@@ -1,23 +1,11 @@
 package com.ondemandmonitoring.device.maintenance.policy;
 
-import com.ondemandmonitoring.device.domain.Device;
-import com.ondemandmonitoring.device.domain.MaintenanceTicket;
-import com.ondemandmonitoring.device.maintenance.dto.MaintenanceWorkflowDtos.ActorSummary;
-import com.ondemandmonitoring.device.maintenance.dto.MaintenanceWorkflowDtos.QualifiedTechnicalOption;
-import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
-import com.ondemandmonitoring.mission.enums.MissionStaffRole;
 import com.ondemandmonitoring.mission.enums.MissionStatus;
 import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
 import com.ondemandmonitoring.role.enumeration.RoleCode;
-import com.ondemandmonitoring.stafflicense.domain.StaffLicense;
-import com.ondemandmonitoring.stafflicense.enumeration.LicenseStatus;
-import com.ondemandmonitoring.stafflicense.enumeration.LicenseType;
-import com.ondemandmonitoring.stafflicense.enumeration.VerificationStatus;
-import com.ondemandmonitoring.stafflicense.repository.StaffLicenseRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.repository.UserRepository;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -28,9 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Resolves real domain qualifications for maintenance actors without conflating
  * Technical capability with every generic STAFF account.
  *
- * Technical qualification in this system is determined by:
- * 1) Active STAFF user holding a non-expired, non-rejected StaffLicense of LicenseType.TECHNICAL; OR
- * 2) Active STAFF user currently assigned as MissionStaffRole.MAINTAINER on a mission.
+ * Active staff qualify through their office maintenance assignment.
  */
 @Service
 @RequiredArgsConstructor
@@ -45,7 +31,6 @@ public class TechnicalCapabilityResolver {
             MissionStatus.PENDING_REVIEW,
             MissionStatus.COMPLETED);
 
-    private final StaffLicenseRepository staffLicenseRepository;
     private final MissionDeviceAssignmentRepository deviceAssignmentRepository;
     private final MissionStaffAssignmentRepository staffAssignmentRepository;
     private final UserRepository userRepository;
@@ -57,27 +42,7 @@ public class TechnicalCapabilityResolver {
         if (user.getRole().getCode() != RoleCode.STAFF) {
             return false;
         }
-        return hasActiveTechnicalLicense(user.getId()) || hasActiveMaintainerAssignment(user.getId());
-    }
-
-    public boolean hasActiveTechnicalLicense(String userId) {
-        LocalDate today = LocalDate.now();
-        List<StaffLicense> licenses = staffLicenseRepository.findAllByUser_IdOrderByLicenseTypeAscIssuedDateDesc(userId);
-        return licenses.stream().anyMatch(license ->
-                license.getLicenseType() == LicenseType.TECHNICAL
-                        && license.getLicenseStatus() == LicenseStatus.ACTIVE
-                        && license.getVerificationStatus() != VerificationStatus.REJECTED
-                        && (license.getExpiryDate() == null || !license.getExpiryDate().isBefore(today)));
-    }
-
-    public boolean hasActiveMaintainerAssignment(String userId) {
-        return staffAssignmentRepository.findAll().stream()
-                .anyMatch(assignment -> Boolean.TRUE.equals(assignment.getIsCurrent())
-                        && assignment.getReleasedAt() == null
-                        && (assignment.getAssignedRole() == MissionStaffRole.TECHNICAL
-                                || assignment.getAssignedRole() == MissionStaffRole.MAINTAINER)
-                        && assignment.getStaff() != null
-                        && userId.equals(assignment.getStaff().getId()));
+        return user.isOfficeMaintenance();
     }
 
     public boolean isEligibleReceivingManager(User user) {
@@ -135,18 +100,12 @@ public class TechnicalCapabilityResolver {
         List<User> staffUsers = userRepository.findAllByRole_CodeAndIsActiveTrueOrderByFullNameAsc(RoleCode.STAFF);
         List<QualifiedTechnicalOption> options = new ArrayList<>();
         for (User user : staffUsers) {
-            if (hasActiveTechnicalLicense(user.getId())) {
+            if (user.isOfficeMaintenance()) {
                 options.add(new QualifiedTechnicalOption(
                         user.getId(),
                         user.getFullName(),
                         user.getEmail(),
-                        "TECHNICAL_LICENSE"));
-            } else if (hasActiveMaintainerAssignment(user.getId())) {
-                options.add(new QualifiedTechnicalOption(
-                        user.getId(),
-                        user.getFullName(),
-                        user.getEmail(),
-                        "MISSION_MAINTAINER"));
+                        "OFFICE_MAINTENANCE"));
             }
         }
         return options;

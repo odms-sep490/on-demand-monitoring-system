@@ -209,12 +209,21 @@ public class MissionService implements IMissionService {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
                         "The new Mission date must be within the new Order preferred dates");
             }
-            var preferredTime = preferredTimeRepository.findById(request.orderPreferredTimeId())
-                    .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                            "Preferred time slot not found"));
+            if ("CUSTOM".equals(request.orderPreferredTimeId())) {
+                if (order.getCustomTimeStart() == null || order.getCustomTimeEnd() == null) {
+                    throw new ApiException(ErrorCode.INVALID_REQUEST,
+                            "The Order does not have a custom preferred time slot");
+                }
+            } else {
+                var preferredTime = preferredTimeRepository.findById(request.orderPreferredTimeId())
+                        .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
+                                "Preferred time slot not found"));
+                order.setPreferredTime(preferredTime);
+                order.setCustomTimeStart(null);
+                order.setCustomTimeEnd(null);
+            }
             order.setPreferredDateFrom(request.orderPreferredDateFrom());
             order.setPreferredDateTo(request.orderPreferredDateTo());
-            order.setPreferredTime(preferredTime);
         }
 
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());
@@ -995,8 +1004,8 @@ public class MissionService implements IMissionService {
             }
 
             if (order.getPreferredTime() != null) {
-                LocalTime prefStartTime = order.getPreferredTime().getStartTime();
-                LocalTime prefEndTime = order.getPreferredTime().getEndTime();
+                LocalTime prefStartTime = order.getPreferredTimeStart();
+                LocalTime prefEndTime = order.getPreferredTimeEnd();
                 if (prefStartTime != null && prefEndTime != null) {
                     Instant customerSlotStart = startDate.atTime(prefStartTime).atZone(businessZone).toInstant();
                     Instant customerSlotEnd = startDate.atTime(prefEndTime).atZone(businessZone).toInstant();

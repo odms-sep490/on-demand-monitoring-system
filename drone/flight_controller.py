@@ -256,7 +256,6 @@ GPS_ROUTE_EXPECTED_SPEED_M_S = float(os.getenv("GPS_ROUTE_EXPECTED_SPEED_M_S", "
 # 80 m/s climb, 220 m/s^2 accel) made PX4 "teleport" on takeoff and jerk between setpoints.
 # These caps are applied to PX4 itself, so every command (takeoff, manual, GPS route) flies
 # like a real quadcopter: gentle takeoff, smooth acceleration, steady cruise.
-REAL_TAKEOFF_SPEED_M_S = float(os.getenv("REAL_TAKEOFF_SPEED_M_S", "2.0"))
 REAL_CLIMB_SPEED_M_S = float(os.getenv("REAL_CLIMB_SPEED_M_S", "2.5"))
 REAL_DESCENT_SPEED_M_S = float(os.getenv("REAL_DESCENT_SPEED_M_S", "1.5"))
 DEMO_LAND_SPEED_M_S = float(os.getenv("DEMO_LAND_SPEED_M_S", "3.0"))
@@ -1082,6 +1081,8 @@ async def configure_px4_speed_limits(
     horizontal = MOVE_SPEED_M_S if horizontal_speed_m_s is None else horizontal_speed_m_s
     vertical = VERTICAL_SPEED_M_S if vertical_speed_m_s is None else vertical_speed_m_s
     limit = max(PX4_SPEED_LIMIT_M_S, horizontal, vertical)
+    # Leave the initial takeoff speed to PX4. These limits tune the
+    # subsequent flight and may be reapplied while the simulator is running.
     if REALISTIC_FLIGHT:
         xy = min(horizontal, REAL_MAX_XY_SPEED_M_S)
         params = {
@@ -1090,7 +1091,6 @@ async def configure_px4_speed_limits(
             "MPC_XY_VEL_ALL": xy,
             "MPC_Z_VEL_MAX_UP": min(vertical, REAL_CLIMB_SPEED_M_S),
             "MPC_Z_VEL_MAX_DN": min(vertical, REAL_DESCENT_SPEED_M_S),
-            "MPC_TKO_SPEED": REAL_TAKEOFF_SPEED_M_S,
             "MPC_ACC_HOR_MAX": REAL_ACC_HOR_M_S2,
             "MPC_ACC_HOR": REAL_ACC_HOR_M_S2,
             "MPC_ACC_UP_MAX": REAL_ACC_VERT_M_S2,
@@ -1103,7 +1103,6 @@ async def configure_px4_speed_limits(
             "MPC_XY_VEL_ALL": horizontal,
             "MPC_Z_VEL_MAX_UP": vertical,
             "MPC_Z_VEL_MAX_DN": vertical,
-            "MPC_TKO_SPEED": vertical,
             "MPC_ACC_HOR_MAX": limit,
             "MPC_ACC_UP_MAX": limit,
             "MPC_ACC_DOWN_MAX": limit,
@@ -1874,35 +1873,6 @@ class FlightControlApi:
                     payload = {}
 
                 command = str(payload.get("command", "")).strip().lower()
-                if command == "weather_set":
-                    requested_preset = str(payload.get("preset", "")).strip().upper()
-                    requested_key = str(payload.get("weatherKey", "")).strip().lower()
-                    weather_key = requested_key or next(
-                        (
-                            key
-                            for key, preset_name in WEATHER_KEY_PRESETS.items()
-                            if preset_name == requested_preset
-                        ),
-                        "",
-                    )
-                    if weather_key not in WEATHER_KEY_PRESETS:
-                        self._write_json(400, {"ok": False, "error": "unknown weather preset"})
-                        return
-                    ok = apply_weather_key(weather_key)
-                    status = build_weather_preflight_status()
-                    self._write_json(
-                        202,
-                        {
-                            "ok": ok,
-                            "command": command,
-                            "weather": status,
-                            "message": "Weather preset stored"
-                            if ok
-                            else "Weather preset stored, but Gazebo visual update failed",
-                        },
-                    )
-                    return
-
                 if command in {"photo", "video_toggle"} and (
                     owner.media_library is None or not owner.media_library.mission_id
                 ):
@@ -4674,10 +4644,6 @@ async def main() -> None:
                 and motion_owner != MotionOwner.RETURNING
         ):
             force_manual_control()
-
-        if key in WEATHER_KEY_PRESETS:
-            await asyncio.to_thread(apply_weather_key, key)
-            continue
 
         if key in {"w", "a", "s", "d", "f", "v", "q", "e", "k", "h", "l"} and auto_plan_active:
             stop_auto_plan("manual override")

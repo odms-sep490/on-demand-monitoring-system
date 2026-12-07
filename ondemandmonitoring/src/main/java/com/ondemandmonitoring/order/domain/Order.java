@@ -146,6 +146,30 @@ public class Order extends BaseEntity {
     @JoinColumn(name = "preferred_time_id", nullable = false)
     private PreferredTime preferredTime;
 
+    @Column(name = "custom_time_start")
+    private java.time.LocalTime customTimeStart;
+
+    @Column(name = "custom_time_end")
+    private java.time.LocalTime customTimeEnd;
+
+    public java.time.LocalTime getPreferredTimeStart() {
+        return customTimeStart != null ? customTimeStart : preferredTime == null ? null : preferredTime.getStartTime();
+    }
+
+    public java.time.LocalTime getPreferredTimeEnd() {
+        return customTimeEnd != null ? customTimeEnd : preferredTime == null ? null : preferredTime.getEndTime();
+    }
+
+    public String getPreferredTimeId() {
+        if (customTimeStart != null && customTimeEnd != null) return "CUSTOM";
+        return preferredTime == null ? null : preferredTime.getId();
+    }
+
+    public String getPreferredTimeName() {
+        if (customTimeStart != null && customTimeEnd != null) return customTimeStart + " – " + customTimeEnd;
+        return preferredTime == null ? null : preferredTime.getName();
+    }
+
     /** Requested result formats (photo, video, PDF report, orthomosaic, 3D model). */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "result_formats", columnDefinition = "jsonb")

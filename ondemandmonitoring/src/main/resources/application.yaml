@@ -81,7 +81,6 @@ app:
     retention-days: ${APP_STORAGE_CLEANUP_RETENTION_DAYS:30}
   seed:
     demo-drones: ${APP_SEED_DEMO_DRONES:false}
-    staff-licenses: ${APP_SEED_STAFF_LICENSES:true}
   refund:
     receipt-max-image-bytes: ${APP_REFUND_RECEIPT_MAX_IMAGE_BYTES:5242880}
   media:

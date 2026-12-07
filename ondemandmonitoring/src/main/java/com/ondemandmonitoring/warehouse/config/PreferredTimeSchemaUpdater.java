@@ -32,6 +32,10 @@ public class PreferredTimeSchemaUpdater implements ApplicationRunner, Ordered {
                 .map(code -> "'" + code.name() + "'")
                 .collect(Collectors.joining(", "));
         var jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS office_maintenance boolean NOT NULL DEFAULT false");
+        jdbc.execute("ALTER TABLE IF EXISTS orders "
+                + "ADD COLUMN IF NOT EXISTS custom_time_start time, "
+                + "ADD COLUMN IF NOT EXISTS custom_time_end time");
         new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(status ->
                 jdbc.execute("ALTER TABLE preferred_times DROP CONSTRAINT IF EXISTS preferred_times_code_check, "
                         + "ADD CONSTRAINT preferred_times_code_check CHECK (code IN (" + values + "))"));

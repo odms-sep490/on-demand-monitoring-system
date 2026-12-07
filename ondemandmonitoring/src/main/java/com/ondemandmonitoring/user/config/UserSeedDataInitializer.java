@@ -128,14 +128,6 @@ public class UserSeedDataInitializer implements ApplicationRunner {
                     "c9aa556c-e001-70e7-340a-df3b92f2a208"
             ),
             new SeedUser(
-                    "00000000-0000-0000-0000-000000000004",
-                    "Seed Staff Technician",
-                    RoleCode.STAFF,
-                    "seed.system.operator@odms.local",
-                    "20000000-0000-0000-0000-000000000004",
-                    "792ab50c-9061-7069-6f70-b6729473926c"
-            ),
-            new SeedUser(
                     "00000000-0000-0000-0000-000000000005",
                     "Seed Admin",
                     RoleCode.ADMIN,
@@ -153,6 +145,8 @@ public class UserSeedDataInitializer implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        jdbcTemplate.update("UPDATE users SET is_active = false WHERE id = ? AND email = ?",
+                "00000000-0000-0000-0000-000000000004", "seed.system.operator@odms.local");
         for (SeedUser seed : SEED_USERS) {
             Role role = roleRepository.findByCode(seed.role())
                     .orElseThrow(() ->
@@ -178,7 +172,6 @@ public class UserSeedDataInitializer implements ApplicationRunner {
             case "seed.drone.operator.2@odms.local" -> "0901000002";
             case "seed.drone.operator.3@odms.local" -> "0901000003";
             case "seed.drone.operator.4@odms.local" -> "0901000004";
-            case "seed.system.operator@odms.local" -> "0901000005";
             default -> null;
         };
         if (phoneNumber == null) {

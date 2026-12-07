@@ -6,7 +6,6 @@ param(
     [switch]$NoTelemetry,
     [switch]$WithCamera,
     [switch]$WithSensors,
-    [switch]$WithWeather,
     [ValidateRange(0.1, 180.0)]
     [double]$YawStepDeg = 5.0,
     [double]$HomeLatitude = 10.7769,
@@ -34,8 +33,8 @@ if ($hasHomeLatitude -and (
 if ([double]::IsNaN($HomeAltitude) -or [double]::IsInfinity($HomeAltitude)) {
     throw "HomeAltitude must be a finite number of metres above sea level."
 }
-if ($SimWorld -eq "light" -and ($WithCamera -or $WithSensors -or $WithWeather)) {
-    throw "Light mode has no camera, LiDAR, or weather world. Use compact mode for those sensors."
+if ($SimWorld -eq "light" -and ($WithCamera -or $WithSensors)) {
+    throw "Light mode has no camera or sensor world. Use compact mode for those sensors."
 }
 
 function ConvertTo-WslPath([string]$WindowsPath) {
@@ -198,7 +197,7 @@ $forest3DPathWsl = if ($forest3DPath) { ConvertTo-WslPath $forest3DPath } else {
 $scriptRoot = "$repoRootWsl/scripts"
 $simArg = $SimWorld
 $webOnly = "1"
-$baseWslEnv = "PROJECT_PATH='$repoRootWsl' CONTROL_YAW_STEP_DEG='$YawStepDeg' FAST_DEMO_MODE='1' FAST_DEMO_LIDAR_ENABLED='1' GPS_TARGET_REAL_FLIGHT='1' CONTROL_MOVE_SPEED_M_S='220' CONTROL_VERTICAL_SPEED_M_S='80' PX4_SPEED_LIMIT_M_S='220' GPS_ROUTE_EXPECTED_SPEED_M_S='220'"
+$baseWslEnv = "PROJECT_PATH='$repoRootWsl' CONTROL_YAW_STEP_DEG='$YawStepDeg' FAST_DEMO_MODE='1' FAST_DEMO_LIDAR_ENABLED='0' GPS_TARGET_REAL_FLIGHT='1' CONTROL_MOVE_SPEED_M_S='220' CONTROL_VERTICAL_SPEED_M_S='80' PX4_SPEED_LIMIT_M_S='220' GPS_ROUTE_EXPECTED_SPEED_M_S='220'"
 if ($SimWorld -eq "compact") { $baseWslEnv += " ODMS_COMPACT_DEMO_PROFILE='1'" }
 if ($forest3DPathWsl) { $baseWslEnv += " FOREST3D_PATH='$forest3DPathWsl'" }
 if ($hasHomeLatitude -or (-not $PSBoundParameters.ContainsKey("HomeLatitude") -and -not $PSBoundParameters.ContainsKey("HomeLongitude"))) {
@@ -243,9 +242,6 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
         )
     }
     & wt.exe @wtArgs
-    if ($WithWeather) {
-        Start-WslWindow -Title "WEATHER - Controls" -Command "$baseWslEnv SIM_WORLD=${simArg} exec ${scriptRoot}/wsl-weather-control.sh"
-    }
     exit 0
 }
 
@@ -263,7 +259,4 @@ if ($WithCamera) {
 }
 if ($WithSensors) {
     Start-Process wsl.exe -ArgumentList "-d", $ubuntuDistro, "--", "bash", "-lc", "$baseWslEnv SIM_WORLD=${simArg} exec ${scriptRoot}/wsl-sensor-monitor.sh"
-}
-if ($WithWeather) {
-    Start-WslWindow -Title "WEATHER - Controls" -Command "$baseWslEnv SIM_WORLD=${simArg} exec ${scriptRoot}/wsl-weather-control.sh"
 }

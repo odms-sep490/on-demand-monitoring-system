@@ -54,7 +54,6 @@ public class AuditInvocationSnapshot {
             "com.ondemandmonitoring.order.service",
             "com.ondemandmonitoring.pricing.service",
             "com.ondemandmonitoring.service.service",
-            "com.ondemandmonitoring.stafflicense.service",
             "com.ondemandmonitoring.user.service");
     private static final List<String> MUTATION_PREFIXES = List.of(
             "create", "add", "register", "clone", "fork", "update", "edit", "save", "upsert",

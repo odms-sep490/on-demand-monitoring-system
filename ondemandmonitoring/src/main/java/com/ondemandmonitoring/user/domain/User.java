@@ -42,6 +42,9 @@ public class User extends BaseEntity {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "office_maintenance")
+    private boolean officeMaintenance;
+
     @Column(name = "last_login_at")
     private OffsetDateTime lastLoginAt;
 }

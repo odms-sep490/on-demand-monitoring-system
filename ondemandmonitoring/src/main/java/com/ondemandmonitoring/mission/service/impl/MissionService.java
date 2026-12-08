@@ -95,6 +95,10 @@ import com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class MissionService implements IMissionService {
+    @org.springframework.beans.factory.annotation.Autowired
+    @lombok.experimental.NonFinal
+    private com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService batteryCheckSettings;
+
 
     // Each operational step has a distinct actor and no role fallback. TECHNICAL is not flight crew:
     // technicians claim maintenance tickets from the shared queue instead of being assigned to missions.
@@ -2309,6 +2313,17 @@ public class MissionService implements IMissionService {
         if (results == null || !results.keySet().equals(required)
                 || results.values().stream().anyMatch(value -> value == null)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "All nine inspection items must have a result");
+        }
+        int landingMinimum = batteryCheckSettings == null ? 0 : batteryCheckSettings.current().getPostflightPercent();
+        if (landingMinimum > 0 && results.containsKey("e1")) {
+            Double landingBattery = telemetrySnapshot == null ? null : telemetrySnapshot.getBatteryPercent();
+            if (landingBattery == null) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "Landing battery percentage is required");
+            }
+            if (landingBattery < landingMinimum && results.get("e1") != InspectionResult.FAIL) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST,
+                        "Landing battery is below " + landingMinimum + "% and must be marked as failed");
+            }
         }
         boolean faultDetected = results.containsValue(InspectionResult.FAIL);
         DeviceStatus expected = faultDetected ? DeviceStatus.MAINTENANCE : DeviceStatus.AVAILABLE;

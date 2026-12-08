@@ -57,8 +57,7 @@ public class OrderReadinessService implements IOrderReadinessService {
         if (code.getType() != ReviewCriterionType.MANUAL) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Criterion is computed by the system: " + code);
         }
-        if (request.result() == CriterionResult.PENDING
-                || (request.result() == CriterionResult.WARN && code != ReviewCriterionCode.RISK_LEVEL)) {
+        if (request.result() != CriterionResult.PASS && request.result() != CriterionResult.FAIL) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Choose PASS or FAIL");
         }
         String note = trimToNull(request.note());

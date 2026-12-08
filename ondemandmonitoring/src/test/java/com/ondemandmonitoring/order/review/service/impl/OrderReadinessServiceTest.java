@@ -144,11 +144,12 @@ class OrderReadinessServiceTest {
     }
 
     @Test
-    void operationalRiskAcceptsTheMiddleLevel() {
-        var result = service.answer("o1", ReviewCriterionCode.RISK_LEVEL,
-                new ManualCriterionRequest(CriterionResult.WARN, null));
-
-        assertThat(find(result, ReviewCriterionCode.RISK_LEVEL).result()).isEqualTo(CriterionResult.WARN);
+    void operationalRiskCriterionIsNoLongerPartOfReview() {
+        assertThat(service.evaluate("o1").criteria()).noneMatch(
+                criterion -> criterion.code().equals(ReviewCriterionCode.RISK_LEVEL.name()));
+        assertThatThrownBy(() -> service.answer("o1", ReviewCriterionCode.RISK_LEVEL,
+                new ManualCriterionRequest(CriterionResult.PASS, null)))
+                .isInstanceOf(ApiException.class);
     }
 
     @Test
@@ -219,9 +220,6 @@ class OrderReadinessServiceTest {
         }
     }
 
-    private static OrderReadinessResponse.Criterion find(OrderReadinessResponse response, ReviewCriterionCode code) {
-        return response.criteria().stream().filter(c -> c.code().equals(code.name())).findFirst().orElseThrow();
-    }
 
     private static OrderChecklistItem item(ChecklistReviewStatus status) {
         OrderChecklistItem item = new OrderChecklistItem();

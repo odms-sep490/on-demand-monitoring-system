@@ -30,6 +30,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -66,6 +67,20 @@ class SecurityAuthorizationTest {
                         .with(csrf())
                         .contentType("application/json")
                         .content(requestBody()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void simulationMapAndMetadataArePublicButOtherResourcesStayProtected() throws Exception {
+        mvc.perform(get("/simulation-viewer/simulation-map.json"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/simulation-viewer/simulation_map_top.png"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/simulation-viewer/index.html"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/orders/mine"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/simulation-viewer/simulation-map.json"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -127,7 +142,13 @@ class SecurityAuthorizationTest {
 
     @Configuration
     @EnableWebMvc
-    static class TestBeans {
+    static class TestBeans implements org.springframework.web.servlet.config.annotation.WebMvcConfigurer {
+        @Override
+        public void addResourceHandlers(org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry registry) {
+            registry.addResourceHandler("/simulation-viewer/**")
+                    .addResourceLocations("classpath:/static/simulation-viewer/");
+        }
+
         @Bean
         IAdminAccountService adminAccountService() {
             return mock(IAdminAccountService.class);

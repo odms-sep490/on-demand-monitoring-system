@@ -20,6 +20,24 @@ def vertical_velocity_down(
     return -math.copysign(speed, altitude_error_m)
 
 
+def waypoint_velocity(dx: float, dy: float, east_velocity: float, north_velocity: float,
+                      max_speed: float, deceleration: float, gain: float,
+                      response_s: float = 1.5) -> tuple[float, float]:
+    """Lead the measured vehicle momentum so braking starts before the corner.
+
+    PX4 does not instantly track a velocity setpoint. Closing only the position
+    error brakes too late; projecting measured velocity also damps lateral drift.
+    Returns NED north/east velocity setpoints.
+    """
+    ex = dx - east_velocity * response_s
+    ny = dy - north_velocity * response_s
+    distance = math.hypot(ex, ny)
+    if distance < 0.01:
+        return 0.0, 0.0
+    speed = approach_speed(distance, max_speed, deceleration, gain)
+    return ny / distance * speed, ex / distance * speed
+
+
 def yaw_error_deg(current_deg: float, target_deg: float) -> float:
     return (target_deg - current_deg + 180.0) % 360.0 - 180.0
 

@@ -73,6 +73,7 @@ public class OrderService implements IOrderService {
     OrderReviewRecordInitializer reviewRecords;
     QuoteRepository quoteRepository;
     InvoiceRepository invoiceRepository;
+    com.ondemandmonitoring.order.policy.OrderPolicyService orderPolicies;
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
@@ -335,6 +336,7 @@ public class OrderService implements IOrderService {
             throw new OrderFieldValidationException("termsAccepted",
                     "Terms and data-security commitment must be accepted");
         }
+        var acceptance = orderPolicies.accept(request.getPolicyConsent(), customer.getId());
         if (!Boolean.TRUE.equals(request.getMonitoringAuthorizationConfirmed())) {
             throw new OrderFieldValidationException("monitoringAuthorizationConfirmed",
                     "Monitoring authorization must be confirmed");
@@ -431,7 +433,8 @@ public class OrderService implements IOrderService {
         }
         order.setFlightPurpose(validateFlightPurpose(order.getFlightPurpose()));
         order.setDataRetentionDays(retentionDays);
-        order.setTermsAcceptedAt(java.time.Instant.now());
+        order.setPolicyAcceptance(acceptance);
+        order.setTermsAcceptedAt(acceptance.getAcceptedAt());
         order.setOrderCode(generateUniqueOrderCode());
         order.setReviewBy(null);
         order.setReviewAt(null);
@@ -476,7 +479,7 @@ public class OrderService implements IOrderService {
                 String message=exception.getMessage();
                 String code=exception.getErrorCode().name();
                 String field=exception instanceof OrderFieldValidationException fieldError?fieldError.field:
-                    code.startsWith("ORDER_CHECKLIST")?"checklistItems":code.startsWith("SERVICE_")?"serviceId":code.startsWith("DELIVERABLE")?"deliverables":validationField;
+                    code.equals("ORDER_POLICY_CHANGED")?"termsAccepted":code.startsWith("ORDER_CHECKLIST")?"checklistItems":code.startsWith("SERVICE_")?"serviceId":code.startsWith("DELIVERABLE")?"deliverables":validationField;
                 for(String candidate:List.of("preferredDateFrom","preferredDateTo","permitNumber","permitExpiresOn","permitDocuments"))
                     if(message!=null && message.contains(candidate)){field=candidate;break;}
                 errors.put(field, message);

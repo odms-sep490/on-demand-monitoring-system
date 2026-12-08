@@ -309,6 +309,10 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                         ErrorCode.RESOURCE_NOT_FOUND,
                         "Unknown check type: " + type));
 
+        // Checked while holding the Mission/run locks, including concurrent tabs.
+        if (Boolean.TRUE.equals(request.getOnlyIfPending()) && item.getStatus() != PreDeviceItemStatus.PENDING) {
+            return PersistedPreDeviceCheckResponse.from(run);
+        }
         if (isTerminal(item.getStatus()) && !isTerminal(request.getStatus())) {
             return PersistedPreDeviceCheckResponse.from(run);
         }

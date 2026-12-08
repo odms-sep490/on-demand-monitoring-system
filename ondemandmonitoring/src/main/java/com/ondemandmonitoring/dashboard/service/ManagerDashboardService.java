@@ -43,7 +43,6 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -65,7 +64,7 @@ public class ManagerDashboardService {
             MissionStatus.PENDING_REVIEW);
     private static final Collection<MissionStatus> MISSION_ISSUES = EnumSet.of(MissionStatus.FAILED);
     private static final Collection<MissionStatus> RESOURCE_PENDING = EnumSet.of(
-            MissionStatus.PLANNING, MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY);
+            MissionStatus.PENDING_CONFIRMATION, MissionStatus.READY);
     private static final Collection<MissionStatus> RECENT_ACTIVITY_MISSIONS = EnumSet.allOf(MissionStatus.class);
 
     private final OrderRepository orders;
@@ -81,12 +80,12 @@ public class ManagerDashboardService {
     private final AuthenticatedUserResolver currentUser;
     private final Clock clock = Clock.system(BUSINESS_ZONE);
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public ManagerDashboardResponse getDashboard() {
         return getDashboard("30D", null, null);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public ManagerDashboardResponse getDashboard(String range, LocalDate requestedFrom, LocalDate requestedTo) {
         // Resolving the authenticated account here keeps dashboard authority server-side.
         currentUser.getCurrentUser();
@@ -98,8 +97,8 @@ public class ManagerDashboardService {
                 + orders.countByOrderStatus(OrderStatus.UNDER_REVIEW);
         long pendingPricing = checklistItems.countByPricingStatusAndSourceTypeIn(
                 ChecklistPricingStatus.NEEDS_MANAGER_REVIEW, CUSTOMER_ADDED);
-        long waitingCustomer = quotes.countByStatus(QuoteStatus.APPROVED);
-        long waitingDeposit = invoices.countWaitingDeposit(List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID));
+        long waitingCustomer = quotes.countCurrentDashboardQuotes(QuoteStatus.APPROVED, Instant.now(clock));
+        long waitingDeposit = invoices.countWaitingDeposit(List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID), Instant.now(clock));
         long activeMissionCount = missions.countByStatusIn(ACTIVE_MISSIONS);
         long missionIssues = missions.countByStatusIn(MISSION_ISSUES);
         long blockedPricing = checklistItems.countByPricingStatus(ChecklistPricingStatus.BLOCKED_BY_POLICY);
@@ -121,13 +120,13 @@ public class ManagerDashboardService {
                                 QuoteStatus.ACCEPTED_BY_CUSTOMER)),
                 waitingCustomer,
                 waitingDeposit,
-                payments.countByPaymentTypeAndStatus(PaymentType.DEPOSIT, PaymentStatus.SUCCESS));
+                invoices.countOrdersWithDepositPaid());
 
         Instant startOfToday = LocalDate.now(clock).atStartOfDay(BUSINESS_ZONE).toInstant();
         var missionOverview = new ManagerDashboardResponse.MissionOverview(
                 missions.countByStatus(MissionStatus.READY),
                 deviceAssignments.countCurrentMainMissionsByStatus(MissionDeviceAssignmentStatus.READY_TO_FLY),
-                missions.countByStatus(MissionStatus.IN_PROGRESS),
+                deviceAssignments.countCurrentMainMissionsByStatus(MissionDeviceAssignmentStatus.IN_PROGRESS),
                 deviceAssignments.countCurrentMainMissionsByStatus(MissionDeviceAssignmentStatus.RETURNING),
                 missions.countByStatusAndCompletedAtGreaterThanEqual(MissionStatus.COMPLETED, startOfToday),
                 missionIssues + resourceIssues);
@@ -141,7 +140,8 @@ public class ManagerDashboardService {
                 analytics.missionTrend(periodFrom, periodTo, selected.bucket()),
                 actionItems(), recentOrders(periodFrom, periodTo), pipeline, missionOverview,
                 activeMissions(), recentActivities(periodFrom, periodTo), Instant.now(clock),
-                analytics.finance(periodFrom, periodTo, selected.bucket()));
+                analytics.finance(periodFrom, periodTo, "day"),
+                analytics.orderTrend(periodFrom, periodTo, selected.bucket()));
     }
 
     private DashboardPeriod resolvePeriod(String range, LocalDate requestedFrom, LocalDate requestedTo) {
@@ -191,7 +191,7 @@ public class ManagerDashboardService {
                         List.of(QuoteStatus.DRAFT, QuoteStatus.PENDING_REVIEW, QuoteStatus.APPROVED,
                                 QuoteStatus.ACCEPTED_BY_CUSTOMER), PageRequest.of(0, PREVIEW_LIMIT))
                 .forEach(order -> result.add(quoteReadyOrderAction(order)));
-        quotes.findByStatusInOrderByUpdatedAtDesc(List.of(QuoteStatus.DRAFT), PageRequest.of(0, PREVIEW_LIMIT))
+        quotes.findCurrentDashboardQuotes(QuoteStatus.DRAFT, Instant.now(clock), PageRequest.of(0, PREVIEW_LIMIT))
                 .forEach(quote -> result.add(quoteAction(quote)));
         invoices.findContractsAwaitingConfirmation(PageRequest.of(0, PREVIEW_LIMIT)).forEach(invoice -> {
             Order order = invoice.getOrder();
@@ -215,7 +215,7 @@ public class ManagerDashboardService {
                             planning ? "Nhiệm vụ cần hoàn tất kế hoạch" : "Kết quả nhiệm vụ chờ duyệt", mission.getMissionCode(), mission.getStatus().name(), null,
                             mission.getUpdatedAt(), "VIEW_MISSION"));
                 });
-        var seen = new HashSet<List<String>>();
+        var seen = new java.util.HashSet<List<String>>();
         return result.stream()
                 .sorted(Comparator.comparingInt((ManagerDashboardResponse.ActionItem item) -> priority(item.priority()))
                         .thenComparing(ManagerDashboardResponse.ActionItem::createdAt,
@@ -231,6 +231,14 @@ public class ManagerDashboardService {
     private ManagerDashboardResponse.ActionItem checklistAction(OrderChecklistItem item, String priority) {
         Order order = item.getOrder();
         boolean blocked = item.getPricingStatus() == ChecklistPricingStatus.BLOCKED_BY_POLICY;
+        // Pricing is part of the pending order review, not a second task for the same order.
+        if (order.getOrderStatus() == OrderStatus.PENDING || order.getOrderStatus() == OrderStatus.UNDER_REVIEW) {
+            return new ManagerDashboardResponse.ActionItem("order-" + order.getId(), "ORDER_PENDING", priority,
+                    order.getId(), order.getOrderCode(), null, null, "Duyệt đơn và giá bổ sung",
+                    blocked ? "Có hạng mục bị chặn định giá. Kiểm tra trong hồ sơ đơn hàng."
+                            : "Kiểm tra yêu cầu và duyệt giá hạng mục bổ sung trong cùng hồ sơ đơn hàng.",
+                    order.getOrderStatus().name(), null, order.getCreatedAt(), "VIEW_ORDER");
+        }
         return new ManagerDashboardResponse.ActionItem("checklist-" + item.getId(),
                 blocked ? "PRICING_BLOCKED" : "ADDITIONAL_CHECKLIST_PRICING", priority,
                 order.getId(), order.getOrderCode(), null, item.getId(),
@@ -300,13 +308,15 @@ public class ManagerDashboardService {
         if (ids.isEmpty()) return List.of();
         Map<String, MissionStaffAssignment> operators = new HashMap<>();
         for (MissionStaffAssignment assignment : staffAssignments.findAllByMissionIdInAndIsCurrentTrue(ids)) {
-            if (assignment.getAssignedRole() == MissionStaffRole.OPERATOR || assignment.getAssignedRole() == MissionStaffRole.PILOT) {
+            if (assignment.getReleasedAt() == null && assignment.getAssignedRole() == MissionStaffRole.PILOT) {
                 operators.putIfAbsent(assignment.getMission().getId(), assignment);
             }
         }
         Map<String, MissionDeviceAssignment> devices = new HashMap<>();
         for (MissionDeviceAssignment assignment : deviceAssignments.findAllByMissionIdInAndIsCurrentTrue(ids)) {
-            devices.putIfAbsent(assignment.getMission().getId(), assignment);
+            if (assignment.getReleasedAt() == null && assignment.getDeviceRole() == com.ondemandmonitoring.mission.enums.DeviceRole.MAIN) {
+                devices.putIfAbsent(assignment.getMission().getId(), assignment);
+            }
         }
         return active.stream().map(mission -> {
             MissionStaffAssignment operator = operators.get(mission.getId());
@@ -316,7 +326,8 @@ public class ManagerDashboardService {
                     mission.getOrder().getId(), mission.getOrder().getOrderCode(),
                     operator == null ? null : operator.getStaff().getFullName(),
                     device == null ? null : displayDevice(device), mission.getStatus().name(),
-                    mission.getScheduledStartAt(), needsAttention);
+                    mission.getScheduledStartAt(), needsAttention,
+                    device == null || device.getStatus() == null ? null : device.getStatus().name());
         }).toList();
     }
 
@@ -327,13 +338,13 @@ public class ManagerDashboardService {
 
     private List<ManagerDashboardResponse.Activity> recentActivities(Instant from, Instant to) {
         List<ManagerDashboardResponse.Activity> result = new ArrayList<>();
-        for (ChecklistPricingAudit audit : pricingAudits.findAllByOrderByReviewedAtDesc(PageRequest.of(0, 5))) {
+        for (ChecklistPricingAudit audit : pricingAudits.findByReviewedAtGreaterThanEqualAndReviewedAtLessThanOrderByReviewedAtDesc(from, to, PageRequest.of(0, PREVIEW_LIMIT))) {
             Order order = audit.getOrderChecklistItem().getOrder();
             result.add(new ManagerDashboardResponse.Activity("pricing-" + audit.getId(), "PRICING_REVIEW",
                     order.getId(), order.getOrderCode(), null,
                     "Đã duyệt giá dịch vụ bổ sung cho " + order.getOrderCode(), audit.getReviewedAt()));
         }
-        for (Payment payment : payments.findByStatusOrderByPaidAtDesc(PaymentStatus.SUCCESS, PageRequest.of(0, 5))) {
+        for (Payment payment : payments.findByStatusAndPaidAtGreaterThanEqualAndPaidAtLessThanOrderByPaidAtDesc(PaymentStatus.SUCCESS, from, to, PageRequest.of(0, PREVIEW_LIMIT))) {
             Order order = payment.getInvoice().getOrder();
             result.add(new ManagerDashboardResponse.Activity("payment-" + payment.getId(), "PAYMENT_SUCCESS",
                     order.getId(), order.getOrderCode(), null,
@@ -341,8 +352,8 @@ public class ManagerDashboardService {
                             + " cho " + order.getOrderCode() + " đã thành công",
                     payment.getPaidAt() == null ? payment.getUpdatedAt() : payment.getPaidAt()));
         }
-        for (Quote quote : quotes.findByStatusInOrderByUpdatedAtDesc(
-                List.of(QuoteStatus.APPROVED, QuoteStatus.ACCEPTED_BY_CUSTOMER), PageRequest.of(0, 5))) {
+        for (Quote quote : quotes.findByStatusInAndUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
+                List.of(QuoteStatus.APPROVED, QuoteStatus.ACCEPTED_BY_CUSTOMER), from, to, PageRequest.of(0, PREVIEW_LIMIT))) {
             Order order = quote.getOrder();
             String description = quote.getStatus() == QuoteStatus.ACCEPTED_BY_CUSTOMER
                     ? "Khách hàng đã xác nhận báo giá " + order.getOrderCode()
@@ -350,8 +361,8 @@ public class ManagerDashboardService {
             result.add(new ManagerDashboardResponse.Activity("quote-" + quote.getId(), "QUOTE", order.getId(),
                     order.getOrderCode(), null, description, quote.getUpdatedAt()));
         }
-        for (Mission mission : missions.findByStatusInOrderByUpdatedAtDesc(
-                RECENT_ACTIVITY_MISSIONS, PageRequest.of(0, 5))) {
+        for (Mission mission : missions.findByStatusInAndUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
+                RECENT_ACTIVITY_MISSIONS, from, to, PageRequest.of(0, PREVIEW_LIMIT))) {
             Order order = mission.getOrder();
             result.add(new ManagerDashboardResponse.Activity("mission-" + mission.getId(), "MISSION",
                     order.getId(), order.getOrderCode(), mission.getId(),

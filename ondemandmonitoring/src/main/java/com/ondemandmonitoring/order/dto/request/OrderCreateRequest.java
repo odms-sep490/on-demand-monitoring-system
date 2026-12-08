@@ -118,6 +118,9 @@ public class OrderCreateRequest {
     @Schema(description = "Customer accepts the terms and the data-security commitment; must be true")
     Boolean termsAccepted;
 
+    @Valid
+    com.ondemandmonitoring.order.policy.OrderPolicyReference policyConsent;
+
     @NotEmpty(message = "At least one deliverable is required")
     @Schema(description = "List of deliverable types with requirements for the service")
     List<@Valid OrderDeliverableRequest> deliverables;

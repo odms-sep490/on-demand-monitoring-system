@@ -152,6 +152,9 @@ public class Order extends BaseEntity {
     @Column(name = "terms_accepted_at")
     private Instant termsAcceptedAt;
 
+    @jakarta.persistence.Embedded
+    private com.ondemandmonitoring.order.policy.OrderPolicyAcceptance policyAcceptance;
+
 
     @Enumerated(EnumType.STRING)
     @Column(name = "order_status", nullable = false)

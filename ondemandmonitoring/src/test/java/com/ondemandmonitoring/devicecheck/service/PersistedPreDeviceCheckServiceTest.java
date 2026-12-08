@@ -122,6 +122,32 @@ class PersistedPreDeviceCheckServiceTest {
         assertThat(service.current("mission-1", "device-without-check")).isNull();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = PreDeviceItemStatus.class, names = {"PASSED", "FAILED"})
+    void lateTelemetryPreservesTheStaffDecisionUnderTheRunLock(PreDeviceItemStatus staffStatus) {
+        Mission mission = mission("mission-1");
+        var run = checkingRun("run-1", mission, Instant.now());
+        var item = new PersistedPreDeviceCheckItem();
+        item.setPreDeviceCheck(run);
+        item.setCheckType("camera_health");
+        item.setCheckName("Camera");
+        item.setStatus(staffStatus);
+        item.setMessage("staff decision from another tab");
+        run.getItems().add(item);
+        when(runRepository.findById("run-1")).thenReturn(Optional.of(run));
+        when(missionRepository.findByIdForUpdate("mission-1")).thenReturn(Optional.of(mission));
+        when(runRepository.findByIdForUpdate("run-1")).thenReturn(Optional.of(run));
+        var update = new PreDeviceCheckItemUpdateRequest();
+        update.setStatus(PreDeviceItemStatus.PASSED);
+        update.setMessage("late telemetry");
+        update.setOnlyIfPending(true);
+
+        var response = service.update("run-1", "camera_health", update);
+
+        assertThat(response.getItems().getFirst().getStatus()).isEqualTo(staffStatus);
+        assertThat(response.getItems().getFirst().getMessage()).isEqualTo("staff decision from another tab");
+    }
+
     private void stubCurrentRun(Mission mission, PersistedPreDeviceCheck run) {
         var device = new com.ondemandmonitoring.device.domain.Device();
         device.setId("device-1");

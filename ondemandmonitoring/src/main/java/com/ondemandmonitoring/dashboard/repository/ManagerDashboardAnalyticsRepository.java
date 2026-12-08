@@ -71,7 +71,9 @@ public class ManagerDashboardAnalyticsRepository {
         return decimal("""
                 select coalesce(sum(q.total_amount), 0)
                 from quotes q
-                where q.created_at >= :from and q.created_at < :to
+                join orders o on o.id = q.order_id
+                where o.created_at >= :from and o.created_at < :to
+                  and q.checklist_revision = o.checklist_revision
                   and q.quote_version = (select max(q2.quote_version) from quotes q2 where q2.order_id = q.order_id)
                   and q.status in ('APPROVED','ACCEPTED_BY_CUSTOMER')
                 """, from, to);
@@ -87,7 +89,7 @@ public class ManagerDashboardAnalyticsRepository {
         return rows("""
                 select s.id, s.name, count(*) from orders o join services s on s.id=o.service_id
                 where o.created_at >= :from and o.created_at < :to
-                group by s.id, s.name order by count(*) desc, s.name asc limit 5
+                group by s.id, s.name order by count(*) desc, s.name asc
                 """, from, to, null).stream().map(r -> new ManagerDashboardResponse.ServiceDistributionPoint(
                 String.valueOf(r[0]), String.valueOf(r[1]), ((Number) r[2]).longValue())).toList();
     }
@@ -95,7 +97,7 @@ public class ManagerDashboardAnalyticsRepository {
     public List<ManagerDashboardResponse.DistributionPoint> additionalServices(Instant from, Instant to) {
         return rows("""
                 select pricing_status, count(*) from order_checklist_items i join orders o on o.id = i.order_id
-                where i.created_at >= :from and i.created_at < :to and i.checklist_revision = o.checklist_revision
+                where o.created_at >= :from and o.created_at < :to and i.checklist_revision = o.checklist_revision
                   and source_type in ('CUSTOMER_SELECTED','CUSTOMER_CUSTOM')
                 group by pricing_status order by count(*) desc
                 """, from, to, null).stream().map(r -> new ManagerDashboardResponse.DistributionPoint(
@@ -107,7 +109,7 @@ public class ManagerDashboardAnalyticsRepository {
                 select count(*) filter (where pricing_status='APPROVED'),
                        count(*) filter (where pricing_status='ADJUSTED_AND_APPROVED')
                 from order_checklist_items i join orders o on o.id = i.order_id
-                where i.created_at >= :from and i.created_at < :to and i.checklist_revision = o.checklist_revision
+                where o.created_at >= :from and o.created_at < :to and i.checklist_revision = o.checklist_revision
                   and source_type in ('CUSTOMER_SELECTED','CUSTOMER_CUSTOM')
                 """, from, to, null).getFirst();
         return new ManagerDashboardResponse.PriceAdjustmentSummary(
@@ -115,39 +117,42 @@ public class ManagerDashboardAnalyticsRepository {
     }
 
     public List<ManagerDashboardResponse.DistributionPoint> missionStatuses() {
-        @SuppressWarnings("unchecked")
-        List<Object[]> values = entityManager.createNativeQuery(
-                """
-                select case
-                    when status in ('PLANNING', 'CREATED',
-                                    'PENDING_CONFIRMATION', 'RESOURCE_ASSIGNING', 'PENDING_APPROVAL') then 'PLANNING'
-                    when status = 'READY' then 'READY'
-                    when status = 'SCHEDULED' then 'SCHEDULED'
-                    when status in ('CONNECTED', 'PREFLIGHT_CHECKING', 'READY_TO_FLY') then 'READY'
-                    when status in ('IN_FLIGHT', 'IN_PROGRESS') then 'IN_FLIGHT'
-                    when status in ('RETURNING', 'POSTFLIGHT_CHECKING', 'PENDING_REVIEW') then 'RETURNING'
-                    when status = 'COMPLETED' then 'COMPLETED'
-                    when status in ('FAILED', 'FAILED_PREFLIGHT') then 'FAILED'
-                    else 'CANCELLED' end as stage,
-                    count(*)
-                from missions group by stage order by count(*) desc
-                """).getResultList();
-        return values.stream().map(r -> new ManagerDashboardResponse.DistributionPoint(
+        return rows("select status, count(*) from missions group by status order by count(*) desc, status",
+                null, null, null).stream().map(r -> new ManagerDashboardResponse.DistributionPoint(
                 String.valueOf(r[0]), ((Number) r[1]).longValue())).toList();
     }
 
+    /** Current status of missions created in the selected period; cancelled missions are excluded. */
     public List<ManagerDashboardResponse.MissionTrendPoint> missionTrend(Instant from, Instant to, String bucket) {
         return rows("""
-                select date_trunc(:bucket, timezone('Asia/Ho_Chi_Minh', coalesce(completed_at, updated_at)))::date,
+                select date_trunc(:bucket, timezone('Asia/Ho_Chi_Minh', created_at))::date,
                        count(*) filter (where status='COMPLETED'),
-                       count(*) filter (where status = 'FAILED')
+                       count(*) filter (where status in ('FAILED', 'FAILED_PREFLIGHT')),
+                       count(*) filter (where status not in ('COMPLETED', 'FAILED', 'FAILED_PREFLIGHT', 'CANCELLED'))
                 from missions
-                where status in ('COMPLETED','FAILED')
-                  and coalesce(completed_at, updated_at) >= :from
-                  and coalesce(completed_at, updated_at) < :to
+                where status <> 'CANCELLED'
+                  and created_at >= :from
+                  and created_at < :to
                 group by 1 order by 1
                 """, from, to, bucket).stream().map(r -> new ManagerDashboardResponse.MissionTrendPoint(
-                date(r[0]), ((Number) r[1]).longValue(), ((Number) r[2]).longValue())).toList();
+                date(r[0]), ((Number) r[1]).longValue(), ((Number) r[2]).longValue(),
+                ((Number) r[3]).longValue())).toList();
+    }
+
+    /** Same order cohort and current statuses as orderStatuses; each order contributes once. */
+    public List<ManagerDashboardResponse.OrderTrendPoint> orderTrend(Instant from, Instant to, String bucket) {
+        return rows("""
+                select date_trunc(:bucket, timezone('Asia/Ho_Chi_Minh', created_at))::date,
+                       count(*) filter (where order_status = 'COMPLETED'),
+                       count(*) filter (where order_status not in ('COMPLETED', 'REJECTED', 'CANCELLED')),
+                       count(*) filter (where order_status = 'REJECTED'),
+                       count(*) filter (where order_status = 'CANCELLED')
+                from orders
+                where created_at >= :from and created_at < :to
+                group by 1 order by 1
+                """, from, to, bucket).stream().map(r -> new ManagerDashboardResponse.OrderTrendPoint(
+                date(r[0]), ((Number) r[1]).longValue(), ((Number) r[2]).longValue(),
+                ((Number) r[3]).longValue(), ((Number) r[4]).longValue())).toList();
     }
 
     private Number number(String sql, Instant from, Instant to) {
@@ -168,7 +173,9 @@ public class ManagerDashboardAnalyticsRepository {
     }
 
     private jakarta.persistence.Query query(String sql, Instant from, Instant to, String bucket) {
-        var query = entityManager.createNativeQuery(sql).setParameter("from", from).setParameter("to", to);
+        var query = entityManager.createNativeQuery(sql);
+        if (from != null) query.setParameter("from", from);
+        if (to != null) query.setParameter("to", to);
         if (bucket != null) query.setParameter("bucket", bucket);
         return query;
     }

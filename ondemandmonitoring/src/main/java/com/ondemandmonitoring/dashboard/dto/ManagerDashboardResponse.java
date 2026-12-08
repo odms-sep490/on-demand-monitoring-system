@@ -21,7 +21,8 @@ public record ManagerDashboardResponse(
         List<ActiveMission> activeMissions,
         List<Activity> recentActivities,
         Instant generatedAt,
-        Finance finance) {
+        Finance finance,
+        List<OrderTrendPoint> orderTrend) {
 
     public record Finance(List<CashPoint> cashFlow, List<Transaction> recentTransactions) {}
     public record CashPoint(LocalDate date, BigDecimal received, BigDecimal refunded) {}
@@ -45,7 +46,9 @@ public record ManagerDashboardResponse(
 
     public record PriceAdjustmentSummary(long approvedAtSystemPrice, long adjustedByManager) {}
 
-    public record MissionTrendPoint(LocalDate periodStart, long completed, long failed) {}
+    public record OrderTrendPoint(LocalDate periodStart, long completed, long incomplete, long rejected, long cancelled) {}
+
+    public record MissionTrendPoint(LocalDate periodStart, long completed, long failed, long incomplete) {}
 
     public record ActionItem(
             String id,
@@ -97,7 +100,8 @@ public record ManagerDashboardResponse(
             String droneName,
             String status,
             Instant scheduledStartAt,
-            boolean attentionRequired) {}
+            boolean attentionRequired,
+            String operationStatus) {}
 
     public record Activity(
             String id,

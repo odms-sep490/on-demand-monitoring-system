@@ -74,6 +74,7 @@ public class OrderCreateResponse {
     Integer dataRetentionDays;
     Instant resultExpiresAt;
     Instant termsAcceptedAt;
+    com.ondemandmonitoring.order.policy.OrderPolicyReceipt policyAcceptance;
 
     // Status & Review Info
     OrderStatus orderStatus;

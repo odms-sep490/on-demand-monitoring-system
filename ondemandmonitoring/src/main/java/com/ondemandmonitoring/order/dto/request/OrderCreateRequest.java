@@ -1,13 +1,8 @@
 package com.ondemandmonitoring.order.dto.request;
 
-import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
-import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.DecimalMax;
@@ -36,15 +31,9 @@ import lombok.experimental.FieldDefaults;
 @Schema(description = "Request object for creating a monitoring order")
 public class OrderCreateRequest {
 
-    @Schema(description = "Intended use of the result", example = "INTERNAL")
-    OrderUsagePurpose usagePurpose;
-
     @Schema(description = "Purpose of the flight (Decree 288/2025/ND-CP, Article 4.3); defaults to SURVEY_MONITORING")
-    com.ondemandmonitoring.order.enums.OrderFlightPurpose flightPurpose;
-
-    @Size(max = 200, message = "Other flight purpose must not exceed 200 characters")
-    @Schema(description = "Customer-written purpose; required when flightPurpose is OTHER")
-    String otherFlightPurpose;
+    @Size(max = 200, message = "Flight purpose must not exceed 200 characters")
+    String flightPurpose;
 
     @DecimalMin(value = "10", message = "Flight altitude must be at least 10 m")
     @DecimalMax(value = "120", message = "Flight altitude must not exceed 120 m")
@@ -116,20 +105,11 @@ public class OrderCreateRequest {
     @Schema(description = "Preferred monitoring end date", example = "2026-10-05")
     LocalDate preferredDateTo;
 
-    @NotBlank(message = "Preferred time ID is required")
-    @Schema(description = "Preferred time frame ID")
-    String preferredTimeId;
+    @NotNull
+    java.time.LocalTime startTime;
 
-    java.time.LocalTime customTimeStart;
-    java.time.LocalTime customTimeEnd;
-
-    @Size(max = 5, message = "At most 5 result formats")
-    @Schema(description = "Result formats wanted; defaults to [PHOTO]", example = "[\"PHOTO\",\"PDF_REPORT\"]")
-    List<@NotNull OrderResultFormat> resultFormats;
-
-    @Size(max = 3, message = "At most 3 delivery methods")
-    @Schema(description = "How the result is received; defaults to [DOWNLOAD]", example = "[\"DOWNLOAD\",\"EMAIL\"]")
-    List<@NotNull OrderDeliveryMethod> deliveryMethods;
+    @NotNull
+    java.time.LocalTime endTime;
 
     @AllowedRetentionDays
     @Schema(description = "Days the result data is kept; fixed at 30 (defaults to 30 when omitted)", example = "30")

@@ -24,12 +24,9 @@ import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.role.domain.Role;
 import com.ondemandmonitoring.role.enumeration.RoleCode;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.enums.PreferredTimeCode;
 import com.ondemandmonitoring.service.domain.DeliverableType;
 import com.ondemandmonitoring.service.repository.DeliverableTypeRepository;
 import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import com.ondemandmonitoring.mission.repository.MissionResultRepository;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.*;
@@ -78,7 +75,6 @@ class ChecklistPostgresTest {
     @Autowired OrderRepository orders;
     @Autowired OrderChecklistItemRepository snapshots;
     @Autowired AuthenticatedUserResolver resolver;
-    @Autowired PreferredTimeRepository times;
     @Autowired DeliverableTypeRepository deliverables;
     @Autowired ServiceDeliverableRepository serviceDeliverables;
     TransactionTemplate transaction;
@@ -88,13 +84,13 @@ class ChecklistPostgresTest {
         jdbc.execute("TRUNCATE orders, missions, drone_media, resource_time_locks, mission_device_assignments CASCADE");
         bootstrapCurrentSchema();
         transaction = new TransactionTemplate(transactionManager);
-        reset(resolver, times, deliverables, serviceDeliverables);
+        reset(resolver, deliverables, serviceDeliverables);
         transaction.executeWithoutResult(status -> {
             snapshots.deleteAllInBatch(); orders.deleteAll();
             orders.flush();
             links.deleteAllInBatch(); definitions.deleteAllInBatch(); services.deleteAllInBatch();
         });
-        new JdbcTemplate(dataSource).execute("TRUNCATE users, roles, preferred_times, deliverable_types CASCADE");
+        new JdbcTemplate(dataSource).execute("TRUNCATE users, roles, deliverable_types CASCADE");
         transaction.executeWithoutResult(status ->
                 new com.ondemandmonitoring.pricing.config.PricingPolicyInitializer(
                         new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
@@ -255,19 +251,14 @@ class ChecklistPostgresTest {
             em.persist(role);
             var user = User.builder().fullName("Snapshot customer").email("snapshot@test.local").role(role).build();
             em.persist(user);
-            var time = PreferredTime.builder().code(PreferredTimeCode.MORNING).name("Morning")
-                    .startTime(java.time.LocalTime.of(7, 0)).endTime(java.time.LocalTime.of(11, 0)).build();
-            em.persist(time);
             var type = DeliverableType.builder().name("Photos").isActive(true).defaultFormat("JPG").build();
             em.persist(type); em.flush();
             when(resolver.getCurrentUser()).thenReturn(user);
-            when(times.findById(time.getId())).thenReturn(Optional.of(time));
             when(deliverables.findById(type.getId())).thenReturn(Optional.of(type));
             when(serviceDeliverables.existsByServiceIdAndDeliverableTypeId(serviceId, type.getId())).thenReturn(true);
         });
-        var timeId = new JdbcTemplate(dataSource).queryForObject("select id from preferred_times", String.class);
         var typeId = new JdbcTemplate(dataSource).queryForObject("select id from deliverable_types", String.class);
-        return OrderCreateRequest.builder().termsAccepted(true).dataRetentionDays(30).serviceId(serviceId).preferredTimeId(timeId)
+        return OrderCreateRequest.builder().termsAccepted(true).dataRetentionDays(30).serviceId(serviceId).startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .checklistItems(explicitEmpty ? List.of() : null)
                 .monitoringAuthorizationConfirmed(true)
                 .monitoringRelationship(com.ondemandmonitoring.order.enums.MonitoringRelationship.OWNER)
@@ -585,7 +576,6 @@ class ChecklistPostgresTest {
                     mock(com.ondemandmonitoring.pricing.repository.CustomWorkAssessmentRepository.class),
                     new com.ondemandmonitoring.pricing.service.ChecklistPriceCalculator());
         }
-        @Bean PreferredTimeRepository times() { return mock(PreferredTimeRepository.class); }
         @Bean DeliverableTypeRepository deliverables() { return mock(DeliverableTypeRepository.class); }
         @Bean ServiceDeliverableRepository serviceDeliverables() { return mock(ServiceDeliverableRepository.class); }
         @Bean MissionResultRepository results() { return mock(MissionResultRepository.class); }
@@ -604,10 +594,10 @@ class ChecklistPostgresTest {
         }
         @Bean IOrderService orderService(OrderRepository orders, ServiceRepository services,
                 DeliverableTypeRepository deliverables, ServiceDeliverableRepository links,
-                PreferredTimeRepository times, AuthenticatedUserResolver resolver, MissionResultRepository results,
+                AuthenticatedUserResolver resolver, MissionResultRepository results,
                 IOrderChecklistSnapshotService snapshots,
                 com.ondemandmonitoring.review.service.OrderReviewRecordInitializer reviewRecords) {
-            return new OrderService(orders, services, deliverables, links, times, resolver,
+            return new OrderService(orders, services, deliverables, links, resolver,
                     mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),
                     Mappers.getMapper(OrderMapper.class), snapshots, reviewRecords,
                     mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),

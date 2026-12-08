@@ -75,15 +75,13 @@ public class AiResourceEstimateContextService {
                 mission.getScopeLabel(),
                 order.getService().getName(),
                 order.getDescription(),
-                order.getUsagePurpose() == null ? null : order.getUsagePurpose().name(),
-                order.getFlightPurpose() == null ? null : order.getFlightPurpose().name(),
+                order.getFlightPurpose(),
                 order.getAltitudeM(),
                 areaHectares(order.getTargetArea()),
                 order.getPreferredDateFrom(),
                 order.getPreferredDateTo(),
-                order.getPreferredTimeName(),
-                order.getPreferredTimeStart(),
-                order.getPreferredTimeEnd(),
+                order.getStartTime(),
+                order.getEndTime(),
                 checklistInputs);
 
         String userPrompt = "Hãy ước lượng nhu cầu Drone cho mission sau. Chỉ dùng thông tin Order và "
@@ -135,13 +133,11 @@ public class AiResourceEstimateContextService {
             String missionScopeLabel,
             String serviceName,
             String orderDescription,
-            String usagePurpose,
             String flightPurpose,
             Double altitudeM,
             BigDecimal targetAreaHa,
             java.time.LocalDate preferredDateFrom,
             java.time.LocalDate preferredDateTo,
-            String preferredTime,
             java.time.LocalTime fixedStartTime,
             java.time.LocalTime fixedEndTime,
             List<ChecklistInput> checklists) {

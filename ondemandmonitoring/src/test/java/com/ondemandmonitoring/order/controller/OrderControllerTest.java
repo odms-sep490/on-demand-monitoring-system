@@ -53,7 +53,7 @@ class OrderControllerTest {
     void createOrder_Success_ReturnsCreatedResponse() {
         OrderCreateRequest request = OrderCreateRequest.builder()
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(1))
                 .preferredDateTo(LocalDate.now().plusDays(3))
                 .longitude(105.85)

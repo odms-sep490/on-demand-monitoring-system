@@ -72,8 +72,8 @@ public class MissionRecommendationDataAdapter implements MissionRecommendationDa
                 mission.getId(), mission.getStatus().name(), mission.getCancellationAt() != null,
                 planRevision, mission.getScheduleRevision() == null ? 0 : mission.getScheduleRevision(),
                 order.getPreferredDateFrom(), order.getPreferredDateTo(),
-                order.getPreferredTimeStart(),
-                order.getPreferredTimeEnd(), checklistCapabilities);
+                order.getStartTime(),
+                order.getEndTime(), checklistCapabilities);
     }
 
     @Override

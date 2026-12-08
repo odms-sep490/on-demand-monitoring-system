@@ -1,15 +1,11 @@
 package com.ondemandmonitoring.order.domain;
 
 import com.ondemandmonitoring.common.entity.BaseEntity;
-import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
+
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
-import com.ondemandmonitoring.order.enums.OrderFlightPurpose;
-import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
 import com.ondemandmonitoring.service.domain.Service;
 import com.ondemandmonitoring.user.domain.User;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -27,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.AllArgsConstructor;
@@ -34,8 +31,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.Polygon;
 
@@ -63,7 +58,8 @@ public class Order extends BaseEntity {
     private Instant checklistSnapshotAt;
 
     /** Current immutable checklist snapshot revision; existing snapshots start at revision 1. */
-    @jakarta.persistence.Column(name = "checklist_revision", nullable = false)
+    @Builder.Default
+    @Column(name = "checklist_revision", nullable = false)
     private long checklistRevision = 0;
 
     /** Pricing policy frozen when the request is submitted. Legacy orders may leave these fields null. */
@@ -81,18 +77,9 @@ public class Order extends BaseEntity {
     @JoinColumn(name = "service_id", nullable = false)
     private Service service;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "usage_purpose", length = 30)
-    private OrderUsagePurpose usagePurpose;
-
     /** Purpose of the flight (Decree 288/2025/ND-CP, Article 4.3). */
-    @Enumerated(EnumType.STRING)
-    @Column(name = "flight_purpose", length = 30)
-    private OrderFlightPurpose flightPurpose;
-
-    /** Free-text purpose the customer writes when {@code flightPurpose} is OTHER. */
-    @Column(name = "other_flight_purpose", length = 200)
-    private String otherFlightPurpose;
+    @Column(name = "flight_purpose", length = 200)
+    private String flightPurpose;
 
     @Column(name = "altitude_m")
     private Double altitudeM;
@@ -114,17 +101,21 @@ public class Order extends BaseEntity {
 
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
+
     @Column(name = "customer_flight_purpose_draft", length = 1500)
     private String customerFlightPurposeDraft;
+
     @Column(name = "purpose_customer_confirmed_at")
     private Instant purposeCustomerConfirmedAt;
+
     @Column(name = "staff_reviewed_flight_purpose", length = 1500)
     private String staffReviewedFlightPurpose;
+
     @Column(name = "purpose_staff_reviewed_at")
     private Instant purposeStaffReviewedAt;
+
     @Column(name = "purpose_staff_reviewed_by")
     private String purposeStaffReviewedBy;
-
 
 
     @Column(name = "address", columnDefinition = "TEXT")
@@ -142,43 +133,12 @@ public class Order extends BaseEntity {
     @Column(name = "preferred_date_to")
     private LocalDate preferredDateTo;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "preferred_time_id", nullable = false)
-    private PreferredTime preferredTime;
+    @Column(name = "start_time", nullable = false)
+    private LocalTime startTime;
 
-    @Column(name = "custom_time_start")
-    private java.time.LocalTime customTimeStart;
+    @Column(name = "end_time", nullable = false)
+    private LocalTime endTime;
 
-    @Column(name = "custom_time_end")
-    private java.time.LocalTime customTimeEnd;
-
-    public java.time.LocalTime getPreferredTimeStart() {
-        return customTimeStart != null ? customTimeStart : preferredTime == null ? null : preferredTime.getStartTime();
-    }
-
-    public java.time.LocalTime getPreferredTimeEnd() {
-        return customTimeEnd != null ? customTimeEnd : preferredTime == null ? null : preferredTime.getEndTime();
-    }
-
-    public String getPreferredTimeId() {
-        if (customTimeStart != null && customTimeEnd != null) return "CUSTOM";
-        return preferredTime == null ? null : preferredTime.getId();
-    }
-
-    public String getPreferredTimeName() {
-        if (customTimeStart != null && customTimeEnd != null) return customTimeStart + " – " + customTimeEnd;
-        return preferredTime == null ? null : preferredTime.getName();
-    }
-
-    /** Requested result formats (photo, video, PDF report, orthomosaic, 3D model). */
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "result_formats", columnDefinition = "jsonb")
-    private List<OrderResultFormat> resultFormats;
-
-    /** How the customer receives the result (download, email, API). */
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "delivery_methods", columnDefinition = "jsonb")
-    private List<OrderDeliveryMethod> deliveryMethods;
 
     /** Days the result data is kept after handover. */
     @Column(name = "data_retention_days", nullable = false)

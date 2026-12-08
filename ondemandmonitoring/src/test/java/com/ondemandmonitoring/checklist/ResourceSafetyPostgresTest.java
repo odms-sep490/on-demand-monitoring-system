@@ -77,7 +77,7 @@ class ResourceSafetyPostgresTest extends ExecutionPlanAmendmentPostgresTest {
                 mapper,
                 null,repository(entityManagerFactory, ControlHandoverRepository.class),
                 repository(entityManagerFactory, PersistedPostDeviceCheckRepository.class),
-                orders,null,null,null,resultService,null,null,directory,resolver,
+                orders,null,null,resultService,null,null,directory,resolver,
                 repository(entityManagerFactory, UserScheduleRepository.class),
                 repository(entityManagerFactory, MissionDeviceAssignmentRepository.class),repository(entityManagerFactory, MissionStaffAssignmentRepository.class),
                 repository(entityManagerFactory, ResourceTimeLockRepository.class),runtime,

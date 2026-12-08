@@ -1,12 +1,9 @@
 package com.ondemandmonitoring.order.dto.response;
 
-import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
 import com.ondemandmonitoring.order.enums.ExecutionPlanStatus;
-import com.ondemandmonitoring.order.enums.OrderUsagePurpose;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
@@ -45,9 +42,7 @@ public class OrderCreateResponse {
     String serviceId;
     String serviceName;
     String description;
-    OrderUsagePurpose usagePurpose;
-    com.ondemandmonitoring.order.enums.OrderFlightPurpose flightPurpose;
-    String otherFlightPurpose;
+    String flightPurpose;
     Double altitudeM;
     String siteContactName;
     String siteContactPhone;
@@ -72,14 +67,10 @@ public class OrderCreateResponse {
     // Schedule Info
     LocalDate preferredDateFrom;
     LocalDate preferredDateTo;
-    String preferredTimeId;
-    String preferredTimeName;
     java.time.LocalTime preferredTimeStart;
     java.time.LocalTime preferredTimeEnd;
 
-    // Delivery & terms
-    List<OrderResultFormat> resultFormats;
-    List<OrderDeliveryMethod> deliveryMethods;
+    // Retention & terms
     Integer dataRetentionDays;
     Instant resultExpiresAt;
     Instant termsAcceptedAt;

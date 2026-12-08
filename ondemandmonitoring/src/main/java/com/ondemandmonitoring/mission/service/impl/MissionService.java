@@ -119,7 +119,6 @@ public class MissionService implements IMissionService {
     @Autowired @NonFinal
     MissionWeatherCheckRepository missionWeatherCheckRepository;
     OrderRepository orderRepository;
-    com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository preferredTimeRepository;
     InvoiceRepository invoiceRepository;
     IMissionPaymentEligibilityService missionPaymentEligibilityService;
     IMissionResultService missionResultService;
@@ -191,9 +190,9 @@ public class MissionService implements IMissionService {
         }
         if (request.scope() == MissionRescheduleScope.ORDER_AND_MISSION) {
             if (request.orderPreferredDateFrom() == null || request.orderPreferredDateTo() == null
-                    || request.orderPreferredTimeId() == null || request.orderPreferredTimeId().isBlank()) {
+                    || request.orderStartTime() == null || request.orderEndTime() == null) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
-                        "New Order preferred dates and time slot are required");
+                        "New Order preferred dates and time window are required");
             }
             if (request.orderPreferredDateTo().isBefore(request.orderPreferredDateFrom())) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
@@ -204,19 +203,11 @@ public class MissionService implements IMissionService {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
                         "The new Mission date must be within the new Order preferred dates");
             }
-            if ("CUSTOM".equals(request.orderPreferredTimeId())) {
-                if (order.getCustomTimeStart() == null || order.getCustomTimeEnd() == null) {
-                    throw new ApiException(ErrorCode.INVALID_REQUEST,
-                            "The Order does not have a custom preferred time slot");
-                }
-            } else {
-                var preferredTime = preferredTimeRepository.findById(request.orderPreferredTimeId())
-                        .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                                "Preferred time slot not found"));
-                order.setPreferredTime(preferredTime);
-                order.setCustomTimeStart(null);
-                order.setCustomTimeEnd(null);
+            if (!request.orderEndTime().isAfter(request.orderStartTime())) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "End time must be after start time");
             }
+            order.setStartTime(request.orderStartTime());
+            order.setEndTime(request.orderEndTime());
             order.setPreferredDateFrom(request.orderPreferredDateFrom());
             order.setPreferredDateTo(request.orderPreferredDateTo());
         }
@@ -998,9 +989,9 @@ public class MissionService implements IMissionService {
                         "Scheduled date must be within customer preferred dates: to " + order.getPreferredDateTo());
             }
 
-            if (order.getPreferredTime() != null) {
-                LocalTime prefStartTime = order.getPreferredTimeStart();
-                LocalTime prefEndTime = order.getPreferredTimeEnd();
+            if (order.getStartTime() != null && order.getEndTime() != null) {
+                LocalTime prefStartTime = order.getStartTime();
+                LocalTime prefEndTime = order.getEndTime();
                 if (prefStartTime != null && prefEndTime != null) {
                     Instant customerSlotStart = startDate.atTime(prefStartTime).atZone(businessZone).toInstant();
                     Instant customerSlotEnd = startDate.atTime(prefEndTime).atZone(businessZone).toInstant();

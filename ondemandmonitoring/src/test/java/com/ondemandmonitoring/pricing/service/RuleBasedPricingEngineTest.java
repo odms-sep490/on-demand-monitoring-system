@@ -29,9 +29,10 @@ class RuleBasedPricingEngineTest {
                 multiplier("FLAT", "Flat terrain", "1.0", 4)));
         when(policies.findEffectiveActive(any(Instant.class))).thenReturn(List.of(policy));
         when(assessments.findByOrderId("o1")).thenReturn(Optional.empty());
-        Order order = order("5000000"); order.setResultFormats(List.of(OrderResultFormat.VIDEO));
+        Order order = order("5000000"); 
         OrderChecklistItem checklist = new OrderChecklistItem(); checklist.setDifficultySnapshot(ChecklistDifficulty.HARD);
         checklist.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE); checklist.setReviewStatus(ChecklistReviewStatus.INCLUDED);
+        checklist.setRequestedVideoCount(1);
 
         var result = engine.calculate(order, List.of(checklist));
 
@@ -60,9 +61,9 @@ class RuleBasedPricingEngineTest {
         when(policies.findWithRulesById("p1")).thenReturn(Optional.of(requestPolicy));
         when(policies.findEffectiveActive(any())).thenReturn(List.of(newlyActive));
         Order order = order("4000000"); order.setPricingPolicyId("p1"); order.setPricingPolicyVersion(3);
-        order.setResultFormats(List.of(OrderResultFormat.VIDEO));
         OrderChecklistItem legacyChecklist = new OrderChecklistItem();
         legacyChecklist.setPricingSnapshotVersion(0);
+        legacyChecklist.setRequestedVideoCount(1);
 
         var result = engine.calculate(order, List.of(legacyChecklist));
 

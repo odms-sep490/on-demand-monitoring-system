@@ -103,11 +103,10 @@ class MissionWorkspacePostgresTest {
         user.setFullName("QA"); user.setEmail("workspace@example.test"); user.setRole(role); user.setIsActive(true); persist(user);
         when(resolver.getCurrentUser()).thenReturn(user);
         var service = new com.ondemandmonitoring.service.domain.Service(); service.setName("QA"); persist(service);
-        var time = new com.ondemandmonitoring.warehouse.domain.PreferredTime();
-        time.setCode(com.ondemandmonitoring.warehouse.enums.PreferredTimeCode.MORNING); time.setName("QA");
-        time.setStartTime(LocalTime.of(8, 0)); time.setEndTime(LocalTime.of(9, 0)); persist(time);
+
+
         var order = new com.ondemandmonitoring.order.domain.Order();
-        order.setCustomer(user); order.setService(service); order.setPreferredTime(time);
+        order.setCustomer(user); order.setService(service); order.setStartTime(LocalTime.of(8, 0)); order.setEndTime(LocalTime.of(9, 0));
         order.setDataRetentionDays(7); order.setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.APPROVED);
         order.setExecutionPlan(null); order.setFlightCompliance(null); order.setFlightAreaReview(null); persist(order);
         var mission = new Mission(); mission.setMissionCode("QA-WORKSPACE"); mission.setOrder(order);

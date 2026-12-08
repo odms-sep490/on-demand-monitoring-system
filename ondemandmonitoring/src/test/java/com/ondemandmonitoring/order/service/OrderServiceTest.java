@@ -30,8 +30,6 @@ import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +44,6 @@ class OrderServiceTest {
     private ServiceRepository serviceRepository;
     private DeliverableTypeRepository deliverableTypeRepository;
     private ServiceDeliverableRepository serviceDeliverableRepository;
-    private PreferredTimeRepository preferredTimeRepository;
     private AuthenticatedUserResolver authenticatedUserResolver;
     private OrderMapper orderMapper;
     private OrderService orderService;
@@ -59,7 +56,6 @@ class OrderServiceTest {
         serviceRepository = mock(ServiceRepository.class);
         deliverableTypeRepository = mock(DeliverableTypeRepository.class);
         serviceDeliverableRepository = mock(ServiceDeliverableRepository.class);
-        preferredTimeRepository = mock(PreferredTimeRepository.class);
         authenticatedUserResolver = mock(AuthenticatedUserResolver.class);
         orderMapper = Mappers.getMapper(OrderMapper.class);
         checklistSnapshots = mock(IOrderChecklistSnapshotService.class);
@@ -70,7 +66,6 @@ class OrderServiceTest {
                 serviceRepository,
                 deliverableTypeRepository,
                 serviceDeliverableRepository,
-                preferredTimeRepository,
                 authenticatedUserResolver,
                 mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),
                 orderMapper,
@@ -222,13 +217,10 @@ class OrderServiceTest {
         Service service = Service.builder().name("Land Monitoring")
                 .basePrice(new java.math.BigDecimal("2800000")).build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").defaultFormat("JPEG").build();
         delType.setId("dt-1");
 
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -248,7 +240,7 @@ class OrderServiceTest {
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7005)
@@ -293,13 +285,10 @@ class OrderServiceTest {
     void createOrder_ThrowsWhenGpsCoordinatesInvalid() {
         Service service = Service.builder().name("Land Monitoring").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").build();
         delType.setId("dt-1");
 
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
 
@@ -309,7 +298,7 @@ class OrderServiceTest {
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7)
@@ -334,12 +323,9 @@ class OrderServiceTest {
             List<com.ondemandmonitoring.order.dto.OrderPermitDocument> documents, LocalDate expiresOn) {
         Service service = Service.builder().name("Airport Check").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").build();
         delType.setId("dt-1");
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -361,7 +347,7 @@ class OrderServiceTest {
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(8))
                 .longitude(106.6605)
@@ -442,12 +428,9 @@ class OrderServiceTest {
     private OrderCreateRequest.OrderCreateRequestBuilder deliveryRequest() {
         Service service = Service.builder().name("Land Monitoring").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").defaultFormat("JPEG").build();
         delType.setId("dt-1");
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -461,7 +444,7 @@ class OrderServiceTest {
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7005)
@@ -500,39 +483,43 @@ class OrderServiceTest {
     @Test
     void createOrder_FlightPurposeDefaultsToSurveyAndMonitoring() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
-        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.SURVEY_MONITORING, response.getFlightPurpose());
+        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.SURVEY_MONITORING.name(), response.getFlightPurpose());
     }
 
     @Test
     void createOrder_KeepsTheFlightPurposeTheCustomerChose() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest()
-                .flightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE).build());
-        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE, response.getFlightPurpose());
+                .flightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE.name()).build());
+        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE.name(), response.getFlightPurpose());
     }
 
     @Test
-    void createOrder_DefaultsDeliveryOptionsAndRecordsAcceptance() {
+    void createOrder_KeepsCustomFlightPurposeInTheSameField() {
+        OrderCreateResponse response = orderService.createOrder(deliveryRequest()
+                .flightPurpose("Kiểm tra mái nhà máy").build());
+        assertEquals("Kiểm tra mái nhà máy", response.getFlightPurpose());
+    }
+
+    @Test
+    void createOrder_StoresCustomerSelectedTimeOnOrder() {
+        OrderCreateResponse response = orderService.createOrder(deliveryRequest()
+                .startTime(java.time.LocalTime.parse("09:15")).endTime(java.time.LocalTime.parse("10:45")).build());
+        assertEquals(java.time.LocalTime.of(9, 15), response.getPreferredTimeStart());
+        assertEquals(java.time.LocalTime.of(10, 45), response.getPreferredTimeEnd());
+    }
+
+    @Test
+    void createOrder_RejectsInvalidCustomerSelectedTime() {
+        OrderCreateRequest request = deliveryRequest()
+                .startTime(java.time.LocalTime.parse("10:45")).endTime(java.time.LocalTime.parse("09:15")).build();
+        assertThrows(ApiException.class, () -> orderService.createOrder(request));
+    }
+
+    @Test
+    void createOrder_DefaultsRetentionAndRecordsAcceptance() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
-        assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderResultFormat.PHOTO), response.getResultFormats());
-        assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderDeliveryMethod.DOWNLOAD), response.getDeliveryMethods());
         assertEquals(30, response.getDataRetentionDays());
         assertNotNull(response.getTermsAcceptedAt());
-    }
-
-    @Test
-    void createOrder_KeepsChosenDeliveryOptionsWithoutDuplicates() {
-        var pdf = com.ondemandmonitoring.order.enums.OrderResultFormat.PDF_REPORT;
-        var photo = com.ondemandmonitoring.order.enums.OrderResultFormat.PHOTO;
-        var email = com.ondemandmonitoring.order.enums.OrderDeliveryMethod.EMAIL;
-        var api = com.ondemandmonitoring.order.enums.OrderDeliveryMethod.API;
-        OrderCreateResponse response = orderService.createOrder(deliveryRequest()
-                .resultFormats(List.of(pdf, photo, pdf))
-                .deliveryMethods(List.of(email, api))
-                .dataRetentionDays(30)
-                .build());
-        assertEquals(List.of(pdf, photo), response.getResultFormats());
-        assertEquals(List.of(email, api), response.getDeliveryMethods());
-        assertEquals(30, response.getDataRetentionDays());
     }
 
     private static final Map<String, Object> AREA_A = Map.of("type", "Polygon", "coordinates",
@@ -559,8 +546,10 @@ class OrderServiceTest {
     private static com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest areaUpdate(
             double longitude, double latitude, Map<String, Object> area) {
         return new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
-                null, null, longitude, latitude, null, area, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, longitude, latitude, null, area,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null);
     }
 
     @Test
@@ -590,8 +579,10 @@ class OrderServiceTest {
                 "data:application/pdf;base64,AAAA", null, null, null, null, null, "Sơ đồ cổng");
         orderService.updateCustomerOrder(order.getId(),
                 new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
-                        null, null, null, null, null, null, null, null, null, null, "Lan", null, null, null,
-                        null, null, null, null, null, null, null, null, null, List.of(document), null, null, null, null));
+                        null, null, null, null, null, null,
+                        null, null, "Lan", null, null, null,
+                        null, null, null, null, null, null, null, null,
+                        null, List.of(document), null, null, null, null));
         var stored = order.getFlightCompliance().getMonitoringAuthorizationDocuments();
         assertEquals(1, stored.size());
         assertEquals("Sơ đồ cổng", stored.getFirst().otherDocumentType());
@@ -600,8 +591,10 @@ class OrderServiceTest {
         assertEquals("Lan", order.getSiteContactName());
         orderService.updateCustomerOrder(order.getId(),
                 new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
-                        null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                        null, null, null, null, null, null, null, null, null, null, null, null, null, List.of("doc-1")));
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, List.of("doc-1")));
         assertEquals(List.of(), order.getFlightCompliance().getMonitoringAuthorizationDocuments());
     }
 

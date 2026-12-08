@@ -221,4 +221,18 @@ public class OrderController {
     public ResponseEntity<ApiResponse<List<OrderCreateResponse>>> getApprovedOrders() {
         return ResponseEntity.ok(ApiResponse.ok("Approved orders retrieved", orderService.getApprovedOrders()));
     }
+
+    public record PreferredScheduleRequest(
+            @jakarta.validation.constraints.NotNull java.time.LocalDate dateFrom,
+            @jakarta.validation.constraints.NotNull java.time.LocalDate dateTo,
+            @jakarta.validation.constraints.NotNull java.time.LocalTime startTime,
+            @jakarta.validation.constraints.NotNull java.time.LocalTime endTime) {}
+
+    @PatchMapping("/{orderId}/preferred-schedule")
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public ApiResponse<OrderCreateResponse> updatePreferredSchedule(@PathVariable String orderId,
+            @Valid @RequestBody PreferredScheduleRequest request) {
+        return ApiResponse.ok(orderService.updatePreferredSchedule(orderId, request.dateFrom(), request.dateTo(),
+                request.startTime(), request.endTime()));
+    }
 }

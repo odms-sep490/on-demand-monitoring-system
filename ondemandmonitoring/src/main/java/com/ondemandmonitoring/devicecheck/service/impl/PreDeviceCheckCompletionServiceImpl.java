@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.devicecheck.service.impl;
 
+import com.ondemandmonitoring.devicecheck.service.PreflightDeviceAvailability;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.device.domain.Device;
@@ -56,6 +57,7 @@ public class PreDeviceCheckCompletionServiceImpl implements IPreDeviceCheckCompl
         if (assignedDevice == null || assignedDevice.getId() == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Mission has no assigned deviceId");
         }
+        PreflightDeviceAvailability.requireReady(assignedDevice);
         boolean alreadyReady = mission.getStatus() == MissionStatus.READY
                 && assignment.getStatus() == MissionDeviceAssignmentStatus.READY_TO_FLY
                 && assignment.getCheckupStatus() == MissionDeviceCheckStatus.PASSED;

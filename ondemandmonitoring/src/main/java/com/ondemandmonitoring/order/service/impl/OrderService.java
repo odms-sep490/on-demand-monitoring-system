@@ -1043,4 +1043,26 @@ public class OrderService implements IOrderService {
         }
         return purpose;
     }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public OrderCreateResponse updatePreferredSchedule(String orderId, java.time.LocalDate dateFrom,
+            java.time.LocalDate dateTo, java.time.LocalTime startTime,
+            java.time.LocalTime endTime) {
+        if (dateFrom == null || dateTo == null || dateTo.isBefore(dateFrom)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "End date must be on or after start date");
+        }
+        validateTimeWindow(startTime, endTime);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        if (order.getOrderStatus() != OrderStatus.APPROVED) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Only approved orders can be rescheduled");
+        }
+        order.setPreferredDateFrom(dateFrom);
+        order.setPreferredDateTo(dateTo);
+        order.setStartTime(startTime);
+        order.setEndTime(endTime);
+        return toResponse(orderRepository.save(order));
+    }
 }

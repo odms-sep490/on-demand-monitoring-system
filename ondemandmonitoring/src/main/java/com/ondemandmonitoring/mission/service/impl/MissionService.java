@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.mission.service.impl;
 
+import com.ondemandmonitoring.devicecheck.service.PreflightDeviceAvailability;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.api.PageResponse;
 import com.ondemandmonitoring.common.exception.ErrorCode;
@@ -171,7 +172,7 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "Only a mission that has not entered preflight can be rescheduled");
         }
-        if (!request.customerConfirmed()) {
+        if (request.scope() == MissionRescheduleScope.ORDER_AND_MISSION && !request.customerConfirmed()) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Customer confirmation is required before rescheduling");
         }
@@ -219,6 +220,8 @@ public class MissionService implements IMissionService {
         validatePlanningSchedule(newStart, newEnd, order, mission.getPurpose());
         ReworkFlightSchedulePolicy.requireReschedule(mission, newStart, Instant.now());
         resources.revalidateSchedule(mission, newStart, newEnd);
+        boolean scheduleChanged = !newStart.equals(mission.getScheduledStartAt())
+                || !newEnd.equals(mission.getScheduledEndAt());
         mission.setScheduledStartAt(newStart);
         mission.setScheduledEndAt(newEnd);
         mission.setLastRescheduleReason(request.reason());
@@ -229,7 +232,11 @@ public class MissionService implements IMissionService {
         if (request.scope() == MissionRescheduleScope.ORDER_AND_MISSION) {
             orderRepository.save(order);
         }
-        return missionMapper.toResponse(missionRepository.save(mission));
+        Mission saved = missionRepository.save(mission);
+        if (scheduleChanged && saved.getFlightPermit() != null) {
+            flightPermitService.invalidateForScheduleChange(saved);
+        }
+        return missionMapper.toResponse(saved);
     }
 
     @Override
@@ -1344,9 +1351,11 @@ public class MissionService implements IMissionService {
                 .findFirstByMissionIdAndMissionDeviceAssignment_IdOrderByCreatedAtDesc(missionId, assignment.getId())
                 .map(run -> run.getFailedChecks() != null && run.getFailedChecks() > 0)
                 .orElse(false);
-        if (!hasFailedCheckForAssignedDrone) {
+        boolean deviceUnderMaintenance = assignment.getDevice() != null
+                && assignment.getDevice().getStatus() == DeviceStatus.MAINTENANCE;
+        if (!hasFailedCheckForAssignedDrone && !deviceUnderMaintenance) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "A drone replacement request requires a failed preflight check");
+                    "A drone replacement requires a failed preflight check or a drone under maintenance");
         }
 
         // Older persisted runs may still have the failed item stored as optional.
@@ -1985,6 +1994,7 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.MISSION_STATUS_INVALID,
                     "Assigned device must pass preflight before the mission can start");
         }
+        PreflightDeviceAvailability.requireReady(deviceAssignment.getDevice());
         requireFreshAcceptedWeather(mission);
 
         mission.setStatus(MissionStatus.IN_PROGRESS);
@@ -2009,6 +2019,7 @@ public class MissionService implements IMissionService {
                 .stream().filter(a -> a.getReleasedAt() == null && a.getDevice() != null).toList();
         var runs = preDeviceCheckRepository.findByMissionIdOrderByCreatedAtDesc(missionId);
         for (var assignment : assignments) {
+            PreflightDeviceAvailability.requireReady(assignment.getDevice());
             String deviceCode = assignment.getDevice().getDeviceCode();
             var run = runs.stream().filter(r -> r.getMissionDeviceAssignment() != null
                     && assignment.getId().equals(r.getMissionDeviceAssignment().getId())).findFirst()

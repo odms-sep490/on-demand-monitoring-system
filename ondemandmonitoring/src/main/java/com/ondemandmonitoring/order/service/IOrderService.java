@@ -49,4 +49,7 @@ public interface IOrderService {
     List<OrderCreateResponse> getManagedOrders(OrderStatus status);
 
     List<OrderCreateResponse> getMyOrders(OrderStatus status);
+    OrderCreateResponse updatePreferredSchedule(String orderId, java.time.LocalDate dateFrom,
+            java.time.LocalDate dateTo, java.time.LocalTime startTime,
+            java.time.LocalTime endTime);
 }

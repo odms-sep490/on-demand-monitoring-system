@@ -40,7 +40,7 @@ class ManagerDashboardAnalyticsRepositoryTest {
         when(query.setParameter(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(query);
         when(query.getResultList()).thenReturn(java.util.Collections.singletonList(
-                new Object[] {java.sql.Date.valueOf("2026-12-04"), 2L, 1L, 3L}));
+                new Object[] {java.sql.Date.valueOf("2026-12-04"), 2L, 1L, 3L, 1L}));
         Instant from = Instant.parse("2026-12-03T17:00:00Z");
         Instant to = Instant.parse("2026-12-04T17:00:00Z");
 
@@ -51,6 +51,7 @@ class ManagerDashboardAnalyticsRepositoryTest {
             assertThat(point.completed()).isEqualTo(2);
             assertThat(point.failed()).isEqualTo(1);
             assertThat(point.incomplete()).isEqualTo(3);
+            assertThat(point.cancelled()).isEqualTo(1);
         });
         verify(query).setParameter("from", from);
         verify(query).setParameter("to", to);
@@ -59,7 +60,8 @@ class ManagerDashboardAnalyticsRepositoryTest {
                 sql.contains("timezone('Asia/Ho_Chi_Minh', created_at)")
                         && sql.contains("created_at >= :from")
                         && sql.contains("created_at < :to")
-                        && sql.contains("where status <> 'CANCELLED'")
+                        && sql.contains("count(*) filter (where status='CANCELLED')")
+                        && !sql.contains("status <> 'CANCELLED'")
                         && sql.contains("status not in ('COMPLETED', 'FAILED', 'FAILED_PREFLIGHT', 'CANCELLED')")
                         && !sql.contains("updated_at")));
     }

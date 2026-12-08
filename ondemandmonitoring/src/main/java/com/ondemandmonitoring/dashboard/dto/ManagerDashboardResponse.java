@@ -48,7 +48,7 @@ public record ManagerDashboardResponse(
 
     public record OrderTrendPoint(LocalDate periodStart, long completed, long incomplete, long rejected, long cancelled) {}
 
-    public record MissionTrendPoint(LocalDate periodStart, long completed, long failed, long incomplete) {}
+    public record MissionTrendPoint(LocalDate periodStart, long completed, long failed, long incomplete, long cancelled) {}
 
     public record ActionItem(
             String id,

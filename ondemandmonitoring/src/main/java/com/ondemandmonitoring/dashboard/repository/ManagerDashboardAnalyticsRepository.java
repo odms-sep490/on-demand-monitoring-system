@@ -122,21 +122,21 @@ public class ManagerDashboardAnalyticsRepository {
                 String.valueOf(r[0]), ((Number) r[1]).longValue())).toList();
     }
 
-    /** Current status of missions created in the selected period; cancelled missions are excluded. */
+    /** Current status of missions created in the selected period; each mission contributes once. */
     public List<ManagerDashboardResponse.MissionTrendPoint> missionTrend(Instant from, Instant to, String bucket) {
         return rows("""
                 select date_trunc(:bucket, timezone('Asia/Ho_Chi_Minh', created_at))::date,
                        count(*) filter (where status='COMPLETED'),
                        count(*) filter (where status in ('FAILED', 'FAILED_PREFLIGHT')),
-                       count(*) filter (where status not in ('COMPLETED', 'FAILED', 'FAILED_PREFLIGHT', 'CANCELLED'))
+                       count(*) filter (where status not in ('COMPLETED', 'FAILED', 'FAILED_PREFLIGHT', 'CANCELLED')),
+                       count(*) filter (where status='CANCELLED')
                 from missions
-                where status <> 'CANCELLED'
-                  and created_at >= :from
+                where created_at >= :from
                   and created_at < :to
                 group by 1 order by 1
                 """, from, to, bucket).stream().map(r -> new ManagerDashboardResponse.MissionTrendPoint(
                 date(r[0]), ((Number) r[1]).longValue(), ((Number) r[2]).longValue(),
-                ((Number) r[3]).longValue())).toList();
+                ((Number) r[3]).longValue(), ((Number) r[4]).longValue())).toList();
     }
 
     /** Same order cohort and current statuses as orderStatuses; each order contributes once. */

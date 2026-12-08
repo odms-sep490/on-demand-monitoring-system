@@ -173,7 +173,7 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
             var assessment = new ChecklistImageContentAssessmentService(
                     evidenceService, storage, vision, resolver, Clock.systemUTC(), settings);
             ReflectionTestUtils.setField(assessment, "runtime", runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(evidenceService, assessment))
+            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(evidenceService, assessment, new com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService(evidenceService, mock(com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.class), mock(com.ondemandmonitoring.imagequality.ImageQualityService.class))))
                     .setControllerAdvice(new com.ondemandmonitoring.common.exception.GlobalExceptionHandler()).build();
             for (String orderId : List.of(originalOrder, updatedOrder)) {
                 transaction.executeWithoutResult(tx -> {

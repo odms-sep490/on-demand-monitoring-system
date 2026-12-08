@@ -4,21 +4,10 @@ import com.ondemandmonitoring.common.entity.BaseEntity;
 
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
+import com.ondemandmonitoring.order.policy.OrderPolicyAcceptance;
 import com.ondemandmonitoring.service.domain.Service;
 import com.ondemandmonitoring.user.domain.User;
-import jakarta.persistence.CascadeType;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.FetchType;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
-import jakarta.persistence.OneToOne;
-import jakarta.persistence.PrePersist;
-import jakarta.persistence.PreUpdate;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
@@ -152,9 +141,8 @@ public class Order extends BaseEntity {
     @Column(name = "terms_accepted_at")
     private Instant termsAcceptedAt;
 
-    @jakarta.persistence.Embedded
-    private com.ondemandmonitoring.order.policy.OrderPolicyAcceptance policyAcceptance;
-
+    @Embedded
+    private OrderPolicyAcceptance policyAcceptance;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "order_status", nullable = false)

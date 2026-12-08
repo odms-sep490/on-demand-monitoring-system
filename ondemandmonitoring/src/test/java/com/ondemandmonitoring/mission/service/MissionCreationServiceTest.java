@@ -33,9 +33,8 @@ class MissionCreationServiceTest {
         when(fixture.invoiceRepository.findByOrderId("o")).thenReturn(Optional.of(invoice));
         when(fixture.missionPaymentEligibilityService.isDepositSatisfied(invoice)).thenReturn(true);
         order = Order.builder().orderStatus(OrderStatus.APPROVED).preferredDateFrom(LocalDate.of(2026,10,8))
-                .preferredDateTo(LocalDate.of(2026,10,8)).preferredTime(
-                    com.ondemandmonitoring.warehouse.domain.PreferredTime.builder()
-                        .startTime(LocalTime.of(9,0)).endTime(LocalTime.of(11,0)).build()).build(); order.setId("o");
+                .preferredDateTo(LocalDate.of(2026,10,8))
+                        .startTime(LocalTime.of(9,0)).endTime(LocalTime.of(11,0)).build(); order.setId("o");
         var assignmentService = (IMissionChecklistAssignmentService) org.springframework.test.util.ReflectionTestUtils.getField(fixture.missionService, "checklistAssignmentService");
         when(assignmentService.replace(anyString(), any())).thenAnswer(call -> {
             order.getExecutionPlan().setRevision(Math.incrementExact(order.getExecutionPlan().getRevision()));

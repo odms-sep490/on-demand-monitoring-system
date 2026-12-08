@@ -26,8 +26,6 @@ import com.ondemandmonitoring.role.domain.Role;
 import com.ondemandmonitoring.role.enumeration.RoleCode;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.enums.PreferredTimeCode;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.*;
@@ -80,7 +78,7 @@ class OrderContractPostgresTest {
     tx = new TransactionTemplate(transactions);
     jdbc.execute(
         "TRUNCATE object_cleanup_outbox, contract_submissions, order_contracts, invoices, quotes, orders, users, roles,"
-            + " services, preferred_times CASCADE");
+            + " services CASCADE");
     OBJECTS.clear();
     reset(users);
     tx.executeWithoutResult(
@@ -100,16 +98,14 @@ class OrderContractPostgresTest {
               new com.ondemandmonitoring.service.domain.Service();
           service.setName("Contract service");
           em.persist(service);
-          PreferredTime time = new PreferredTime();
-          time.setCode(PreferredTimeCode.MORNING);
-          time.setName("Morning");
-          time.setStartTime(LocalTime.of(7, 0));
-          time.setEndTime(LocalTime.of(11, 0));
-          em.persist(time);
+
+
+
+
           Order order = new Order();
           order.setCustomer(customer);
           order.setService(service);
-          order.setPreferredTime(time);
+          order.setStartTime(LocalTime.of(7, 0)); order.setEndTime(LocalTime.of(11, 0));
           order.setDataRetentionDays(30);
           order.setOrderStatus(OrderStatus.APPROVED);
           order.setExecutionPlan(null);

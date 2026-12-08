@@ -131,7 +131,7 @@ public class RuleBasedPricingEngine implements PricingEngine {
         }
         // OUTPUT, permit and other order-level charges are calculated once per order, never once per checklist/visit.
         if (!simpleBasePricing) {
-            orderLevelPrices.calculate(policy, OrderLevelPriceCalculator.Context.order(order), subtotal(result), base).stream()
+            orderLevelPrices.calculate(policy, OrderLevelPriceCalculator.Context.order(order, checklistItems), subtotal(result), base).stream()
                     .map(OrderLevelPriceCalculator.Charge::line)
                     .filter(line -> line.amount().signum() != 0)
                     .forEach(result::add);

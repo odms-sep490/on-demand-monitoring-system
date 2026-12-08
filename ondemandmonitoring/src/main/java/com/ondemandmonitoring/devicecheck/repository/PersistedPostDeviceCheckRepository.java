@@ -18,6 +18,7 @@ public interface PersistedPostDeviceCheckRepository extends JpaRepository<Persis
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select run from PersistedPostDeviceCheck run where run.id = :id")
     Optional<PersistedPostDeviceCheck> findByIdForUpdate(@Param("id") String id);
+
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"mission", "missionDeviceAssignment.device"})
+    List<PersistedPostDeviceCheck> findByStatus(com.ondemandmonitoring.devicecheck.enums.DeviceCheckStatus status);
 }
-
-

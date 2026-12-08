@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-01T03:39:47.199Z",
+  "generatedAt": "2026-12-08T04:23:23.327Z",
   "seed": 20261130,
   "totalScenarios": 300,
   "executedScenarios": 300,
@@ -11,12 +11,12 @@
   "wrongFieldMutationCount": 0,
   "unauthorizedSubmissionCount": 0,
   "wrongStepCount": 0,
-  "averageLatencyMs": 0.781,
+  "averageLatencyMs": 0.554,
   "coverage": {
     "workflowStepsCovered": 6,
     "totalWorkflowSteps": 6,
     "fieldsCovered": 5,
-    "totalFields": 32,
+    "totalFields": 26,
     "personasCovered": 17,
     "totalPersonas": 17,
     "categoriesCovered": 13

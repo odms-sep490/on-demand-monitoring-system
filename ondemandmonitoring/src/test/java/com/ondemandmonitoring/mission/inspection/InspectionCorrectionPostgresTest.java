@@ -28,8 +28,6 @@ import com.ondemandmonitoring.role.domain.Role;
 import com.ondemandmonitoring.role.enumeration.RoleCode;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.enums.PreferredTimeCode;
 import jakarta.persistence.*;
 import java.time.*;
 import java.util.*;
@@ -81,7 +79,7 @@ class InspectionCorrectionPostgresTest {
     tx = new TransactionTemplate(transactions);
     jdbc.execute(
         "TRUNCATE"
-            + " mission_inspection_correction_events,mission_inspection_correction_items,mission_inspection_corrections,mission_checklist_executions,mission_checklist_assignments,missions,order_checklist_items,orders,users,roles,services,preferred_times"
+            + " mission_inspection_correction_events,mission_inspection_correction_items,mission_inspection_corrections,mission_checklist_executions,mission_checklist_assignments,missions,order_checklist_items,orders,users,roles,services"
             + " CASCADE");
     reset(auth, evidence);
     when(auth.canAssessMonitoringChecklist(anyString())).thenReturn(true);
@@ -107,16 +105,14 @@ class InspectionCorrectionPostgresTest {
           var catalog = new com.ondemandmonitoring.service.domain.Service();
           catalog.setName("Inspection test");
           em.persist(catalog);
-          var time = new PreferredTime();
-          time.setCode(PreferredTimeCode.MORNING);
-          time.setName("Morning");
-          time.setStartTime(LocalTime.of(7, 0));
-          time.setEndTime(LocalTime.of(11, 0));
-          em.persist(time);
+
+
+
+
           Order order = new Order();
           order.setCustomer(user);
           order.setService(catalog);
-          order.setPreferredTime(time);
+          order.setStartTime(LocalTime.of(7, 0)); order.setEndTime(LocalTime.of(11, 0));
           order.setDataRetentionDays(30);
           order.setOrderStatus(OrderStatus.IN_PROGRESS);
           order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED);

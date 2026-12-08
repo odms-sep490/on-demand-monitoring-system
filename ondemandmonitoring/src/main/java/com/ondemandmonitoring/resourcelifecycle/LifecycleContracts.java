@@ -304,4 +304,14 @@ public final class LifecycleContracts {
             int activePolicies,
             String batteryCapabilityNote) {
     }
+
+    public record StaffDeclineResponse(String assignmentId, String staffId, String staffName, String missionId,
+            String missionCode, String reason, java.time.Instant declinedAt) {}
+
+    public record FailedDeviceCheckResponse(String checkId, String phase, String deviceId, String deviceName,
+            String missionId, String missionCode, int failedChecks, int totalChecks,
+            java.util.List<String> failedItems, java.time.Instant checkedAt) {}
+
+    public record ResourceIssuesResponse(java.util.List<StaffDeclineResponse> staffDeclines,
+            java.util.List<FailedDeviceCheckResponse> failedDeviceChecks) {}
 }

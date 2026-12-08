@@ -186,7 +186,6 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
                     null,
                     null,
                     orders,
-                    null,
                     OrderMissionPostgresTest.paidInvoices(),
                     OrderMissionPostgresTest.paidEligibility(),
                     null,

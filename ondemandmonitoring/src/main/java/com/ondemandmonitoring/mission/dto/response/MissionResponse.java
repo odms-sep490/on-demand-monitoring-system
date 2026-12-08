@@ -65,8 +65,6 @@ public class MissionResponse {
 
     LocalDate orderPreferredDateTo;
 
-    String orderPreferredTimeName;
-    String orderPreferredTimeId;
     java.time.LocalTime orderPreferredTimeStart;
     java.time.LocalTime orderPreferredTimeEnd;
 

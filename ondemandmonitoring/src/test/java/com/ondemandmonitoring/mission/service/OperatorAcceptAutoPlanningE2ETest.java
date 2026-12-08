@@ -85,7 +85,6 @@ class OperatorAcceptAutoPlanningE2ETest {
     @Autowired private EntityManager entityManager;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private com.ondemandmonitoring.service.repository.ServiceRepository services;
-    @Autowired private com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository preferredTimes;
     @MockitoBean(name = "cognitoAccessTokenDecoder") private JwtDecoder accessDecoder;
     @MockitoBean(name = "cognitoIdTokenDecoder") private JwtDecoder idDecoder;
     @MockitoBean private com.ondemandmonitoring.auth.port.out.IdentityProviderPort identityProvider;
@@ -136,7 +135,8 @@ class OperatorAcceptAutoPlanningE2ETest {
         Order order = new Order();
         order.setCustomer(createActor(RoleCode.CUSTOMER));
         order.setService(services.findAll().getFirst());
-        order.setPreferredTime(preferredTimes.findAll().getFirst());
+        order.setStartTime(java.time.LocalTime.of(7, 0));
+        order.setEndTime(java.time.LocalTime.of(11, 0));
         order.setPoint(point(106.70, 10.77));
         order.setPreferredDateFrom(java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2));
         order.setPreferredDateTo(order.getPreferredDateFrom());

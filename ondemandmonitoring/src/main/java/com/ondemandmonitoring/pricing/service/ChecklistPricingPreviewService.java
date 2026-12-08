@@ -212,7 +212,7 @@ public class ChecklistPricingPreviewService {
         BigDecimal checklistSubtotal = priced.stream().map(ChecklistPriceBreakdown::subtotal)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         List<ServicePricePreviewResponse.AddOn> addOns = legacyOrder ? orderLevelPrices.calculate(policy,
-                        OrderLevelPriceCalculator.Context.preview(request.resultFormats(), requestedImages, requestedVideos,
+                        OrderLevelPriceCalculator.Context.preview(requestedImages, requestedVideos,
                                 request.permitStatus()), checklistSubtotal, BigDecimal.ZERO).stream()
                 .filter(charge -> charge.line().amount().signum() != 0)
                 .map(charge -> new ServicePricePreviewResponse.AddOn(charge.key(), customerDescription(charge),
@@ -313,9 +313,6 @@ public class ChecklistPricingPreviewService {
         if (charge.line().category() == PricingCategory.OUTPUT) return switch (charge.key()) {
             case "OUTPUT_VIDEO" -> "Video bàn giao";
             case "OUTPUT_PHOTO" -> "Ảnh bàn giao";
-            case "OUTPUT_PDF_REPORT" -> "Báo cáo PDF";
-            case "OUTPUT_ORTHOMOSAIC" -> "Ảnh trực giao ghép";
-            case "OUTPUT_MODEL_3D" -> "Mô hình 3D";
             case "OUTPUT_HIGH_RESOLUTION_IMAGE" -> "Ảnh độ phân giải cao";
             case "OUTPUT_4K_VIDEO" -> "Video 4K bàn giao";
             default -> charge.line().description();

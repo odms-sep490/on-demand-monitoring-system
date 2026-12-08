@@ -12,7 +12,6 @@ import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.pricing.dto.ChecklistPricingPreviewRequests.Customer;
 import com.ondemandmonitoring.pricing.dto.ChecklistPricingPreviewRequests.CustomerItem;
 import com.ondemandmonitoring.pricing.repository.PricingPolicyRepository;
@@ -79,7 +78,7 @@ class ChecklistPricingPreviewServiceTest {
     void serviceDefaultAndCustomerBaselineUseTheSameChecklistTotalWithoutPolicy() {
         var defaultPrice = preview.defaultPrice("s1");
         var customer = preview.customerQuote(new Customer("s1", null, null, null, null,
-                List.of(OrderResultFormat.VIDEO), OrderPermitStatus.NEED_SUPPORT));
+                OrderPermitStatus.NEED_SUPPORT));
 
         assertThat(defaultPrice.total()).isEqualByComparingTo("5000000");
         assertThat(defaultPrice.policyId()).isNull();

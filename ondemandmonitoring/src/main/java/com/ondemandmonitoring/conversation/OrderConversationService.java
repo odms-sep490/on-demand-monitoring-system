@@ -9,7 +9,6 @@ import com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,7 +28,6 @@ public class OrderConversationService {
     private final ServiceRepository services;
     private final ServiceChecklistRepository checklists;
     private final ServiceDeliverableRepository deliverables;
-    private final PreferredTimeRepository times;
     private final IOrderService orders;
     @org.springframework.beans.factory.annotation.Autowired
     private FlightScheduleSettingsService flightScheduleSettings;
@@ -193,10 +191,15 @@ public class OrderConversationService {
             // Enums and field constraints are checked at the trusted Spring boundary,
             // even when the Python worker has already checked its own schema.
             var orderFields=new LinkedHashMap<>(fields);orderFields.remove("otherFlightPurpose");
+            // The assistant proposes a picker value; the Order itself only has startTime/endTime.
+            Object timeWindow=orderFields.remove("preferredTimeId");
+            if(timeWindow!=null && !isTimeWindow(timeWindow.toString()))
+                throw new ApiException(ErrorCode.INVALID_REQUEST,"Thông tin đề xuất chưa hợp lệ: preferredTimeId");
             var partial=json.convertValue(orderFields,OrderCreateRequest.class);
             try(var factory=jakarta.validation.Validation.buildDefaultValidatorFactory()) {
                 for(String field:fields.keySet()) {
-                    if(field.equals("otherFlightPurpose"))continue; // UI-only detail, not an OrderCreateRequest property.
+                    // UI-only values, not OrderCreateRequest properties.
+                    if(field.equals("otherFlightPurpose") || field.equals("preferredTimeId"))continue;
                     var violations=factory.getValidator().validateProperty(partial,field);
                     if(!violations.isEmpty())throw new ApiException(ErrorCode.INVALID_REQUEST,"Thông tin đề xuất chưa hợp lệ: "+field);
                 }
@@ -226,6 +229,12 @@ public class OrderConversationService {
             }
         }
     }
+    private static boolean isTimeWindow(String value) {
+        var match=java.util.regex.Pattern.compile("CUSTOM:(\\d{2}:\\d{2})-(\\d{2}:\\d{2})").matcher(value);
+        if(!match.matches())return false;
+        try{return java.time.LocalTime.parse(match.group(2)).isAfter(java.time.LocalTime.parse(match.group(1)));}
+        catch(java.time.format.DateTimeParseException e){return false;}
+    }
     private Map<String,Object> catalog() {
         var available=services.findAllByIsActiveTrue().stream().map(service->{
             Map<String,Object> row=new LinkedHashMap<>();row.put("id",service.getId()); row.put("name",service.getName());
@@ -246,7 +255,11 @@ public class OrderConversationService {
                 || field.isAnnotationPresent(jakarta.validation.constraints.NotBlank.class) || field.isAnnotationPresent(jakarta.validation.constraints.NotEmpty.class))
                 .map(java.lang.reflect.Field::getName).toList();
         int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
-        return Map.of("services",available,"requiredFields",required,"preferredTimes",times.findAll().stream().map(t->Map.of("id",t.getId(),"name",t.getName(),"startTime",t.getStartTime().toString(),"endTime",t.getEndTime().toString())).toList(),
+        return Map.of("services",available,"requiredFields",required,"preferredTimes",List.of(
+                timeSuggestion("Morning", "07:00", "11:00"),
+                timeSuggestion("Afternoon", "13:00", "17:00"),
+                timeSuggestion("Evening", "17:30", "20:30"),
+                timeSuggestion("Night", "21:00", "23:59")),
                 "earliestDate",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(noticeDays).toString(),
                 "minimumNoticeDays",noticeDays);
     }
@@ -302,5 +315,8 @@ public class OrderConversationService {
         catch(ApiException e){throw e;}
         catch(java.net.http.HttpTimeoutException e){throw new ApiException(ErrorCode.INVALID_REQUEST,"Nhận dạng giọng nói quá lâu. Hãy thử bản ghi ngắn hơn hoặc nhập bằng bàn phím.");}
         catch(Exception e){throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được worker nhận giọng nói. Hãy bật worker hoặc nhập bằng bàn phím.");}
+    }
+    private static Map<String, String> timeSuggestion(String name, String start, String end) {
+        return Map.of("id", "CUSTOM:" + start + "-" + end, "name", name, "startTime", start, "endTime", end);
     }
 }

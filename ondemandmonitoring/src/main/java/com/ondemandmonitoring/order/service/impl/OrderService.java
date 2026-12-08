@@ -20,9 +20,7 @@ import com.ondemandmonitoring.order.dto.request.LegalReviewResolutionRequest;
 import com.ondemandmonitoring.order.dto.request.PermitCancellationProposalRequest;
 import com.ondemandmonitoring.order.dto.OrderAuthorizationDocument;
 import com.ondemandmonitoring.order.dto.response.OrderCreateResponse;
-import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.DocumentVerificationStatus;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
@@ -41,8 +39,6 @@ import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.repository.CustomerProfileRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.time.Instant;
@@ -70,7 +66,6 @@ public class OrderService implements IOrderService {
     ServiceRepository serviceRepository;
     DeliverableTypeRepository deliverableTypeRepository;
     ServiceDeliverableRepository serviceDeliverableRepository;
-    PreferredTimeRepository preferredTimeRepository;
     AuthenticatedUserResolver authenticatedUserResolver;
     CustomerProfileRepository customerProfileRepository;
     OrderMapper orderMapper;
@@ -321,17 +316,8 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.SERVICE_INACTIVE);
         }
 
-        // 3. Validate & fetch Preferred Time
-        boolean customTime = "CUSTOM".equals(request.getPreferredTimeId());
-        if (customTime && (request.getCustomTimeStart() == null || request.getCustomTimeEnd() == null
-                || !request.getCustomTimeStart().isBefore(request.getCustomTimeEnd()))) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Custom start time must be before end time");
-        }
-        PreferredTime preferredTime = (customTime
-                ? preferredTimeRepository.findByCode(com.ondemandmonitoring.warehouse.enums.PreferredTimeCode.ANY_TIME)
-                : preferredTimeRepository.findById(request.getPreferredTimeId()))
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "Preferred time not found with id: " + request.getPreferredTimeId()));
+        // 3. Validate the requested time window
+        validateTimeWindow(request.getStartTime(), request.getEndTime());
 
         // 4. Validate Date Range
         int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
@@ -421,11 +407,6 @@ public class OrderService implements IOrderService {
         Order order = orderMapper.toEntity(request);
         order.setCustomer(customer);
         order.setService(service);
-        order.setPreferredTime(preferredTime);
-        if (customTime) {
-            order.setCustomTimeStart(request.getCustomTimeStart());
-            order.setCustomTimeEnd(request.getCustomTimeEnd());
-        }
         order.setPoint(location);
         order.setTargetArea(targetArea);
         order.setOrderStatus(OrderStatus.PENDING);
@@ -448,20 +429,9 @@ public class OrderService implements IOrderService {
             order.getFlightCompliance().setPermitDocuments(null);
         }
         if (order.getFlightPurpose() == null) {
-            order.setFlightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.DEFAULT);
+            order.setFlightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.DEFAULT.name());
         }
-        if (order.getFlightPurpose() == com.ondemandmonitoring.order.enums.OrderFlightPurpose.OTHER) {
-            String other = order.getOtherFlightPurpose() == null ? "" : order.getOtherFlightPurpose().strip();
-            if (other.isEmpty()) {
-                throw new ApiException(ErrorCode.INVALID_REQUEST,
-                        "otherFlightPurpose is required when flightPurpose is OTHER");
-            }
-            order.setOtherFlightPurpose(other);
-        } else {
-            order.setOtherFlightPurpose(null);
-        }
-        order.setResultFormats(distinctOrDefault(request.getResultFormats(), OrderResultFormat.PHOTO));
-        order.setDeliveryMethods(distinctOrDefault(request.getDeliveryMethods(), OrderDeliveryMethod.DOWNLOAD));
+        order.setFlightPurpose(validateFlightPurpose(order.getFlightPurpose()));
         order.setDataRetentionDays(retentionDays);
         order.setPolicyAcceptance(acceptance);
         order.setTermsAcceptedAt(acceptance.getAcceptedAt());
@@ -494,10 +464,7 @@ public class OrderService implements IOrderService {
         }
         // Review readiness includes the existing customer's six-step form gates.
         // Submission's legacy defaults remain available to existing API clients.
-        if(request.getFlightPurpose()==null) errors.put("flightPurpose","Vui lòng chọn mục đích chuyến bay.");
-        else if(request.getFlightPurpose()==com.ondemandmonitoring.order.enums.OrderFlightPurpose.OTHER
-                && (request.getOtherFlightPurpose()==null || request.getOtherFlightPurpose().isBlank()))
-            errors.put("otherFlightPurpose","Vui lòng nhập mục đích bay khác.");
+        if(request.getFlightPurpose()==null || request.getFlightPurpose().isBlank()) errors.put("flightPurpose","Vui lòng chọn mục đích chuyến bay.");
         if(request.getSiteContactName()==null || request.getSiteContactName().isBlank()) errors.put("siteContactName","Vui lòng nhập người liên hệ tại hiện trường.");
         if(request.getSiteContactPhone()==null || request.getSiteContactPhone().isBlank()) errors.put("siteContactPhone","Vui lòng nhập số điện thoại liên hệ.");
         if(request.getAccessNotes()==null || request.getAccessNotes().isBlank()) errors.put("accessNotes","Vui lòng bổ sung điều kiện ra vào.");
@@ -704,7 +671,7 @@ public class OrderService implements IOrderService {
 
         boolean pricingInputsChanged = request.coverageArea() != null
                 || request.altitudeM() != null
-                || request.resultFormats() != null || request.permitStatus() != null;
+                || request.permitStatus() != null;
 
         boolean submittingRequestedInformation = order.getOrderStatus() == OrderStatus.NEEDS_INFO;
         boolean submittingLocationCorrection = order.getOrderStatus() == OrderStatus.NEEDS_INFO
@@ -714,15 +681,14 @@ public class OrderService implements IOrderService {
                     || request.latitude() != null || request.radiusM() != null
                     || request.coverageArea() != null;
             boolean hasUnrequestedChanges = request.description() != null
-                    || request.usagePurpose() != null || request.flightPurpose() != null
-                    || request.otherFlightPurpose() != null
+                    || request.flightPurpose() != null
                     || request.altitudeM() != null
                     || request.siteContactName() != null || request.siteContactPhone() != null
                     || request.accessNotes() != null || request.monitoringRelationship() != null
                     || request.monitoringAuthorizationConfirmed() != null || request.permitStatus() != null
                     || request.permitNumber() != null || request.permitExpiresOn() != null
                     || request.preferredDateFrom() != null || request.preferredDateTo() != null
-                    || request.resultFormats() != null || request.deliveryMethods() != null
+                    || request.startTime() != null || request.endTime() != null
                     || request.dataRetentionDays() != null
                     || request.customerAttachments() != null
                     || request.areaFiles() != null
@@ -787,15 +753,7 @@ public class OrderService implements IOrderService {
                 deliverable.setRequirement(requirement);
             });
         }
-        if (request.usagePurpose() != null) order.setUsagePurpose(request.usagePurpose());
-        if (request.flightPurpose() != null) order.setFlightPurpose(request.flightPurpose());
-        if (order.getFlightPurpose() == com.ondemandmonitoring.order.enums.OrderFlightPurpose.OTHER) {
-            if (request.otherFlightPurpose() != null) order.setOtherFlightPurpose(request.otherFlightPurpose().strip());
-            if (order.getOtherFlightPurpose() == null || order.getOtherFlightPurpose().isBlank())
-                throw new ApiException(ErrorCode.INVALID_REQUEST, "otherFlightPurpose is required when flightPurpose is OTHER");
-        } else if (request.flightPurpose() != null) {
-            order.setOtherFlightPurpose(null);
-        }
+        if (request.flightPurpose() != null) order.setFlightPurpose(validateFlightPurpose(request.flightPurpose()));
         if (request.altitudeM() != null) order.setAltitudeM(request.altitudeM());
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName().strip());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone().strip());
@@ -822,12 +780,15 @@ public class OrderService implements IOrderService {
         if (request.permitNumber() != null) order.getFlightCompliance().setPermitNumber(request.permitNumber().strip());
         if (request.permitExpiresOn() != null) order.getFlightCompliance().setPermitExpiresOn(request.permitExpiresOn());
         if (request.preferredDateFrom() != null) order.setPreferredDateFrom(request.preferredDateFrom());
+        if (request.startTime() != null || request.endTime() != null) {
+            validateTimeWindow(request.startTime(), request.endTime());
+            order.setStartTime(request.startTime());
+            order.setEndTime(request.endTime());
+        }
         if (request.preferredDateTo() != null) order.setPreferredDateTo(request.preferredDateTo());
         if (order.getPreferredDateFrom() != null && order.getPreferredDateTo() != null
                 && order.getPreferredDateTo().isBefore(order.getPreferredDateFrom()))
             throw new ApiException(ErrorCode.INVALID_REQUEST, "End date cannot be before start date");
-        if (request.resultFormats() != null && !request.resultFormats().isEmpty()) order.setResultFormats(request.resultFormats());
-        if (request.deliveryMethods() != null && !request.deliveryMethods().isEmpty()) order.setDeliveryMethods(request.deliveryMethods());
         if (request.dataRetentionDays() != null) {
             if (!ALLOWED_RETENTION_DAYS.contains(request.dataRetentionDays()))
                 throw new ApiException(ErrorCode.INVALID_REQUEST, "Data retention must be 30 days");
@@ -1045,10 +1006,6 @@ public class OrderService implements IOrderService {
     static final java.util.List<Integer> ALLOWED_RETENTION_DAYS = java.util.List.of(30);
 
     /** Keeps the customer's order of choice, drops duplicates, falls back to one default. */
-    private static <T> java.util.List<T> distinctOrDefault(java.util.List<T> values, T fallback) {
-        if (values == null || values.isEmpty()) return new java.util.ArrayList<>(java.util.List.of(fallback));
-        return new java.util.ArrayList<>(new java.util.LinkedHashSet<>(values));
-    }
     private String generateUniqueOrderCode() {
         for (int attempt = 0; attempt < 10; attempt++) {
             String orderCode = generateOrderCode();
@@ -1071,5 +1028,19 @@ public class OrderService implements IOrderService {
     private static String trimToNull(String value) {
         if (value == null || value.isBlank()) return null;
         return value.strip();
+    }
+
+    private static void validateTimeWindow(java.time.LocalTime start, java.time.LocalTime end) {
+        if (start == null || end == null || !end.isAfter(start)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "End time must be after start time");
+        }
+    }
+
+    private static String validateFlightPurpose(String value) {
+        String purpose = value == null ? "" : value.strip();
+        if (purpose.isEmpty() || "OTHER".equals(purpose) || purpose.length() > 200) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Vui lòng nhập mục đích chuyến bay (tối đa 200 ký tự).");
+        }
+        return purpose;
     }
 }

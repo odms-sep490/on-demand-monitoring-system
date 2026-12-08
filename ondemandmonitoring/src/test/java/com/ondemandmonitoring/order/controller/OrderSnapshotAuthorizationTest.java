@@ -99,7 +99,7 @@ class OrderSnapshotAuthorizationTest {
         return """
                 {"title":"Order","serviceId":"s1","dataRetentionDays":30,"termsAccepted":true,"monitoringRelationship":"OWNER","monitoringAuthorizationConfirmed":true,"longitude":106.7,"latitude":10.7,
                  "coverageArea":{"type":"Polygon"},"preferredDateFrom":"%s",
-                 "preferredDateTo":"%s","preferredTimeId":"t1",
+                 "preferredDateTo":"%s","startTime":"07:00","endTime":"11:00",
                  "deliverables":[{"deliverableTypeId":"d1","requirement":{}}],
                  "checklistItems":[{"contentOverride":"Custom requirement"}]}
                 """.formatted(java.time.LocalDate.now().plusDays(7), java.time.LocalDate.now().plusDays(8));

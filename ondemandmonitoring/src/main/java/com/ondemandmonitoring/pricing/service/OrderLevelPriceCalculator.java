@@ -3,9 +3,10 @@ package com.ondemandmonitoring.pricing.service;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.order.domain.Order;
+import com.ondemandmonitoring.order.enums.ChecklistReviewStatus;
+import com.ondemandmonitoring.order.domain.OrderChecklistItem;
 import com.ondemandmonitoring.order.domain.OrderDeliverable;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.pricing.domain.PricingPolicy;
 import com.ondemandmonitoring.pricing.domain.PricingRule;
 import com.ondemandmonitoring.pricing.dto.PricingBreakdownItem;
@@ -15,8 +16,6 @@ import com.ondemandmonitoring.pricing.enums.TerrainType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,38 +29,50 @@ import org.springframework.stereotype.Component;
 @Component
 public class OrderLevelPriceCalculator {
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(0);
+    private static final String PHOTO = "PHOTO";
+    private static final String VIDEO = "VIDEO";
 
-    public record Context(List<OrderResultFormat> resultFormats,
-            Map<OrderResultFormat, BigDecimal> outputQuantities,
+    public record Context(List<String> outputs,
+            Map<String, BigDecimal> outputQuantities,
             BigDecimal highResolutionImageQuantity, BigDecimal highResolutionVideoQuantity,
             boolean permitRequired, TerrainType terrain) {
         public Context {
-            resultFormats = resultFormats == null ? List.of() : List.copyOf(new LinkedHashSet<>(resultFormats));
+            outputs = outputs == null ? List.of() : List.copyOf(outputs);
             outputQuantities = outputQuantities == null ? Map.of() : Map.copyOf(outputQuantities);
             highResolutionImageQuantity = nz(highResolutionImageQuantity);
             highResolutionVideoQuantity = nz(highResolutionVideoQuantity);
             terrain = terrain == null ? TerrainType.FLAT : terrain;
         }
 
-        public static Context preview(List<OrderResultFormat> formats, BigDecimal images, BigDecimal videos,
+        public static Context preview(BigDecimal images, BigDecimal videos,
                 OrderPermitStatus permitStatus) {
-            Map<OrderResultFormat, BigDecimal> quantities = new EnumMap<>(OrderResultFormat.class);
-            quantities.put(OrderResultFormat.PHOTO, nz(images));
-            quantities.put(OrderResultFormat.VIDEO, nz(videos));
-            return new Context(formats, quantities, ZERO, ZERO,
+            Map<String, BigDecimal> quantities = Map.of(PHOTO, nz(images), VIDEO, nz(videos));
+            return new Context(outputsFor(nz(images).signum() > 0, nz(videos).signum() > 0), quantities, ZERO, ZERO,
                     permitStatus != null && permitStatus != OrderPermitStatus.NONE, TerrainType.FLAT);
         }
 
-        public static Context order(Order order) {
-            Map<OrderResultFormat, BigDecimal> quantities = new EnumMap<>(OrderResultFormat.class);
-            quantities.put(OrderResultFormat.PHOTO, requestedOutputQuantity(order, "IMAGE"));
-            quantities.put(OrderResultFormat.VIDEO, requestedOutputQuantity(order, "VIDEO"));
-            return new Context(order.getResultFormats(), quantities,
+        public static Context order(Order order, List<OrderChecklistItem> items) {
+            Map<String, BigDecimal> quantities = Map.of(PHOTO, requestedOutputQuantity(order, "IMAGE"),
+                    VIDEO, requestedOutputQuantity(order, "VIDEO"));
+            List<OrderChecklistItem> billable = items.stream()
+                    .filter(item -> item.getReviewStatus() != ChecklistReviewStatus.REJECTED
+                            && item.getReviewStatus() != ChecklistReviewStatus.DUPLICATE)
+                    .toList();
+            return new Context(outputsFor(billable.stream().anyMatch(item -> item.getRequestedImageCount() > 0),
+                            billable.stream().anyMatch(item -> item.getRequestedVideoCount() > 0)), quantities,
                     requestedQualityQuantity(order, "IMAGE", "4K"),
                     requestedQualityQuantity(order, "VIDEO", "4K"),
                     Boolean.TRUE.equals(order.getFlightCompliance().getPermitRequired()) || order.getFlightCompliance().getPermitStatus() == OrderPermitStatus.NEED_SUPPORT,
                     TerrainType.FLAT);
         }
+    }
+
+    /** Output surcharges follow the media the checklist actually requests. */
+    private static List<String> outputsFor(boolean photo, boolean video) {
+        List<String> outputs = new ArrayList<>();
+        if (photo) outputs.add(PHOTO);
+        if (video) outputs.add(VIDEO);
+        return outputs;
     }
 
     /** Stable public key plus the canonical manager breakdown line. */
@@ -73,12 +84,12 @@ public class OrderLevelPriceCalculator {
         BigDecimal runningTotal = money(startingSubtotal);
         BigDecimal base = money(percentageBase);
 
-        for (OrderResultFormat format : context.resultFormats()) {
-            PricingRule rule = keyed(policy, PricingCategory.OUTPUT, format.name()).orElse(null);
+        for (String output : context.outputs()) {
+            PricingRule rule = keyed(policy, PricingCategory.OUTPUT, output).orElse(null);
             if (rule == null) continue;
-            BigDecimal quantity = context.outputQuantities().getOrDefault(format, BigDecimal.ONE);
+            BigDecimal quantity = context.outputQuantities().getOrDefault(output, BigDecimal.ONE);
             if (quantity.signum() <= 0) quantity = BigDecimal.ONE;
-            Charge charge = charge("OUTPUT_" + format.name(), rule, quantity, base);
+            Charge charge = charge("OUTPUT_" + output, rule, quantity, base);
             result.add(charge);
             runningTotal = runningTotal.add(charge.line().amount());
         }

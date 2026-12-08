@@ -16,6 +16,7 @@ import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.PolicyRequest
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.PolicyResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.PolicyVersionResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.RecommendationResponse;
+import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.ResourceIssuesResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.ScheduleForecastItem;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.SpecificationRequest;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.SpecificationResponse;
@@ -32,6 +33,7 @@ import com.ondemandmonitoring.resourcelifecycle.service.MaintenanceLifecycleServ
 import com.ondemandmonitoring.resourcelifecycle.service.ResourceAlertService;
 import com.ondemandmonitoring.resourcelifecycle.service.ResourceAuditService;
 import com.ondemandmonitoring.resourcelifecycle.service.ResourceEligibilityService;
+import com.ondemandmonitoring.resourcelifecycle.service.ResourceIssueService;
 import com.ondemandmonitoring.resourcelifecycle.service.ResourcePolicyService;
 import com.ondemandmonitoring.resourcelifecycle.service.ResourceUsageService;
 import com.ondemandmonitoring.resourcelifecycle.service.WorkforceWorkloadService;
@@ -76,6 +78,7 @@ public class ResourceLifecycleController {
     private final ResourceMaintenanceCycleRepository cycleRepository;
     private final ResourcePolicyRepository policyRepository;
     private final AuthenticatedUserResolver userResolver;
+    private final ResourceIssueService issueService;
 
     @GetMapping("/overview")
     @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
@@ -106,6 +109,12 @@ public class ResourceLifecycleController {
                 DroneHealthService.BATTERY_UNSUPPORTED_NOTE);
 
         return ResponseEntity.ok(ApiResponse.ok("Resource lifecycle overview loaded", summary));
+    }
+
+    @GetMapping("/issues")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
+    public ResponseEntity<ApiResponse<ResourceIssuesResponse>> issues() {
+        return ResponseEntity.ok(ApiResponse.ok("Resource issues loaded", issueService.list()));
     }
 
     @GetMapping("/drones")

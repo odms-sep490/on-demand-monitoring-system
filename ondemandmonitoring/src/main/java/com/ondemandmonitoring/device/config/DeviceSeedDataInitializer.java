@@ -34,6 +34,8 @@ public class DeviceSeedDataInitializer implements ApplicationRunner {
     static final String MAVIC_3E_MODEL_CODE = "DJI-MAVIC-3E";
     static final String MAVIC_3T_MODEL_CODE = "DJI-MAVIC-3T";
     static final String EVO_II_DUAL_MODEL_CODE = "AUTEL-EVO-II-DUAL-640T";
+    static final String MAVIC_3T_IMAGE_MODEL_CODE = "DJI-MAVIC-3T-IMAGE";
+    static final String EVO_II_DUAL_VIDEO_MODEL_CODE = "AUTEL-EVO-II-DUAL-640T-VIDEO";
 
     static final String DEVICE_IMAGE_URL =
             "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRLnK1rYadOXNTzz9jh83_n1geH3J4LSLez3Hwsrs3eLp-xj8lcjZT8Ks4&s=10";
@@ -102,6 +104,34 @@ public class DeviceSeedDataInitializer implements ApplicationRunner {
                         "supportsPostflight", true),
                 Set.of(imageType, videoType, thermalType));
 
+        // Single-capability variants so the fleet also has an image-only and a video-only drone.
+        DeviceModel mavic3tImage = ensureDeviceModel(
+                MAVIC_3T_IMAGE_MODEL_CODE,
+                "DJI",
+                "Mavic 3 Thermal (Image)",
+                Map.of(
+                        "aircraftType", "Multirotor",
+                        "maxFlightMinutes", 45,
+                        "camera", "RGB",
+                        "cameraResolutionMp", 48,
+                        "rtkSupported", true,
+                        "supportsPreflight", true,
+                        "supportsPostflight", true),
+                Set.of(imageType));
+        DeviceModel evoVideo = ensureDeviceModel(
+                EVO_II_DUAL_VIDEO_MODEL_CODE,
+                "Autel Robotics",
+                "EVO II Dual 640T (Video)",
+                Map.of(
+                        "aircraftType", "Multirotor",
+                        "maxFlightMinutes", 38,
+                        "camera", "RGB",
+                        "cameraResolutionMp", 48,
+                        "rtkSupported", false,
+                        "supportsPreflight", true,
+                        "supportsPostflight", true),
+                Set.of(videoType));
+
         ensureDevice("M3E-DEMO-001", "DRN-001", "DJI Mavic 3 Enterprise 01", mavic3e,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL);
         ensureDevice("M3E-DEMO-002", "DRN-002", "DJI Mavic 3 Enterprise 02", mavic3e,
@@ -114,16 +144,16 @@ public class DeviceSeedDataInitializer implements ApplicationRunner {
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL_2);
         ensureDevice("M3T-DEMO-002", "DRN-006", "DJI Mavic 3 Thermal 02", mavic3t,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL_3);
-        ensureDevice("M3T-DEMO-003", "DRN-007", "DJI Mavic 3 Thermal 03", mavic3t,
+        ensureDevice("M3T-DEMO-003", "DRN-007", "DJI Mavic 3 Thermal 03", mavic3tImage,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL_2);
         ensureDevice("EVO2T-DEMO-001", "DRN-008", "Autel EVO II Dual 640T 01", evoDual,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL_3);
         ensureDevice("EVO2T-DEMO-002", "DRN-009", "Autel EVO II Dual 640T 02", evoDual,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL);
-        ensureDevice("EVO2T-DEMO-003", "DRN-010", "Autel EVO II Dual 640T 03", evoDual,
+        ensureDevice("EVO2T-DEMO-003", "DRN-010", "Autel EVO II Dual 640T 03", evoVideo,
                 DeviceStatus.AVAILABLE, DEVICE_IMAGE_URL_3);
 
-        log.info("3 device types, 3 device models and 10 seed devices ready.");
+        log.info("3 device types, 5 device models and 10 seed devices ready.");
     }
 
     /** Reuses the former DRONE seed row so existing references are preserved after the capability migration. */

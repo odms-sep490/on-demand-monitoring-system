@@ -207,6 +207,7 @@ public enum ErrorCode {
     DEVICE_MODEL_CODE_EXISTS("Device model code already exists", HttpStatus.CONFLICT),
     DEVICE_NOT_FOUND("Device not found", HttpStatus.NOT_FOUND),
     DEVICE_SERIAL_NUMBER_EXISTS("Device serial number already exists", HttpStatus.CONFLICT),
+    DEVICE_IN_USE("Drone đã có lịch sử nhiệm vụ, bảo trì hoặc dữ liệu bay nên không thể xóa. Hãy chuyển trạng thái sang Ngừng hoạt động.", HttpStatus.CONFLICT),
     DEVICE_IMAGE_STORAGE_ERROR("Unable to store device image", HttpStatus.BAD_GATEWAY),
     AI_PROVIDER_UNAVAILABLE("AI provider is unavailable", HttpStatus.BAD_GATEWAY),
     AI_RESPONSE_INVALID("AI provider returned an unreadable response", HttpStatus.BAD_GATEWAY),

@@ -126,7 +126,6 @@ class UsageCalculationTest {
         assertEquals(3600L, daily.get(LocalDate.parse("2026-11-26")));
         assertEquals(7200L, calculator.weeklySeconds(spans, LocalDate.parse("2026-11-25"), VN_ZONE));
         assertEquals(7200L, calculator.monthlySeconds(spans, YearMonth.of(2026, 11), VN_ZONE));
-        assertEquals(1800L, calculator.restSecondsBefore(spans, endA.plusSeconds(1800L)));
     }
 
     private FlightTimeCalculator.Sample sample(

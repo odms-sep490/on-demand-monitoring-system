@@ -16,6 +16,7 @@ import com.ondemandmonitoring.device.service.IDeviceService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -102,6 +103,13 @@ public class DeviceServiceImpl implements IDeviceService {
     @Transactional
     public void delete(String id) {
         Device device = getEntityById(id);
-        deviceRepository.delete(device);
+        try {
+            deviceRepository.delete(device);
+            // Flush now so a foreign-key conflict (missions, maintenance, media) surfaces as a clear 409
+            // instead of an opaque 500 at commit time.
+            deviceRepository.flush();
+        } catch (DataIntegrityViolationException inUse) {
+            throw new ApiException(ErrorCode.DEVICE_IN_USE);
+        }
     }
 }

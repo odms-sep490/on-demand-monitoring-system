@@ -2,8 +2,7 @@ package com.ondemandmonitoring.mission.workspace;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import com.ondemandmonitoring.chat.config.WebSocketAuthInterceptor;
-import com.ondemandmonitoring.chat.repositories.ChatParticipantRepository;
+import com.ondemandmonitoring.config.WebSocketAuthInterceptor;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.Message;
@@ -14,8 +13,7 @@ import org.springframework.security.oauth2.jwt.*;
 
 class MissionWorkspaceStompTest {
     final JwtDecoder decoder = mock(JwtDecoder.class);
-    final ChatParticipantRepository participants = mock(ChatParticipantRepository.class);
-    final WebSocketAuthInterceptor interceptor = new WebSocketAuthInterceptor(decoder, participants);
+    final WebSocketAuthInterceptor interceptor = new WebSocketAuthInterceptor(decoder);
 
     Message<byte[]> frame(StompCommand command, String destination, boolean authenticated) {
         var a = StompHeaderAccessor.create(command);
@@ -46,9 +44,7 @@ class MissionWorkspaceStompTest {
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
         for (String destination : java.util.List.of("/user/queue/image-quality-events", "/queue/mission-events", "/topic/chat/room", "/user/queue/mission-events", "/topic/notifications/refresh"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SEND, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
-        when(participants.existsByChatRoomIdAndUserId("room", "subject")).thenReturn(true);
-        assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/chat/room/typing", true), null)).isNotNull();
-        assertThat(interceptor.preSend(frame(StompCommand.SEND, "/app/chat/room/send", true), null)).isNotNull();
-        assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/chat/private", true), null)).isInstanceOf(IllegalArgumentException.class);
+        for (String destination : java.util.List.of("/topic/chat/room", "/app/chat/room/send"))
+            assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
     }
 }

@@ -6,7 +6,7 @@ from mathutils import Vector
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "Forest3D" / "green_pad_objects_report.json"
+OUT = ROOT / "drone" / "Forest3D" / "green_pad_objects_report.json"
 
 
 def world_bounds(obj):

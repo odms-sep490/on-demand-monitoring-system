@@ -26,7 +26,7 @@ EXCLUDED_NODE_PREFIXES = ("Ref_",)
 
 
 def load_mesh(model_name: str) -> trimesh.Trimesh | None:
-    path = ROOT / "Forest3D" / "models" / model_name / "meshes" / f"{model_name}.glb"
+    path = ROOT / "drone" / "Forest3D" / "models" / model_name / "meshes" / f"{model_name}.glb"
     if not path.exists():
         return None
 

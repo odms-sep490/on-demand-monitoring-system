@@ -44,7 +44,7 @@ def resolve_project_root() -> Path:
         return Path(configured)
 
     source_candidate = Path(__file__).resolve().parent.parent
-    if (source_candidate / "Forest3D").exists() and (source_candidate / "ondemandmonitoring").exists():
+    if (source_candidate / "drone" / "Forest3D").exists() and (source_candidate / "ondemandmonitoring").exists():
         return source_candidate
 
     return Path.cwd()

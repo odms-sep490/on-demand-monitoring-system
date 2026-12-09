@@ -3,12 +3,6 @@ $env:PYTHONUTF8 = '1'
 $repo = Split-Path $PSScriptRoot -Parent
 $ollamaBaseUrl = 'http://127.0.0.1:11434'
 $config = Join-Path $repo '.env'
-$ttsLine = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config | Where-Object { $_ -match '^TTS_PROVIDER=' } | Select-Object -Last 1 }
-$ttsProvider = if ($ttsLine) { ($ttsLine -split '=', 2)[1].Trim().Trim('"').Trim("'") } else { 'zerotts' }
-# ElevenLabs speech is served by Spring, so it does not need the local worker.
-if ($ttsProvider -ne 'elevenlabs') {
-    & (Join-Path $PSScriptRoot 'start-vieneu-tts.ps1')
-}
 $desiredLine = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config | Where-Object { $_ -match '^ORDER_AGENT_MODEL=' } | Select-Object -Last 1 }
 $desiredModel = if ($desiredLine) { ($desiredLine -split '=',2)[1].Trim().Trim('"') } else { 'odm-order-qwen:3b' }
 try {

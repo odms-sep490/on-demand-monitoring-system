@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,7 @@ public class ServiceDeliverableController {
     @Operation(summary = "Create service-deliverable link",
             description = "Links a monitoring service with a deliverable type")
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     public ResponseEntity<ApiResponse<ServiceDeliverableResponse>> create(
             @Valid @RequestBody ServiceDeliverableRequest request) {
         ServiceDeliverableResponse response = serviceDeliverableService.create(request);
@@ -62,6 +64,7 @@ public class ServiceDeliverableController {
     @Operation(summary = "Delete service-deliverable link",
             description = "Removes a service-deliverable link by its ID")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     public ResponseEntity<ApiResponse<Void>> delete(@PathVariable String id) {
         serviceDeliverableService.delete(id);
         return ResponseEntity.ok(ApiResponse.ok("Service deliverable link deleted successfully", null));

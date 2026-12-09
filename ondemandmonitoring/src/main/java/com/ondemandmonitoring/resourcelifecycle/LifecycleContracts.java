@@ -312,6 +312,12 @@ public final class LifecycleContracts {
             String missionId, String missionCode, int failedChecks, int totalChecks,
             java.util.List<String> failedItems, java.time.Instant checkedAt) {}
 
+    /** state: PENDING (waiting for a manager), REPLACED or CLOSED (no longer actionable). */
+    public record DeviceReplacementRequestResponse(String assignmentId, String deviceId, String deviceName,
+            String missionId, String missionCode, String requestedByName, String reason, String state,
+            String replacementDeviceName, java.time.Instant requestedAt) {}
+
     public record ResourceIssuesResponse(java.util.List<StaffDeclineResponse> staffDeclines,
-            java.util.List<FailedDeviceCheckResponse> failedDeviceChecks) {}
+            java.util.List<FailedDeviceCheckResponse> failedDeviceChecks,
+            java.util.List<DeviceReplacementRequestResponse> deviceReplacementRequests) {}
 }

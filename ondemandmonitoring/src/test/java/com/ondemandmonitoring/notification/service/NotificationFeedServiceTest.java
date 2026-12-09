@@ -52,6 +52,8 @@ class NotificationFeedServiceTest {
     private com.ondemandmonitoring.finance.repository.InvoiceRepository invoices;
     @Mock
     private com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions;
+    @Mock
+    private com.ondemandmonitoring.delivery.repository.ResultReviewRoundRepository reviewRounds;
     @InjectMocks
     private NotificationFeedService service;
 
@@ -87,6 +89,29 @@ class NotificationFeedServiceTest {
         assertEquals(2, response.items().size());
         assertEquals(NotificationType.MISSION_REVIEW_REQUIRED, response.items().get(0).type());
         assertEquals(NotificationType.MISSION_WARNING, response.items().get(1).type());
+    }
+
+    @Test
+    void customerIsToldWhenAPublishedResultAwaitsReview() {
+        when(currentUser.getCurrentUser()).thenReturn(user("customer-1", RoleCode.CUSTOMER));
+        var round = new com.ondemandmonitoring.delivery.domain.ResultReviewRound();
+        round.setId("round-1");
+        round.setOrder(order("order-1", "ORD-1", OrderStatus.IN_PROGRESS));
+        round.setMissionId("mission-1");
+        round.setPublishedAt(Instant.parse("2026-12-08T09:00:00Z"));
+        when(reviewRounds.findCustomerRounds(eq("customer-1"),
+                eq(com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus.OPEN), any(Pageable.class)))
+                .thenReturn(List.of(round));
+        when(orders.findByCustomer_IdOrderByCreatedAtDesc(eq("customer-1"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+        when(missions.findByOrder_Customer_IdAndStatusIn(eq("customer-1"), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        var item = service.listForCurrentUser(30).items().getFirst();
+
+        assertEquals(NotificationType.ORDER_RESULT_AVAILABLE, item.type());
+        assertEquals("order-1", item.entityId());
+        assertEquals("review-round:round-1:result_available", item.id());
     }
 
     @Test

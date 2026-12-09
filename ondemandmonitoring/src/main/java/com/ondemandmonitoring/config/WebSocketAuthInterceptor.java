@@ -1,6 +1,5 @@
-package com.ondemandmonitoring.chat.config;
+package com.ondemandmonitoring.config;
 
-import com.ondemandmonitoring.chat.repositories.ChatParticipantRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -20,15 +19,12 @@ import java.util.List;
 public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
     private final JwtDecoder jwtDecoder;
-    private final ChatParticipantRepository chatParticipantRepository;
 
     public WebSocketAuthInterceptor(
             @Qualifier("cognitoAccessTokenDecoder")
-            JwtDecoder jwtDecoder,
-            ChatParticipantRepository chatParticipantRepository
+            JwtDecoder jwtDecoder
     ) {
         this.jwtDecoder = jwtDecoder;
-        this.chatParticipantRepository = chatParticipantRepository;
     }
 
     @Override
@@ -102,62 +98,10 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
                     || "/user/queue/order-events".equals(destination)
                     || "/user/queue/image-quality-events".equals(destination)
                     || "/topic/notifications/refresh".equals(destination));
-            boolean chatDestination = destination != null && (StompCommand.SUBSCRIBE.equals(command)
-                    ? destination.matches("/topic/chat/[^/*#]+(?:/(?:typing|read))?")
-                    : destination.matches("/app/chat/[^/*#]+/(?:send|typing|read)"));
-            if (!userQueue && !chatDestination)
+            if (!userQueue)
                 throw new IllegalArgumentException("WebSocket destination is not allowed");
-
-            String roomId = extractRoomId(destination);
-
-            if (roomId != null) {
-
-                String userId = accessor.getUser().getName();
-
-                boolean participant =
-                        chatParticipantRepository
-                                .existsByChatRoomIdAndUserId(
-                                        roomId,
-                                        userId
-                                );
-
-                if (!participant) {
-                    throw new IllegalArgumentException(
-                            "You are not allowed to access this chat room"
-                    );
-                }
-            }
         }
 
         return MessageBuilder.createMessage(message.getPayload(), accessor.getMessageHeaders());
-    }
-
-    private String extractRoomId(String destination) {
-
-        if (destination == null) {
-            return null;
-        }
-
-        String topicPrefix = "/topic/chat/";
-
-        if (destination.startsWith(topicPrefix)) {
-
-            String path =
-                    destination.substring(topicPrefix.length());
-
-            return path.split("/")[0];
-        }
-
-        String appPrefix = "/app/chat/";
-
-        if (destination.startsWith(appPrefix)) {
-
-            String path =
-                    destination.substring(appPrefix.length());
-
-            return path.split("/")[0];
-        }
-
-        return null;
     }
 }

@@ -7,7 +7,7 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.blend"
-REPORT = ROOT / "Forest3D" / "near_pad_objects_report.json"
+REPORT = ROOT / "drone" / "Forest3D" / "near_pad_objects_report.json"
 
 
 def bounds(obj):

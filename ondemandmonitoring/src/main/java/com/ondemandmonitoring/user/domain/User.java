@@ -4,6 +4,7 @@ import com.ondemandmonitoring.common.entity.BaseEntity;
 import com.ondemandmonitoring.role.domain.Role;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.ColumnTransformer;
 import java.time.OffsetDateTime;
 
@@ -42,7 +43,8 @@ public class User extends BaseEntity {
     @Builder.Default
     private Boolean isActive = true;
 
-    @Column(name = "office_maintenance")
+    @Column(name = "office_maintenance", nullable = false)
+    @ColumnDefault("false")
     private boolean officeMaintenance;
 
     @Column(name = "last_login_at")

@@ -2602,12 +2602,6 @@ public class MissionService implements IMissionService {
                         "Mission has no current main device assignment"));
     }
 
-    private String getCurrentStaffId(String missionId) {
-        return missionStaffAssignmentRepository.findFirstByMissionIdOrderByAssignedAtDesc(missionId)
-                .map(assignment -> assignment.getStaff() != null && assignment.getStaff().getId() != null
-                        ? assignment.getStaff().getId().toString()
-                        : null)
-                .orElse(null);
-    }
+
 
 }

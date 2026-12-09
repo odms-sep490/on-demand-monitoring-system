@@ -8,8 +8,8 @@ from mathutils import Vector
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.blend"
 BACKUP = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.before-tree-clear.blend"
-FOREST_GLB = ROOT / "Forest3D" / "models" / "compact_forest" / "meshes" / "compact_forest.glb"
-REPORT = ROOT / "Forest3D" / "compact_forest_obstacle_removal_report.json"
+FOREST_GLB = ROOT / "drone" / "Forest3D" / "models" / "compact_forest" / "meshes" / "compact_forest.glb"
+REPORT = ROOT / "drone" / "Forest3D" / "compact_forest_obstacle_removal_report.json"
 
 
 def classify(obj):

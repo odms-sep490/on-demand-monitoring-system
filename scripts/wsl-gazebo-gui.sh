@@ -12,7 +12,7 @@ case "$SIM_WORLD" in
 esac
 
 if [ "$SIM_WORLD" = "compact" ] || [ "$SIM_WORLD" = "legacy" ]; then
-    FOREST3D_PATH="${FOREST3D_PATH:-$PROJECT_PATH/Forest3D}"
+    FOREST3D_PATH="${FOREST3D_PATH:-$PROJECT_PATH/drone/Forest3D}"
     PX4_ROOT="${PX4_ROOT:-$HOME/PX4-Autopilot}"
     FOREST3D_GZ_GUI_CONFIG="${FOREST3D_GZ_GUI_CONFIG:-$FOREST3D_PATH/gui/forest_monitoring_gui.config}"
     export GZ_SIM_RESOURCE_PATH="${FOREST3D_PATH}:${FOREST3D_PATH}/models:${PX4_ROOT}/Tools/simulation/gz/models:${PX4_ROOT}/Tools/simulation/gz/worlds:${GZ_SIM_RESOURCE_PATH:-}"

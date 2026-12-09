@@ -32,13 +32,12 @@ public class OrderConversationService {
     @org.springframework.beans.factory.annotation.Autowired
     private FlightScheduleSettingsService flightScheduleSettings;
     private final ObjectMapper json;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private ElevenLabsTtsService elevenLabsTts;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private EdgeTtsService edgeTts;
     private final java.util.concurrent.Semaphore inferenceSlots = new java.util.concurrent.Semaphore(2);
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
     @Value("${DESCRIPTION_AI_TOKEN:}") private String workerToken;
+    @Value("${MIMI_D3_TTS_URL:http://127.0.0.1:8003}") private String localSpeechUrl;
+    private final HttpClient localSpeechClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3)).build();
     public record Revision(@Min(0) long revision) {}
     public record Message(@Min(0) long revision,@NotBlank @Size(max=80) String requestId,@NotBlank @Size(max=2000) String text,
             @Size(max=20) Map<String,Object> customerContext) {
@@ -87,35 +86,76 @@ public class OrderConversationService {
         owned(id);
         return synthesizeSpeechStream(text);
     }
-    // Speech order: ElevenLabs when it is the primary provider, otherwise (or on failure) Edge TTS.
     public ElevenLabsTtsService.StreamingSpeech synthesizeSpeechStream(String text) {
-        var edge = requireEdgeTts();
-        if (!edge.isPrimaryProvider() && elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
-            try {
-                return elevenLabsTts.synthesizeStream(text);
-            } catch (ApiException e) {
-                LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
-            }
-        }
-        return edge.synthesizeStream(text);
+        var audio = synthesizeSpeechAudio(text);
+        return new ElevenLabsTtsService.StreamingSpeech(out -> out.write(audio.bytes()),
+                audio.contentType(), audio.provider(), audio.modelId(), audio.cacheHit(), audio.latencyMs());
     }
-    public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String text) {
-        var edge = requireEdgeTts();
-        if (!edge.isPrimaryProvider() && elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
-            try {
-                return elevenLabsTts.synthesize(text);
-            } catch (ApiException e) {
-                LOG.warn("ElevenLabs TTS failed ({}), falling back to free Edge Neural Vietnamese TTS", e.getMessage());
+
+    @Transactional(readOnly = true)
+    public ElevenLabsTtsService.StreamingSpeech speechPcm(String id, String rawText) {
+        owned(id);
+        String text = speechText(rawText);
+        try {
+            var response = localSpeechClient.send(localSpeechRequest("/speech/pcm", text),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode() == 200) {
+                return new ElevenLabsTtsService.StreamingSpeech(out -> {
+                    try (var input = response.body()) {
+                        byte[] bytes = new byte[8192];
+                        int length;
+                        while ((length = input.read(bytes)) != -1) {
+                            out.write(bytes, 0, length);
+                            out.flush();
+                        }
+                    }
+                }, "application/octet-stream", "mimi-d3", "blaze-d3", false, 0);
             }
+            response.body().close();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            LOG.warn("Local MiMi PCM request failed: {}", e.getClass().getSimpleName());
         }
-        return edge.synthesize(text);
+        throw new ApiException(ErrorCode.AI_PROVIDER_UNAVAILABLE, "Giọng MiMi local chưa sẵn sàng.");
+    }
+
+    private static String speechText(String rawText) {
+        String text = ElevenLabsTtsService.sanitizeForSpeech(rawText);
+        if (text.isBlank()) throw new ApiException(ErrorCode.INVALID_REQUEST, "Nội dung đọc trống.");
+        return text.length() > 500 ? text.substring(0, 500) : text;
+    }
+
+    private HttpRequest localSpeechRequest(String path, String text) throws java.io.IOException {
+        return HttpRequest.newBuilder(URI.create(localSpeechUrl + path))
+                .timeout(Duration.ofSeconds(90))
+                .header("Content-Type", "application/json")
+                .header("X-Internal-Token", workerToken)
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("text", text))))
+                .build();
+    }
+
+    public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String rawText) {
+        String text = speechText(rawText);
+        long started = System.nanoTime();
+        try {
+            var request = localSpeechRequest("/speech", text);
+            var response = localSpeechClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 200 && response.body().length > 44
+                    && response.headers().firstValue("Content-Type").orElse("").startsWith("audio/wav")) {
+                return new ElevenLabsTtsService.SpeechAudio(response.body(), "audio/wav", "mimi-d3",
+                        "blaze-d3", false, Duration.ofNanos(System.nanoTime() - started).toMillis());
+            }
+            LOG.warn("Local MiMi speech worker returned HTTP {}", response.statusCode());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            LOG.warn("Local MiMi speech worker failed: {}", e.getClass().getSimpleName());
+        }
+        throw new ApiException(ErrorCode.AI_PROVIDER_UNAVAILABLE, "Giọng MiMi local chưa sẵn sàng.");
     }
     public byte[] synthesizeSpeech(String text) {
         return synthesizeSpeechAudio(text).bytes();
-    }
-    private EdgeTtsService requireEdgeTts() {
-        if (edgeTts == null) throw new ApiException(ErrorCode.INVALID_REQUEST,"Chưa kết nối được giọng đọc tiếng Việt.");
-        return edgeTts;
     }
     @SuppressWarnings("unchecked")
     @Transactional public View message(String id,Message input) {

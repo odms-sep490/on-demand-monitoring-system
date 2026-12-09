@@ -21,9 +21,7 @@ function Copy-PackageDirectory([string]$Source, [string]$Destination) {
         "venv",
         ".pytest_cache",
         "__pycache__",
-        (Join-Path $Source "untitled1"),
-        (Join-Path $Source "drone\Blender"),
-        (Join-Path $Source "drone\Forest3D")
+        (Join-Path $Source "untitled1")
     )
 
     $droneRoot = Join-Path $Source "drone"
@@ -42,7 +40,7 @@ function Copy-PackageDirectory([string]$Source, [string]$Destination) {
 }
 
 function Assert-PackageAssets([string]$Root) {
-    $forest3DPath = Join-Path $Root "Forest3D"
+    $forest3DPath = Join-Path $Root "drone\Forest3D"
     $worldFile = Join-Path $forest3DPath "worlds\forest_monitoring_compact.sdf"
     $fastDemoWorldFile = Join-Path $forest3DPath "worlds\forest_monitoring_compact_fast_demo.sdf"
     $requiredModels = @(

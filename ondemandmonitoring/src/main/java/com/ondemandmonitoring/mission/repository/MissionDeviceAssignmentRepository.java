@@ -46,6 +46,18 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
             @org.springframework.data.repository.query.Param("staffId") String staffId,
             org.springframework.data.domain.Pageable pageable);
 
+    /** Every replacement request still on record, including drones that were already swapped out. */
+    @Query("""
+            SELECT assignment FROM MissionDeviceAssignment assignment
+            JOIN FETCH assignment.mission
+            JOIN FETCH assignment.device
+            LEFT JOIN FETCH assignment.replacementAssignment replacement
+            LEFT JOIN FETCH replacement.device
+            WHERE assignment.replacementRequestedAt IS NOT NULL
+            ORDER BY assignment.replacementRequestedAt DESC, assignment.id DESC
+            """)
+    List<MissionDeviceAssignment> findAllReplacementRequests();
+
     boolean existsByMissionId(String missionId);
 
     Optional<MissionDeviceAssignment> findFirstByMissionIdOrderByCreatedAtDesc(String missionId);

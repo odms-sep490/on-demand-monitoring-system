@@ -5,7 +5,7 @@ from pathlib import Path
 import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT = ROOT / "Forest3D" / "compact_export_report.json"
+REPORT = ROOT / "drone" / "Forest3D" / "compact_export_report.json"
 OUT_DIR = ROOT / "ondemandmonitoring" / "src" / "main" / "resources" / "static" / "simulation-viewer"
 OUT_IMAGE = OUT_DIR / "simulation_map_top.png"
 OUT_META = OUT_DIR / "simulation-map.json"
@@ -146,7 +146,7 @@ def main():
         "image": "/simulation-viewer/simulation_map_top.png",
         "imageVersion": image_version,
         "sourceBlender": report["source"],
-        "sourceWorld": str(ROOT / "Forest3D" / "worlds" / "forest_monitoring_compact.sdf"),
+        "sourceWorld": str(ROOT / "drone" / "Forest3D" / "worlds" / "forest_monitoring_compact.sdf"),
         "worldName": "forest_monitoring_compact",
         "minX": min_x,
         "maxX": max_x,

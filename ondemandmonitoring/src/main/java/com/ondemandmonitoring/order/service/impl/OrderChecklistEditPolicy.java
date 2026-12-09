@@ -68,7 +68,8 @@ public class OrderChecklistEditPolicy {
                 return EditCapability.blocked("NEEDS_INFO_SCOPE_RESTRICTED", ErrorCode.ORDER_CHECKLIST_EDIT_LOCKED);
             }
         }
-        if (order.getExecutionPlan().getStatus() == ExecutionPlanStatus.FINALIZED || order.getExecutionPlan().getRevision() > 0) {
+        var plan = order.getExecutionPlan();
+        if (plan != null && (plan.getStatus() == ExecutionPlanStatus.FINALIZED || plan.getRevision() > 0)) {
             return EditCapability.blocked("EXECUTION_STARTED", ErrorCode.ORDER_CHECKLIST_EDIT_LOCKED);
         }
 

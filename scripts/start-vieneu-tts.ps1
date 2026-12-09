@@ -1,3 +1,5 @@
+param([switch]$Backup)
+
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $config = Join-Path $repo '.env'
@@ -20,7 +22,7 @@ if (Test-Path -LiteralPath $config) {
 if ($settings.ContainsKey('DESCRIPTION_AI_TOKEN')) {
     $env:DESCRIPTION_AI_TOKEN = $settings['DESCRIPTION_AI_TOKEN']
 }
-$provider = if ($settings.ContainsKey('TTS_PROVIDER')) { $settings['TTS_PROVIDER'].ToLowerInvariant() } else { 'zerotts' }
+$provider = if (!$Backup -and $settings.ContainsKey('TTS_PROVIDER')) { $settings['TTS_PROVIDER'].ToLowerInvariant() } else { 'zerotts' }
 if ($provider -ne 'zerotts') {
     throw 'TTS_PROVIDER must be zerotts.'
 }

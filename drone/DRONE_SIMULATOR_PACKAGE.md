@@ -33,22 +33,22 @@ bucket configuration.
 
 The compact simulator package includes:
 
-- `Forest3D/worlds/forest_monitoring_compact.sdf`
-- `Forest3D/worlds/forest_monitoring_compact_fast_demo.sdf`
-- `Forest3D/models/x500_mono_cam_down`
-- `Forest3D/models/compact_terrain`
-- `Forest3D/models/compact_terrain_fast_demo`
-- `Forest3D/models/compact_water`
-- `Forest3D/models/compact_roads`
-- `Forest3D/models/compact_bridges`
-- `Forest3D/models/compact_home`
-- `Forest3D/models/compact_highrise`
-- `Forest3D/models/compact_zones`
-- `Forest3D/models/compact_forest`
-- `Forest3D/models/compact_thermal_sources`
-- `Forest3D/models/compact_environment_props`
-- `Forest3D/models/compact_mountains`
-- `Forest3D/models/compact_airport`
+- `drone/Forest3D/worlds/forest_monitoring_compact.sdf`
+- `drone/Forest3D/worlds/forest_monitoring_compact_fast_demo.sdf`
+- `drone/Forest3D/models/x500_mono_cam_down`
+- `drone/Forest3D/models/compact_terrain`
+- `drone/Forest3D/models/compact_terrain_fast_demo`
+- `drone/Forest3D/models/compact_water`
+- `drone/Forest3D/models/compact_roads`
+- `drone/Forest3D/models/compact_bridges`
+- `drone/Forest3D/models/compact_home`
+- `drone/Forest3D/models/compact_highrise`
+- `drone/Forest3D/models/compact_zones`
+- `drone/Forest3D/models/compact_forest`
+- `drone/Forest3D/models/compact_thermal_sources`
+- `drone/Forest3D/models/compact_environment_props`
+- `drone/Forest3D/models/compact_mountains`
+- `drone/Forest3D/models/compact_airport`
 - `ondemandmonitoring/src/main/resources/static/simulation-viewer`
 
 The launch scripts validate these files before starting, so missing map or model

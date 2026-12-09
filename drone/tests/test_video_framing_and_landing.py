@@ -29,7 +29,7 @@ def load_symbol(name, state):
 
 class VideoFramingAndLandingTest(unittest.TestCase):
     def test_compact_camera_commands_follow_the_physical_joint_limits(self):
-        model = ET.parse(SOURCE.parents[1]/'Forest3D/models/x500_mono_cam_down/model.sdf').getroot()
+        model = ET.parse(SOURCE.parents[1]/'drone/Forest3D/models/x500_mono_cam_down/model.sdf').getroot()
         limits = model.find('.//joint[@name="CameraJoint"]/axis/limit')
         profile = (SOURCE.parents[1]/'scripts/wsl-compact-demo-profile.sh').read_text(encoding='utf-8')
         front = float(re.search(r'CAMERA_FRONT_JOINT_POSITION_RAD=([\d.\-]+)', profile).group(1))
@@ -135,14 +135,14 @@ class VideoFramingAndLandingTest(unittest.TestCase):
         self.assertEqual(gateway._latest_jpeg(preview=True), b'DOWN')
 
     def test_recording_lens_keeps_all_building_corners_inside_the_frame(self):
-        root = ET.parse(SOURCE.parents[1]/'Forest3D/models/x500_mono_cam_down/model.sdf').getroot()
+        root = ET.parse(SOURCE.parents[1]/'drone/Forest3D/models/x500_mono_cam_down/model.sdf').getroot()
         sensor = next(s for s in root.findall('.//sensor') if s.get('name') == 'camera_video')
         self.assertEqual(sensor.get('type'), 'camera')
         self.assertGreaterEqual(float(sensor.findtext('camera/clip/near')), 2)
         hfov = float(sensor.findtext('camera/horizontal_fov'))
         aspect = int(sensor.findtext('camera/image/width')) / int(sensor.findtext('camera/image/height'))
         import numpy as np
-        asset = SOURCE.parents[1] / 'Forest3D/models/compact_highrise'
+        asset = SOURCE.parents[1] / 'drone/Forest3D/models/compact_highrise'
         model = ET.parse(asset/'model.sdf').getroot()
         link = model.find('.//link')
         pose = np.array(list(map(float, link.findtext('pose').split()[:3])))

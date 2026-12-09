@@ -1,6 +1,5 @@
 package com.ondemandmonitoring.config;
 
-import com.ondemandmonitoring.chat.config.WebSocketAuthInterceptor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;

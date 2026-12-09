@@ -3,7 +3,7 @@
 Tu nay sua code Forest3D truc tiep trong IntelliJ IDEA tai:
 
 ```text
-C:\Users\ACER\Documents\GitHub\doan\on-demand-monitoring-system\Forest3D
+C:\Users\ACER\Documents\GitHub\doan\on-demand-monitoring-system\drone\Forest3D
 ```
 
 Ban khong can mo Ubuntu de sua file nua.
@@ -19,7 +19,7 @@ Ban khong can mo Ubuntu de sua file nua.
 Gazebo va PX4 van dang cai trong WSL Ubuntu, nen khi can chay simulator tu Windows/IDEA terminal, dung:
 
 ```powershell
-.\Forest3D\run_forest_monitoring.ps1
+.\drone\Forest3D\run_forest_monitoring.ps1
 ```
 
 Neu muon generate lai world:
@@ -42,4 +42,4 @@ Trong Gazebo Entity Tree, map moi phai co cac entity nhu:
 
 Neu Entity Tree van hien `grasspatch`, `grasspatch_0`, `Pine Tree_11`,
 `Pine Tree_12`..., ban dang mo nham world cu cua PX4, khong phai
-`Forest3D/worlds/forest_monitoring.sdf`.
+`drone/Forest3D/worlds/forest_monitoring.sdf`.

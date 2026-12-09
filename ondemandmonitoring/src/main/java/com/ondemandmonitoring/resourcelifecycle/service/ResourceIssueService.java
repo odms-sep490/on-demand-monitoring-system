@@ -12,20 +12,29 @@ import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionDeviceAssignment;
 import com.ondemandmonitoring.mission.domain.MissionStaffAssignment;
 import com.ondemandmonitoring.mission.enums.MissionStaffAssignmentStatus;
+import com.ondemandmonitoring.mission.enums.MissionStatus;
+import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
+import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.DeviceReplacementRequestResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.FailedDeviceCheckResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.ResourceIssuesResponse;
 import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.StaffDeclineResponse;
+import com.ondemandmonitoring.user.domain.User;
+import com.ondemandmonitoring.user.repository.UserRepository;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Read model for the manager's follow-up lists: declined assignments and failed drone checks. */
+/** Read model for the manager's follow-up lists: declines, failed drone checks and replacement requests. */
 @Service
 @RequiredArgsConstructor
 public class ResourceIssueService {
@@ -33,10 +42,12 @@ public class ResourceIssueService {
     private final MissionStaffAssignmentRepository assignments;
     private final PersistedPreDeviceCheckRepository preChecks;
     private final PersistedPostDeviceCheckRepository postChecks;
+    private final MissionDeviceAssignmentRepository deviceAssignments;
+    private final UserRepository users;
 
     @Transactional(readOnly = true)
     public ResourceIssuesResponse list() {
-        return new ResourceIssuesResponse(staffDeclines(), failedDeviceChecks());
+        return new ResourceIssuesResponse(staffDeclines(), failedDeviceChecks(), deviceReplacementRequests());
     }
 
     private List<StaffDeclineResponse> staffDeclines() {
@@ -71,6 +82,41 @@ public class ResourceIssueService {
         return Stream.concat(pre, post)
                 .sorted(Comparator.comparing(FailedDeviceCheckResponse::checkedAt, newestFirst()))
                 .toList();
+    }
+
+    private List<DeviceReplacementRequestResponse> deviceReplacementRequests() {
+        List<MissionDeviceAssignment> rows = deviceAssignments.findAllReplacementRequests();
+        Map<String, String> requesters = users.findAllById(rows.stream()
+                        .map(MissionDeviceAssignment::getReplacementRequestedBy)
+                        .filter(Objects::nonNull).distinct().toList())
+                .stream()
+                .collect(Collectors.toMap(User::getId, ResourceIssueService::displayName));
+        return rows.stream().map(row -> {
+            var device = row.getDevice();
+            var replacement = row.getReplacementAssignment();
+            Mission mission = row.getMission();
+            return new DeviceReplacementRequestResponse(row.getId(), device.getId(), device.getName(),
+                    mission.getId(), mission.getMissionCode(), requesters.get(row.getReplacementRequestedBy()),
+                    row.getReplacementRequestReason(), replacementState(row),
+                    replacement == null ? null : replacement.getDevice().getName(),
+                    row.getReplacementRequestedAt());
+        }).toList();
+    }
+
+    private static String replacementState(MissionDeviceAssignment row) {
+        if (row.getReleasedAt() != null) {
+            // Both replacement paths mark the old row: by linking the new one or by its release reason.
+            boolean replaced = row.getReplacementAssignment() != null
+                    || (row.getReleaseReason() != null && row.getReleaseReason().startsWith("Replaced by"));
+            return replaced ? "REPLACED" : "CLOSED";
+        }
+        boolean missionOver = Set.of(MissionStatus.COMPLETED, MissionStatus.FAILED, MissionStatus.CANCELLED)
+                .contains(row.getMission().getStatus());
+        return missionOver ? "CLOSED" : "PENDING";
+    }
+
+    private static String displayName(User user) {
+        return user.getFullName() != null ? user.getFullName() : user.getEmail();
     }
 
     private static FailedDeviceCheckResponse failedCheck(String id, String phase, Mission mission,

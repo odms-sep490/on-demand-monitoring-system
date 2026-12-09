@@ -8,7 +8,8 @@ zero PyTorch dependency) with persistent per-connection LSTM hidden states (h, c
 Features:
   - True neural speech probability [0.0..1.0] (rejects keyboard clicks, fans, ambient hum)
   - Dual-threshold hysteresis (speech_threshold=0.50, neg_threshold=0.35) for smooth Vietnamese prosody
-  - 160 ms pre-roll ring buffer so initial consonants ("kh", "ch", "t", "gi") are never clipped
+  - 320 ms pre-roll ring buffer so initial consonants ("kh", "ch", "t", "gi") are never clipped;
+    at 160 ms a short "Tiếp tục." was transcribed as "chậu."
   - Stricter barge-in threshold (0.68) during TTS playback
   - Safe max-utterance duration cap (default 25 s)
 """
@@ -46,7 +47,8 @@ class SileroStreamingVad:
         barge_threshold: float | None = None,
         min_speech_ms: int = 64,
         min_silence_ms: int | None = None,
-        pre_roll_ms: int = 160,
+        pre_roll_ms: int = 320,
+        barge_min_ms: int | None = None,
         max_speech_ms: int = 25_000,
     ) -> None:
         self.speech_threshold = (
@@ -66,6 +68,10 @@ class SileroStreamingVad:
         )
         self.window_ms = int(WINDOW_SAMPLES * 1000 / SAMPLE_RATE)  # 32 ms
         self.min_speech_windows = max(1, (min_speech_ms + self.window_ms - 1) // self.window_ms)
+        # MiMi's own voice from laptop speakers scored up to 0.90 but never stayed above the barge
+        # threshold for more than 160 ms; 256 ms still catches a single "Khoan."
+        barge_ms = barge_min_ms if barge_min_ms is not None else int(os.getenv("VAD_BARGE_MIN_MS", "256"))
+        self.barge_min_windows = max(1, (barge_ms + self.window_ms - 1) // self.window_ms)
         silence_ms = (
             min_silence_ms
             if min_silence_ms is not None
@@ -85,7 +91,8 @@ class SileroStreamingVad:
 
         # Frame accumulator & endpointing state
         self._pending_pcm = np.zeros(0, dtype=np.int16)
-        self._pre_roll: deque[np.ndarray] = deque(maxlen=self.pre_roll_windows)
+        # Long enough to keep the pre-roll before a barge-in, which is confirmed later than normal speech.
+        self._pre_roll: deque[np.ndarray] = deque(maxlen=self.pre_roll_windows + self.barge_min_windows)
         self._speech_chunks: list[np.ndarray] = []
         self.in_speech: bool = False
         self.speech_windows: int = 0
@@ -139,7 +146,7 @@ class SileroStreamingVad:
                 self._pre_roll.append(win)
                 if prob >= self.barge_threshold:
                     self.speech_windows += 1
-                    if self.speech_windows >= self.min_speech_windows:
+                    if self.speech_windows >= self.barge_min_windows:
                         self.in_speech = True
                         self._speech_chunks = list(self._pre_roll)
                         self.silence_windows = 0
@@ -155,7 +162,7 @@ class SileroStreamingVad:
                     self.speech_windows += 1
                     if self.speech_windows >= self.min_speech_windows:
                         self.in_speech = True
-                        self._speech_chunks = list(self._pre_roll)
+                        self._speech_chunks = list(self._pre_roll)[-self.pre_roll_windows:]
                         self.silence_windows = 0
                         self.total_speech_windows = len(self._speech_chunks)
                         events.append(VadEvent(kind="vad_start", speech_prob=round(prob, 4)))

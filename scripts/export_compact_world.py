@@ -9,11 +9,11 @@ from mathutils import Vector
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "Blender" / "uav-monitoring-compact-world-v7.blend"
-MODEL_ROOT = ROOT / "Forest3D" / "models"
-REPORT = ROOT / "Forest3D" / "compact_export_report.json"
-MANIFEST = ROOT / "Forest3D" / "compact_export_manifest.json"
-WORLD = ROOT / "Forest3D" / "worlds" / "forest_monitoring_compact.sdf"
+SRC = ROOT / "drone" / "Blender" / "uav-monitoring-compact-world-v7.blend"
+MODEL_ROOT = ROOT / "drone" / "Forest3D" / "models"
+REPORT = ROOT / "drone" / "Forest3D" / "compact_export_report.json"
+MANIFEST = ROOT / "drone" / "Forest3D" / "compact_export_manifest.json"
+WORLD = ROOT / "drone" / "Forest3D" / "worlds" / "forest_monitoring_compact.sdf"
 
 # Stable simulation extent shared by Gazebo, the backend and browser overlays.
 # Scene decoration may move or be removed without changing this coordinate frame.

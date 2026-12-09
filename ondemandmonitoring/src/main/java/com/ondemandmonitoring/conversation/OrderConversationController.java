@@ -33,8 +33,10 @@ public class OrderConversationController {
     }
     @PostMapping(value="/{id}/speech/stream")
     public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> speechStream(
-            @PathVariable String id, @Valid @RequestBody Speech input) {
-        var stream = service.speechStream(id, input.text());
+            @PathVariable String id, @Valid @RequestBody Speech input,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "Accept", defaultValue = "") String accept) {
+        var stream = "application/octet-stream".equals(accept)
+                ? service.speechPcm(id, input.text()) : service.speechStream(id, input.text());
         return org.springframework.http.ResponseEntity.ok()
                 .header("Cache-Control", "no-store")
                 .header("Content-Type", stream.contentType())

@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,7 @@ public class DeliverableTypeController {
 
     @Operation(summary = "Create deliverable type", description = "Creates a new deliverable type")
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     public ResponseEntity<ApiResponse<DeliverableTypeResponse>> create(
             @Valid @RequestBody DeliverableTypeRequest request) {
         DeliverableTypeResponse response = deliverableTypeService.create(request);
@@ -61,6 +63,7 @@ public class DeliverableTypeController {
 
     @Operation(summary = "Update deliverable type", description = "Updates an existing deliverable type by its ID")
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     public ResponseEntity<ApiResponse<DeliverableTypeResponse>> update(
             @PathVariable String id,
             @Valid @RequestBody DeliverableTypeRequest request) {
@@ -70,6 +73,7 @@ public class DeliverableTypeController {
 
     @Operation(summary = "Delete deliverable type", description = "Soft-deletes a deliverable type by setting isActive to false")
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     public ResponseEntity<ApiResponse<Void>> delete(@PathVariable String id) {
         deliverableTypeService.delete(id);
         return ResponseEntity.ok(ApiResponse.ok("Deliverable type deleted successfully", null));

@@ -42,7 +42,8 @@ public class DeviceCombinationAvailabilityQuery {
             SELECT
                 days.slot_date,
                 mc.type_combination,
-                COUNT(dev.id) AS available_count
+                COUNT(dev.id) AS available_count,
+                string_agg(dev.id::text || chr(9) || dev.name, chr(10) ORDER BY dev.name) AS devices
             FROM days
             CROSS JOIN model_combos mc
             JOIN devices dev ON dev.model_id = mc.device_model_id
@@ -89,6 +90,7 @@ public class DeviceCombinationAvailabilityQuery {
             LocalDate slotDate = rs.getObject("slot_date", LocalDate.class);
             String combination = rs.getString("type_combination");
             int count = rs.getInt("available_count");
+            String devices = rs.getString("devices");
             if (slotDate != null && combination != null && !combination.isBlank() && count > 0) {
                 List<String> codes = Arrays.stream(combination.split(","))
                         .map(String::strip)
@@ -96,7 +98,8 @@ public class DeviceCombinationAvailabilityQuery {
                         .toList();
                 if (!codes.isEmpty()) {
                     byDate.computeIfAbsent(slotDate, ignored -> new ArrayList<>())
-                            .add(new CombinationSupply(codes, count));
+                            .add(new CombinationSupply(
+                                    codes, count, ResourceRefRows.parse(devices)));
                 }
             }
         });

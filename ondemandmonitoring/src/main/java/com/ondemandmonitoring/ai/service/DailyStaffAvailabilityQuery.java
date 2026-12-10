@@ -1,9 +1,11 @@
 package com.ondemandmonitoring.ai.service;
 
+import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.ResourceRef;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -11,7 +13,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * Queries PostgreSQL directly for daily available flight-crew staff counts across a date range,
+ * Queries PostgreSQL directly for daily available flight-crew staff members across a date range,
  * applying both active {@code resource_time_locks} and {@code user_schedules} rules
  * (LEAVE/busy sessions, other MISSION schedules, MAINTENANCE/OTHER blocks, and SHIFT/ON_CALL coverage).
  */
@@ -27,7 +29,7 @@ public class DailyStaffAvailabilityQuery {
                 FROM generate_series(CAST(:fromDate AS date), CAST(:toDate AS date), interval '1 day') AS d
             ),
             active_staff AS (
-                SELECT u.id
+                SELECT u.id, u.full_name
                 FROM users u
                 JOIN roles r ON r.role_id = u.role_id
                 WHERE u.is_active = TRUE
@@ -37,7 +39,7 @@ public class DailyStaffAvailabilityQuery {
             )
             SELECT
                 days.slot_date,
-                COUNT(s.id) AS available_count
+                string_agg(s.id::text || chr(9) || s.full_name, chr(10) ORDER BY s.full_name) AS staff
             FROM days
             LEFT JOIN active_staff s
               ON NOT EXISTS (
@@ -84,7 +86,7 @@ public class DailyStaffAvailabilityQuery {
 
     private final NamedParameterJdbcTemplate db;
 
-    public Map<LocalDate, Integer> findDailyAvailableStaffCounts(
+    public Map<LocalDate, List<ResourceRef>> findDailyAvailableStaff(
             String missionId,
             LocalDate fromDate,
             LocalDate toDate,
@@ -103,12 +105,12 @@ public class DailyStaffAvailabilityQuery {
                 .addValue("endTime", endTime)
                 .addValue("tz", zone.getId());
 
-        Map<LocalDate, Integer> byDate = new LinkedHashMap<>();
+        Map<LocalDate, List<ResourceRef>> byDate = new LinkedHashMap<>();
         db.query(SQL, params, rs -> {
             LocalDate slotDate = rs.getObject("slot_date", LocalDate.class);
-            int count = Math.max(0, rs.getInt("available_count"));
+            String staff = rs.getString("staff");
             if (slotDate != null) {
-                byDate.put(slotDate, count);
+                byDate.put(slotDate, ResourceRefRows.parse(staff));
             }
         });
         return byDate;

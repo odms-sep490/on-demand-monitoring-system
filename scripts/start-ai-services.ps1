@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 Write-Host '[Launcher v3] AI Services - port conflict guard, readiness checks, and de-duplicated status logs.'
 & (Join-Path $PSScriptRoot 'setup-ai-local.ps1')
 

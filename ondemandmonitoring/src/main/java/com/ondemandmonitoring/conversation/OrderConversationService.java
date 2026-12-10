@@ -38,7 +38,9 @@ public class OrderConversationService {
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
     @Value("${DESCRIPTION_AI_TOKEN:}") private String workerToken;
     @Value("${MIMI_D3_TTS_URL:http://127.0.0.1:8003}") private String localSpeechUrl;
+    // HTTP/1.1: uvicorn rejects the h2c upgrade the default client sends ("Unsupported upgrade request").
     private final HttpClient localSpeechClient = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(3)).build();
     public record Revision(@Min(0) long revision) {}
     public record Message(@Min(0) long revision,@NotBlank @Size(max=80) String requestId,@NotBlank @Size(max=2000) String text,

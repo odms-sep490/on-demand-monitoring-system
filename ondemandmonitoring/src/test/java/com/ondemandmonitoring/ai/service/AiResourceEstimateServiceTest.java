@@ -16,6 +16,7 @@ import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.CombinationSuppl
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.DailyAvailabilityEstimate;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.DeviceTypeEstimate;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.DeviceTypeMatch;
+import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.ResourceRef;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.StaffAvailabilityEstimate;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.StaffRequirement;
 import com.ondemandmonitoring.ai.dto.MissionResourceEstimateInput;
@@ -24,15 +25,19 @@ import com.ondemandmonitoring.ai.dto.MissionResourceEstimateInput.DeviceTypeSumm
 import com.ondemandmonitoring.ai.service.MissionResourceEstimateInputService.MissionEstimateContext;
 import com.ondemandmonitoring.ai.service.MissionResourceEstimateInputService.ScheduleWindow;
 import com.ondemandmonitoring.common.exception.ApiException;
+import com.ondemandmonitoring.resourcelifecycle.LifecycleContracts.EligibilityResponse;
+import com.ondemandmonitoring.resourcelifecycle.service.ResourceEligibilityService;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,6 +67,7 @@ class AiResourceEstimateServiceTest {
     private final DailyStaffAvailabilityQuery staffAvailabilityQuery =
             mock(DailyStaffAvailabilityQuery.class);
     private final DeviceCombinationMatcher matcher = new DeviceCombinationMatcher();
+    private final ResourceEligibilityService eligibilityService = mock(ResourceEligibilityService.class);
     private AiResourceEstimateService service;
 
     private final MissionResourceEstimateInput sampleInput = new MissionResourceEstimateInput(
@@ -94,9 +100,45 @@ class AiResourceEstimateServiceTest {
                 availabilityQuery,
                 staffAvailabilityQuery,
                 matcher,
+                eligibilityService,
                 FIXED_CLOCK);
         when(inputService.loadContext("mission-1"))
                 .thenReturn(new MissionEstimateContext(sampleInput, futureWindow));
+        when(eligibilityService.evaluateStaffEligibility(any(), any(), any(), any())).thenReturn(ELIGIBLE);
+        when(eligibilityService.evaluateDeviceEligibility(any(), any(), any())).thenReturn(ELIGIBLE);
+    }
+
+    private static final EligibilityResponse ELIGIBLE =
+            new EligibilityResponse(true, "ELIGIBLE", List.of(), List.of(), Map.of());
+
+    @Test
+    void dropsStaffAndDevicesThatAssignmentWouldRejectForThatDay() {
+        respond("stop", """
+                {"devicesByType":[{"deviceTypeCode":"RGB_DRONE","quantity":2}],"reason":"Cần 2 RGB_DRONE."}
+                """);
+        LocalDate day1 = LocalDate.of(2026, 12, 11);
+        when(inputService.loadContext("mission-1")).thenReturn(new MissionEstimateContext(
+                sampleInput, new ScheduleWindow(day1, day1, LocalTime.of(8, 0), LocalTime.of(11, 0))));
+        when(availabilityQuery.findDailyCombinations(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Map.of(day1, List.of(new CombinationSupply(List.of("RGB_DRONE"), 2,
+                        List.of(new ResourceRef("d1", "Drone 1"), new ResourceRef("d2", "Drone 2"))))));
+        when(staffAvailabilityQuery.findDailyAvailableStaff(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Map.of(day1, staff(2)));
+        EligibilityResponse blocked = new EligibilityResponse(
+                false, "BLOCKED", List.of("DAILY_WORKLOAD_LIMIT_EXCEEDED"), List.of(), Map.of());
+        Instant slotStart = ZonedDateTime.of(2026, 12, 11, 8, 0, 0, 0, AiResourceEstimateService.ZONE).toInstant();
+        Instant slotEnd = ZonedDateTime.of(2026, 12, 11, 11, 0, 0, 0, AiResourceEstimateService.ZONE).toInstant();
+        when(eligibilityService.evaluateStaffEligibility("staff-1", slotStart, slotEnd, "mission-1"))
+                .thenReturn(blocked);
+        when(eligibilityService.evaluateDeviceEligibility("d2", slotStart, slotEnd)).thenReturn(blocked);
+
+        DailyAvailabilityEstimate day = service.estimate("mission-1").dailyAvailability().get(0);
+
+        assertThat(day.staff().availableStaff()).containsExactly(new ResourceRef("staff-2", "Staff 2"));
+        assertThat(day.staff().availableStaffCount()).isEqualTo(1);
+        assertThat(day.availableCombinations()).containsExactly(
+                new CombinationSupply(List.of("RGB_DRONE"), 1, List.of(new ResourceRef("d1", "Drone 1"))));
+        assertThat(day.matchedTotalDevices()).isEqualTo(1);
     }
 
     @Test
@@ -130,7 +172,7 @@ class AiResourceEstimateServiceTest {
                         day2, List.of(
                                 new CombinationSupply(List.of("RGB_DRONE", "THERMAL_DRONE"), 2))));
         // Required staff = 3 devices (pilots) + 3 support roles = 6 total staff
-        when(staffAvailabilityQuery.findDailyAvailableStaffCounts(
+        when(staffAvailabilityQuery.findDailyAvailableStaff(
                 eq("mission-1"),
                 eq(day1),
                 eq(day3),
@@ -138,8 +180,8 @@ class AiResourceEstimateServiceTest {
                 eq(LocalTime.of(11, 0)),
                 eq(AiResourceEstimateService.ZONE)))
                 .thenReturn(Map.of(
-                        day1, 9, // surplus -> capped at 6/6 (1.0000)
-                        day2, 4)); // shortage -> 4/6 (0.6667), shortage 2; day3 missing -> 0/6
+                        day1, staff(9), // surplus -> capped at 6/6 (1.0000)
+                        day2, staff(4))); // shortage -> 4/6 (0.6667), shortage 2; day3 missing -> 0/6
 
         AiResourceEstimateResponse response = service.estimate("mission-1");
 
@@ -163,7 +205,7 @@ class AiResourceEstimateServiceTest {
         assertThat(d1.fullySatisfied()).isTrue();
         assertThat(d1.availableCombinations()).hasSize(3);
         assertThat(d1.staff()).isEqualTo(new StaffAvailabilityEstimate(
-                3, 3, 6, 9, 6, 0, new BigDecimal("1.0000"), true));
+                3, 3, 6, 9, 6, 0, new BigDecimal("1.0000"), true, staff(9)));
         assertThat(d1.overallFullySatisfied()).isTrue();
 
         // Day 2: 2/3 devices AND 4/6 staff (0.6667, shortage 2)
@@ -176,7 +218,7 @@ class AiResourceEstimateServiceTest {
                 new DeviceTypeMatch("RGB_DRONE", 1, 1, 0, new BigDecimal("1.0000")),
                 new DeviceTypeMatch("THERMAL_DRONE", 2, 1, 1, new BigDecimal("0.5000")));
         assertThat(d2.staff()).isEqualTo(new StaffAvailabilityEstimate(
-                3, 3, 6, 4, 4, 2, new BigDecimal("0.6667"), false));
+                3, 3, 6, 4, 4, 2, new BigDecimal("0.6667"), false, staff(4)));
         assertThat(d2.overallFullySatisfied()).isFalse();
 
         // Day 3: no DB rows returned -> 0/3 devices and 0/6 staff (0.0000)
@@ -187,7 +229,7 @@ class AiResourceEstimateServiceTest {
         assertThat(d3.fullySatisfied()).isFalse();
         assertThat(d3.availableCombinations()).isEmpty();
         assertThat(d3.staff()).isEqualTo(new StaffAvailabilityEstimate(
-                3, 3, 6, 0, 0, 6, new BigDecimal("0.0000"), false));
+                3, 3, 6, 0, 0, 6, new BigDecimal("0.0000"), false, staff(0)));
         assertThat(d3.overallFullySatisfied()).isFalse();
 
         ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
@@ -216,7 +258,7 @@ class AiResourceEstimateServiceTest {
                 """);
         when(availabilityQuery.findDailyCombinations(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Map.of());
-        when(staffAvailabilityQuery.findDailyAvailableStaffCounts(any(), any(), any(), any(), any(), any()))
+        when(staffAvailabilityQuery.findDailyAvailableStaff(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Map.of());
 
         AiResourceEstimateResponse response = service.estimate("mission-1");
@@ -239,8 +281,8 @@ class AiResourceEstimateServiceTest {
         when(availabilityQuery.findDailyCombinations(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(Map.of(day1, List.of(new CombinationSupply(List.of("RGB_DRONE"), 2))));
         // 2 devices + 3 support = 5 staff required, only 4 available
-        when(staffAvailabilityQuery.findDailyAvailableStaffCounts(any(), any(), any(), any(), any(), any()))
-                .thenReturn(Map.of(day1, 4));
+        when(staffAvailabilityQuery.findDailyAvailableStaff(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Map.of(day1, staff(4)));
 
         AiResourceEstimateResponse response = service.estimate("mission-1");
         DailyAvailabilityEstimate day = response.dailyAvailability().get(0);
@@ -332,6 +374,12 @@ class AiResourceEstimateServiceTest {
                 .isInstanceOfSatisfying(ApiException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.AI_PROVIDER_UNAVAILABLE));
         verifyNoInteractions(availabilityQuery, staffAvailabilityQuery);
+    }
+
+    private static List<ResourceRef> staff(int count) {
+        return IntStream.rangeClosed(1, count)
+                .mapToObj(index -> new ResourceRef("staff-" + index, "Staff " + index))
+                .toList();
     }
 
     private void respond(String finishReason, String content) {

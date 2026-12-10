@@ -7,6 +7,8 @@ import com.ondemandmonitoring.ai.dto.AiResourceEstimateDemand;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.CombinationSupply;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.DailyAvailabilityEstimate;
+import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.ResourceRef;
+import com.ondemandmonitoring.resourcelifecycle.service.ResourceEligibilityService;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.DeviceTypeEstimate;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.StaffAvailabilityEstimate;
 import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.StaffRequirement;
@@ -20,11 +22,13 @@ import com.ondemandmonitoring.common.exception.ErrorCode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -74,6 +78,7 @@ public class AiResourceEstimateService {
     private final DeviceCombinationAvailabilityQuery availabilityQuery;
     private final DailyStaffAvailabilityQuery staffAvailabilityQuery;
     private final DeviceCombinationMatcher matcher;
+    private final ResourceEligibilityService eligibilityService;
     private final Clock clock;
     private final BeanOutputConverter<AiResourceEstimateDemand> outputConverter;
 
@@ -85,6 +90,7 @@ public class AiResourceEstimateService {
             DeviceCombinationAvailabilityQuery availabilityQuery,
             DailyStaffAvailabilityQuery staffAvailabilityQuery,
             DeviceCombinationMatcher matcher,
+            ResourceEligibilityService eligibilityService,
             Clock clock) {
         this.inputService = inputService;
         this.chatClient = chatClientBuilder.build();
@@ -93,6 +99,7 @@ public class AiResourceEstimateService {
         this.availabilityQuery = availabilityQuery;
         this.staffAvailabilityQuery = staffAvailabilityQuery;
         this.matcher = matcher;
+        this.eligibilityService = eligibilityService;
         this.clock = clock;
         this.outputConverter = new BeanOutputConverter<>(AiResourceEstimateDemand.class);
     }
@@ -146,7 +153,7 @@ public class AiResourceEstimateService {
                 schedule.startTime(),
                 schedule.endTime(),
                 ZONE);
-        Map<LocalDate, Integer> availableStaffByDate = staffAvailabilityQuery.findDailyAvailableStaffCounts(
+        Map<LocalDate, List<ResourceRef>> availableStaffByDate = staffAvailabilityQuery.findDailyAvailableStaff(
                 missionId,
                 schedule.fromDate(),
                 schedule.toDate(),
@@ -155,10 +162,23 @@ public class AiResourceEstimateService {
                 ZONE);
 
         List<DailyAvailabilityEstimate> dailyAvailability = new ArrayList<>();
+        // Drone health does not change between days of the same window length; check each device once.
+        Map<String, Boolean> deviceEligibility = new HashMap<>();
         for (LocalDate date = schedule.fromDate(); !date.isAfter(schedule.toDate()); date = date.plusDays(1)) {
-            List<CombinationSupply> supplies = List.copyOf(suppliesByDate.getOrDefault(date, List.of()));
+            // Apply the same workload and drone-health rules that assignment enforces, so every
+            // suggested device or person can actually be assigned in this day's window.
+            Instant slotStart = date.atTime(schedule.startTime()).atZone(ZONE).toInstant();
+            Instant slotEnd = date.atTime(schedule.endTime()).atZone(ZONE).toInstant();
+            List<CombinationSupply> supplies = suppliesByDate.getOrDefault(date, List.of()).stream()
+                    .map(supply -> keepEligibleDevices(supply, slotStart, slotEnd, deviceEligibility))
+                    .filter(supply -> supply.availableCount() > 0)
+                    .toList();
             MatchResult result = matcher.match(demandByType, supplies);
-            int availableStaff = Math.max(0, availableStaffByDate.getOrDefault(date, 0));
+            List<ResourceRef> availableStaff = availableStaffByDate.getOrDefault(date, List.of()).stream()
+                    .filter(person -> eligibilityService
+                            .evaluateStaffEligibility(person.id(), slotStart, slotEnd, missionId)
+                            .eligible())
+                    .toList();
             StaffAvailabilityEstimate staffEstimate = buildStaffEstimate(staffRequirement, availableStaff);
             dailyAvailability.add(new DailyAvailabilityEstimate(
                     date,
@@ -326,8 +346,22 @@ public class AiResourceEstimateService {
         return new AiResourceEstimateDemand(List.copyOf(normalized), parsed.reason().strip());
     }
 
+    private CombinationSupply keepEligibleDevices(
+            CombinationSupply supply, Instant slotStart, Instant slotEnd, Map<String, Boolean> cache) {
+        if (supply.devices() == null || supply.devices().isEmpty()) {
+            return supply;
+        }
+        List<ResourceRef> eligible = supply.devices().stream()
+                .filter(device -> cache.computeIfAbsent(device.id(), id -> eligibilityService
+                        .evaluateDeviceEligibility(id, slotStart, slotEnd)
+                        .eligible()))
+                .toList();
+        return new CombinationSupply(supply.deviceTypeCodes(), eligible.size(), eligible);
+    }
+
     private static StaffAvailabilityEstimate buildStaffEstimate(
-            StaffRequirement requirement, int availableStaffCount) {
+            StaffRequirement requirement, List<ResourceRef> availableStaff) {
+        int availableStaffCount = availableStaff.size();
         int requiredTotal = requirement.requiredTotalStaff();
         int matched = Math.min(availableStaffCount, requiredTotal);
         int shortage = Math.max(0, requiredTotal - availableStaffCount);
@@ -343,7 +377,8 @@ public class AiResourceEstimateService {
                 matched,
                 shortage,
                 ratio,
-                shortage == 0);
+                shortage == 0,
+                List.copyOf(availableStaff));
     }
 
     private static long elapsedMs(long startedAt) {

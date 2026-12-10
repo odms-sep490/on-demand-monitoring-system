@@ -9,10 +9,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.ondemandmonitoring.ai.dto.AiResourceEstimateResponse.ResourceRef;
 import java.sql.ResultSet;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,7 +30,7 @@ class DailyStaffAvailabilityQueryTest {
 
     @Test
     void returnsEmptyMapWhenDateRangeIsInvalid() {
-        Map<LocalDate, Integer> result = query.findDailyAvailableStaffCounts(
+        Map<LocalDate, List<ResourceRef>> result = query.findDailyAvailableStaff(
                 "mission-1",
                 LocalDate.of(2026, 12, 15),
                 LocalDate.of(2026, 12, 11),
@@ -41,7 +43,7 @@ class DailyStaffAvailabilityQueryTest {
     }
 
     @Test
-    void bindsScheduleParametersAndMapsDailyAvailableCounts() {
+    void bindsScheduleParametersAndMapsDailyAvailableNames() {
         LocalDate day1 = LocalDate.of(2026, 12, 11);
         LocalDate day2 = LocalDate.of(2026, 12, 12);
 
@@ -49,17 +51,17 @@ class DailyStaffAvailabilityQueryTest {
             RowCallbackHandler handler = invocation.getArgument(2);
             ResultSet rs1 = mock(ResultSet.class);
             when(rs1.getObject("slot_date", LocalDate.class)).thenReturn(day1);
-            when(rs1.getInt("available_count")).thenReturn(7);
+            when(rs1.getString("staff")).thenReturn("u1\tAn\nu2\tBinh");
             handler.processRow(rs1);
 
             ResultSet rs2 = mock(ResultSet.class);
             when(rs2.getObject("slot_date", LocalDate.class)).thenReturn(day2);
-            when(rs2.getInt("available_count")).thenReturn(0);
+            when(rs2.getString("staff")).thenReturn(null);
             handler.processRow(rs2);
             return null;
         }).when(db).query(eq(DailyStaffAvailabilityQuery.SQL), any(MapSqlParameterSource.class), any(RowCallbackHandler.class));
 
-        Map<LocalDate, Integer> result = query.findDailyAvailableStaffCounts(
+        Map<LocalDate, List<ResourceRef>> result = query.findDailyAvailableStaff(
                 "mission-1",
                 day1,
                 day2,
@@ -67,7 +69,7 @@ class DailyStaffAvailabilityQueryTest {
                 LocalTime.of(11, 0),
                 ZONE);
 
-        assertThat(result).containsExactly(Map.entry(day1, 7), Map.entry(day2, 0));
+        assertThat(result).containsExactly(Map.entry(day1, List.of(new ResourceRef("u1", "An"), new ResourceRef("u2", "Binh"))), Map.entry(day2, List.of()));
 
         ArgumentCaptor<MapSqlParameterSource> paramsCaptor = ArgumentCaptor.forClass(MapSqlParameterSource.class);
         verify(db).query(eq(DailyStaffAvailabilityQuery.SQL), paramsCaptor.capture(), any(RowCallbackHandler.class));

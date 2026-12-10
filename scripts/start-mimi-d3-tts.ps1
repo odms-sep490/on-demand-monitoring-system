@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $mimiBackend = if ($env:MIMI_D3_BACKEND_DIR) {
     $env:MIMI_D3_BACKEND_DIR

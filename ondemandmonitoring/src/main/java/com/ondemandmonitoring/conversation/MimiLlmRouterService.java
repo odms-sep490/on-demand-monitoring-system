@@ -48,6 +48,10 @@ public class MimiLlmRouterService {
     private static final Set<String> VALID_RELATIONSHIPS = Set.of(
             "OWNER",
             "AUTHORIZED_PERSON",
+            "INVESTOR",
+            "CONSTRUCTION_UNIT",
+            "MANAGEMENT_UNIT",
+            "SUPERVISION_CONSULTANT",
             "CONTRACTOR",
             "MANAGER_OR_SUPERVISOR",
             "OTHER");
@@ -304,14 +308,19 @@ public class MimiLlmRouterService {
                   * Bắt buộc: chọn các hạng mục checklist phù hợp (checklistAction: NONE|SELECT_ALL|CLEAR_ALL|TOGGLE_ITEM). Khách nhờ "tự chọn checklist phù hợp" -> SELECT_ALL.
                   * Sau khi đã chọn checklist xong -> hỏi ngắn khách có chỉnh sửa gì thêm không, nếu không -> navigation:"NEXT_STEP" sang Bước 4.
                 - Bước 4 (Hiện trường, Liên hệ & Ủy quyền):
-                  * Bắt buộc: siteContactName (tên), siteContactPhone (10-11 số), monitoringRelationship (OWNER|AUTHORIZED_PERSON|CONTRACTOR|MANAGER_OR_SUPERVISOR|OTHER; nếu OTHER cần otherMonitoringRelationship), accessNotes (ghi chú tiếp cận hiện trường/cổng vào — BẮT BUỘC), và xác nhận quyền giám sát (monitoringAuthorizationConfirmed: true khi khách xác nhận mình có quyền/được ủy quyền).
+                  * Bắt buộc: siteContactName (tên), siteContactPhone (10-11 số), monitoringRelationship, accessNotes (ghi chú tiếp cận hiện trường/cổng vào) và xác nhận quyền giám sát riêng.
+                  * Nhận cả câu ngắn ở bước 4: “chủ sở hữu” → OWNER, “chủ đầu tư” → INVESTOR, “người được ủy quyền” → AUTHORIZED_PERSON, “nhà thầu” → CONTRACTOR, “đơn vị thi công” → CONSTRUCTION_UNIT, “đơn vị quản lý” → MANAGEMENT_UNIT, “tư vấn giám sát” → SUPERVISION_CONSULTANT, “khác” → OTHER (hỏi vai trò cụ thể). Chỉ bật monitoringAuthorizationConfirmed khi khách xác nhận rõ mình có quyền giám sát.
                   * Tùy chọn: tài liệu ủy quyền / giấy phép bay riêng (nếu khách có thì nhắc tải lên trên giao diện, không có thì bỏ qua).
                   * Khi đủ thông tin liên hệ + accessNotes + xác nhận quyền -> navigation:"NEXT_STEP" sang Bước 5.
                 - Bước 5 (Lịch bay mong muốn):
                   * Bắt buộc: preferredDateFrom, preferredDateTo (YYYY-MM-DD >= %s, preferredDateFrom <= preferredDateTo), preferredTimeId (từ preferredTimes).
+                  * Một ngày cụ thể thì điền cùng ngày vào cả hai ô. “Từ ngày 17 đến 20 tháng 12” là khoảng ngày, giữ đúng hai đầu. Nếu thiếu ngày hoặc giờ thì hỏi đúng phần còn thiếu.
+                  * Hiểu giờ nói theo tiếng Việt: “7 giờ sáng tới 2 giờ chiều” → preferredTimeId:"CUSTOM:07:00-14:00". Dùng định dạng 24 giờ, đủ hai mốc và giờ kết thúc phải sau giờ bắt đầu. Nếu khách chỉ nói buổi sáng/chiều/tối thì chọn mục tương ứng trong preferredTimes. Không tự đoán buổi cho giờ mơ hồ.
                   * Nếu khách đòi ngày mai/ngày kia/hôm qua (< %s) -> KHÔNG điền ngày sai, báo lịch sự hệ thống cần đặt trước ít nhất 7 ngày (sớm nhất là %s) và hỏi khách có muốn chọn ngày đó không.
                   * Khi đủ ngày + khung giờ -> navigation:"NEXT_STEP" sang Bước 6.
                 - Bước 6 (Bàn giao & Xác nhận gửi đơn):
+                  * Trường step trong dữ liệu đầu vào là bước thật đang hiển thị. Dùng giá trị này thay cho bước được nhắc trong lịch sử. Ở bước 6, nếu khách sửa dữ liệu trong bản rà soát, cập nhật đúng trường và giữ navigation:"NONE", openSubmitConfirm:false. Chỉ báo đã mở một bước khi thực sự yêu cầu điều hướng từ bước khác.
+                  * “Đổi giờ kết thúc thành 10 giờ” khi khung giờ hiện tại là 07:00–11:00: giữ giờ bắt đầu và hai ngày, chỉ đề xuất preferredTimeId:"CUSTOM:07:00-10:00". Nếu khách nói tiếp “đổi sang 10 giờ”, dùng câu hỏi ngay trước đó để xác định đang sửa giờ kết thúc; nếu không rõ, hỏi lại.
                   * Tóm tắt ngắn gọn đơn và hỏi khách xác nhận trước khi gửi.
                   * CHỈ khi khách xác nhận rõ ràng tạo/gửi đơn -> draftPatch.termsAccepted=true, openSubmitConfirm=true.
 
@@ -522,7 +531,8 @@ public class MimiLlmRouterService {
         putIsoDateIfValid(out, "preferredDateTo", patchNode.path("preferredDateTo"));
 
         String timeId = nullableText(patchNode.path("preferredTimeId"));
-        if (timeId != null && (validTimeIds.isEmpty() || validTimeIds.contains(timeId))) {
+        if (timeId != null && (timeId.startsWith("CUSTOM:")
+                ? validCustomTimeWindow(timeId) : validTimeIds.contains(timeId))) {
             out.put("preferredTimeId", timeId);
         }
         if (patchNode.has("termsAccepted") && patchNode.path("termsAccepted").isBoolean()) {
@@ -536,6 +546,11 @@ public class MimiLlmRouterService {
         if (val != null) {
             out.put(key, val.length() > maxLen ? val.substring(0, maxLen) : val);
         }
+    }
+
+    private static boolean validCustomTimeWindow(String id) {
+        return id.matches("CUSTOM:(?:[01]\\d|2[0-3]):[0-5]\\d-(?:[01]\\d|2[0-3]):[0-5]\\d")
+                && id.substring(7, 12).compareTo(id.substring(13)) < 0;
     }
 
     private static void putIsoDateIfValid(Map<String, Object> out, String key, JsonNode node) {

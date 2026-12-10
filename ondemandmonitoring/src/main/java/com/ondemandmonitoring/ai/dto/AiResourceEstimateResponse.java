@@ -43,7 +43,8 @@ public record AiResourceEstimateResponse(
             int matchedStaffCount,
             int shortageStaffCount,
             BigDecimal fulfillmentRatio,
-            boolean fullySatisfied) {}
+            boolean fullySatisfied,
+            List<ResourceRef> availableStaff) {}
 
     public record DeviceTypeMatch(
             String deviceTypeCode,
@@ -52,7 +53,18 @@ public record AiResourceEstimateResponse(
             int shortageQuantity,
             BigDecimal fulfillmentRatio) {}
 
+    /** A concrete device or staff member that is free in the requested window. */
+    public record ResourceRef(
+            String id,
+            String name) {}
+
     public record CombinationSupply(
             List<String> deviceTypeCodes,
-            int availableCount) {}
+            int availableCount,
+            List<ResourceRef> devices) {
+
+        public CombinationSupply(List<String> deviceTypeCodes, int availableCount) {
+            this(deviceTypeCodes, availableCount, List.of());
+        }
+    }
 }

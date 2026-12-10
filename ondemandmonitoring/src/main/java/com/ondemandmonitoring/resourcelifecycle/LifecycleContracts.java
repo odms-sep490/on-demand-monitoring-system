@@ -198,7 +198,6 @@ public final class LifecycleContracts {
             long monthlyEstimatedSeconds,
             long yearlyActualSeconds,
             long yearlyEstimatedSeconds,
-            Long restSecondsBeforeNextMission,
             String workloadStatus,
             Double maxUtilizationPercent,
             boolean blocked,
@@ -214,27 +213,6 @@ public final class LifecycleContracts {
             List<String> blockingReasons,
             List<String> warningReasons,
             Map<String, Object> facts) {
-    }
-
-    public record SpecificationRequest(
-            @NotNull Map<String, Object> manufacturerSpecs,
-            @NotNull Map<String, Object> operatingSpecs,
-            @NotBlank @Size(max = 2000) String sourceReference,
-            @PositiveOrZero long expectedRevision,
-            boolean verify) {
-    }
-
-    public record SpecificationResponse(
-            String modelId,
-            String modelName,
-            String manufacturer,
-            Map<String, Object> manufacturerSpecs,
-            Map<String, Object> operatingSpecs,
-            String sourceReference,
-            String verifiedBy,
-            Instant verifiedAt,
-            long revision,
-            Instant updatedAt) {
     }
 
     public record AlertResponse(
@@ -266,18 +244,6 @@ public final class LifecycleContracts {
             Map<String, Object> afterJson,
             String reason,
             Instant createdAt) {
-    }
-
-    public record RecommendationResponse(
-            UUID evaluationId,
-            String missionId,
-            String algorithmVersion,
-            String componentType,
-            long elapsedMs,
-            String aiExplanation,
-            boolean aiExplanationAvailable,
-            List<AllocationScoringEngine.ScoredCandidate> devices,
-            List<AllocationScoringEngine.ScoredCandidate> staff) {
     }
 
     public record ScheduleForecastItem(

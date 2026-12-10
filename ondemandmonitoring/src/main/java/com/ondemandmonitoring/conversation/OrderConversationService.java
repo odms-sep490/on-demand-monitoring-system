@@ -31,6 +31,8 @@ public class OrderConversationService {
     private final IOrderService orders;
     @org.springframework.beans.factory.annotation.Autowired
     private FlightScheduleSettingsService flightScheduleSettings;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ElevenLabsTtsService elevenLabsTts;
     private final ObjectMapper json;
     private final java.util.concurrent.Semaphore inferenceSlots = new java.util.concurrent.Semaphore(2);
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}") private String workerUrl;
@@ -87,6 +89,9 @@ public class OrderConversationService {
         return synthesizeSpeechStream(text);
     }
     public ElevenLabsTtsService.StreamingSpeech synthesizeSpeechStream(String text) {
+        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+            return elevenLabsTts.synthesizeStream(speechText(text));
+        }
         var audio = synthesizeSpeechAudio(text);
         return new ElevenLabsTtsService.StreamingSpeech(out -> out.write(audio.bytes()),
                 audio.contentType(), audio.provider(), audio.modelId(), audio.cacheHit(), audio.latencyMs());
@@ -95,6 +100,9 @@ public class OrderConversationService {
     @Transactional(readOnly = true)
     public ElevenLabsTtsService.StreamingSpeech speechPcm(String id, String rawText) {
         owned(id);
+        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+            return elevenLabsTts.synthesizeStream(speechText(rawText));
+        }
         String text = speechText(rawText);
         try {
             var response = localSpeechClient.send(localSpeechRequest("/speech/pcm", text),
@@ -137,6 +145,9 @@ public class OrderConversationService {
 
     public ElevenLabsTtsService.SpeechAudio synthesizeSpeechAudio(String rawText) {
         String text = speechText(rawText);
+        if (elevenLabsTts != null && elevenLabsTts.isPrimaryProvider()) {
+            return elevenLabsTts.synthesize(text);
+        }
         long started = System.nanoTime();
         try {
             var request = localSpeechRequest("/speech", text);

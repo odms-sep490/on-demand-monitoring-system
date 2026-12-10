@@ -56,7 +56,7 @@ class WorkforceWorkloadServiceTest {
         policy = new ResourcePolicyEntity();
         policy.setFamily("WORKFORCE");
         policy.setActive(true);
-        policy.setRulesJson("{\"maxDailyHours\":8,\"maxWeeklyHours\":40,\"minRestHours\":0,\"warningPercent\":80}");
+        policy.setRulesJson("{\"maxDailyHours\":8,\"maxWeeklyHours\":40,\"warningPercent\":80}");
     }
 
     private Instant at(LocalDate day, int hour) {

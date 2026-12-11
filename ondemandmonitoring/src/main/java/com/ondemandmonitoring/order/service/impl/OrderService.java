@@ -89,6 +89,10 @@ public class OrderService implements IOrderService {
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.mission.repository.MissionRepository missionRepository;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
     com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository serviceRegions;
 
     private void validateServiceArea(org.locationtech.jts.geom.Point point, org.locationtech.jts.geom.Geometry area) {
@@ -1058,6 +1062,27 @@ public class OrderService implements IOrderService {
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
         if (order.getOrderStatus() != OrderStatus.APPROVED) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only approved orders can be rescheduled");
+        }
+        var businessZone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        var newStart = dateFrom.atStartOfDay(businessZone).toInstant();
+        var newEndExclusive = dateTo.plusDays(1).atStartOfDay(businessZone).toInstant();
+        var conflicts = missionRepository.findAllByOrderIdForUpdateOrderById(orderId).stream()
+                .filter(mission -> switch (mission.getStatus()) {
+                    case CANCELLED, COMPLETED, FAILED -> false;
+                    default -> true;
+                })
+                .filter(mission -> (mission.getScheduledStartAt() != null
+                        && (mission.getScheduledStartAt().isBefore(newStart)
+                                || !mission.getScheduledStartAt().isBefore(newEndExclusive)))
+                        || (mission.getScheduledEndAt() != null
+                                && (mission.getScheduledEndAt().isAfter(newEndExclusive)
+                                        || !mission.getScheduledEndAt().isAfter(newStart))))
+                .map(mission -> mission.getMissionCode() == null ? mission.getId() : mission.getMissionCode())
+                .toList();
+        if (!conflicts.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
+                    "Các nhiệm vụ sau nằm ngoài khoảng ngày mới: " + String.join(", ", conflicts)
+                            + ". Hãy hủy các nhiệm vụ này trước khi dời lịch đơn hàng.");
         }
         order.setPreferredDateFrom(dateFrom);
         order.setPreferredDateTo(dateTo);

@@ -188,7 +188,7 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
 
         if (order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope())) {
             order.setInformationSubmittedAt(Instant.now());
-            order.setOrderStatus(OrderStatus.PENDING);
+            order.setOrderStatus(OrderStatus.UNDER_REVIEW);
             order.setRejectReason(null);
             order.setRequestedUpdateScope(null);
             order.setReviewBy(null);

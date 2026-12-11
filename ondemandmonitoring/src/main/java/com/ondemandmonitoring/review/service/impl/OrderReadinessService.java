@@ -121,7 +121,7 @@ public class OrderReadinessService implements IOrderReadinessService {
                 if (criterion.result() == CriterionResult.FAIL) {
                     blocking.add(criterion.title() + ": " + describe(criterion));
                 } else if (criterion.result() == CriterionResult.PENDING) {
-                    blocking.add(criterion.title() + ": manager chưa xác nhận");
+                    blocking.add(criterion.title() + ": quản lý chưa xác nhận");
                 }
             }
             if (criterion.result() == CriterionResult.WARN || criterion.result() == CriterionResult.FAIL) {

@@ -87,6 +87,7 @@ public class OrderCreateResponse {
     String reviewById;
     String reviewByName;
     Instant reviewAt;
+    Instant informationSubmittedAt;
     LegalReviewStatus legalReviewStatus;
     /** Customer-facing payment milestone for approved orders; null before approval. */
     Boolean depositSatisfied;

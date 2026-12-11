@@ -634,7 +634,7 @@ public class OrderService implements IOrderService {
         }
         order.setDescription((order.getDescription() == null ? "" : order.getDescription().strip())
                 + "\n\nThông tin khách bổ sung: " + request.information().strip());
-        order.setOrderStatus(OrderStatus.PENDING);
+        order.setOrderStatus(OrderStatus.UNDER_REVIEW);
         order.setRejectReason(null);
         order.setRequestedUpdateScope(null);
         order.setReviewAt(null);
@@ -809,7 +809,7 @@ public class OrderService implements IOrderService {
         }
         if (submittingRequestedInformation) {
             order.setInformationSubmittedAt(Instant.now());
-            order.setOrderStatus(OrderStatus.PENDING);
+            order.setOrderStatus(OrderStatus.UNDER_REVIEW);
             order.setRejectReason(null);
             order.setRequestedUpdateScope(null);
             order.setReviewAt(null);

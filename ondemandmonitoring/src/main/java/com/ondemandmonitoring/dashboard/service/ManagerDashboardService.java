@@ -332,8 +332,9 @@ public class ManagerDashboardService {
     }
 
     private String displayDevice(MissionDeviceAssignment assignment) {
+        String name = assignment.getDevice().getName();
         String code = assignment.getDevice().getDeviceCode();
-        return code == null || code.isBlank() ? assignment.getDevice().getName() : code;
+        return name == null || name.isBlank() ? code : name;
     }
 
     private List<ManagerDashboardResponse.Activity> recentActivities(Instant from, Instant to) {

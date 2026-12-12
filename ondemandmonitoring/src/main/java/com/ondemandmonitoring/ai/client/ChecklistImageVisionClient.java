@@ -11,6 +11,7 @@ import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.aiops.service.ChecklistVisionRuntime;
 import com.ondemandmonitoring.prompt.PromptDtos.ResolvedPrompt;
+import com.ondemandmonitoring.checklist.config.ChecklistDefaultImageCriteria;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.net.URI;
@@ -177,17 +178,20 @@ public class ChecklistImageVisionClient {
             }
             String prompt = override != null ? override : resolved == null ? SYSTEM_PROMPT : resolved.renderedContent();
             if (prompt == null || prompt.isBlank()) throw invalidInput();
-            prompt = localizedPrompt(prompt, language);
+            boolean exterior = local && override == null && "vi".equals(language) && criteria.stream()
+                    .allMatch(c -> c.label().equals(c.instruction())
+                            && ChecklistDefaultImageCriteria.exteriorFeature(c.instruction()) != null);
+            if (!exterior) prompt = localizedPrompt(prompt, language);
             if (scope != null) scope.prompt(model, resolved, prompt, override != null);
-            HttpPost request = new HttpPost(endpoint);
+            HttpPost request = new HttpPost(exterior ? endpoint.resolve("/api/chat") : endpoint);
             if (scope != null) request.setHeader("X-Correlation-ID", scope.traceId());
             if (!local) request.setHeader(HttpHeaders.AUTHORIZATION, "Bearer " + apiKey);
             request.setHeader(HttpHeaders.ACCEPT, ContentType.APPLICATION_JSON.getMimeType());
-            request.setEntity(new ByteArrayEntity(buildRequest(jpeg, language, criteria, codes, context, prompt, config),
+            request.setEntity(new ByteArrayEntity(buildRequest(jpeg, language, criteria, codes, context, prompt, config, exterior),
                     ContentType.APPLICATION_JSON));
             if (scope != null) scope.inferenceStarted();
             var findings = parseResponse(execute(request, config.timeoutSec() == null ? timeoutSeconds
-                    : Math.min(timeoutSeconds, config.timeoutSec())), codes);
+                    : Math.min(timeoutSeconds, config.timeoutSec())), codes, exterior ? criteria : List.of());
             if (runtime != null) {
                 if (!runtime.enabled()) throw new ApiException(ErrorCode.CHECKLIST_IMAGE_ASSESSMENT_DISABLED);
                 if (promptManagement != null) runtime.requirePromptEnabled();
@@ -277,7 +281,7 @@ public class ChecklistImageVisionClient {
     }
 
     private byte[] buildRequest(byte[] jpeg, String language, List<CriterionInput> criteria, Set<String> codes,
-                                ChecklistContext context, String effectiveSystemPrompt, ChecklistVisionRuntime.Config config)
+                                ChecklistContext context, String effectiveSystemPrompt, ChecklistVisionRuntime.Config config, boolean exterior)
             throws IOException {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("language", language);
@@ -306,14 +310,31 @@ public class ChecklistImageVisionClient {
                         "type", "object", "additionalProperties", false,
                         "required", codes, "properties", findingProperties)));
 
-        if (localCpuOnly) {
+        if (exterior) {
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("wall_and_window_observation", Map.of("type", "string"));
+            for (var c : criteria) {
+                fields.put(ChecklistDefaultImageCriteria.exteriorFeature(c.instruction()),
+                        Map.of("type", List.of("boolean", "null")));
+            }
+            instructions = "Describe the most prominent building in the image. What can you actually see of "
+                    + "its external walls and windows? If there is no building, say so. Based on your observation "
+                    + "indicate whether at least one exterior wall is visible and whether any surface detail on it "
+                    + "can be distinguished.";
+            schema = Map.of("type", "object", "properties", fields, "required", List.copyOf(fields.keySet()),
+                    "additionalProperties", false);
+        }
+
+        if (localCpuOnly || exterior) {
             // Ollama's OpenAI-compatible endpoint ignores num_gpu. The native chat API
             // supports per-request CPU selection while retaining the same model and server.
+            var options = new LinkedHashMap<String, Object>();
+            if (localCpuOnly) options.put("num_gpu", 0);
+            options.put("num_predict", config.maxTokens() != null ? config.maxTokens() : 128 + 240 * codes.size());
+            options.put("temperature", config.temperature() != null ? config.temperature() : 0);
             return mapper.writeValueAsBytes(Map.of(
                     "model", model, "stream", false, "format", schema,
-                    "options", Map.of("num_gpu", 0,
-                            "num_predict", config.maxTokens() != null ? config.maxTokens() : 128 + 240 * codes.size(),
-                            "temperature", config.temperature() != null ? config.temperature() : 0),
+                    "options", options,
                     "messages", List.of(
                             Map.of("role", "system", "content", effectiveSystemPrompt),
                             Map.of("role", "user", "content", instructions,
@@ -341,14 +362,15 @@ public class ChecklistImageVisionClient {
         return mapper.writeValueAsBytes(payload);
     }
 
-    private Map<String, Finding> parseResponse(byte[] body, Set<String> codes) {
+    private Map<String, Finding> parseResponse(byte[] body, Set<String> codes, List<CriterionInput> exterior) {
         try {
             JsonNode envelope = strictJson.readValue(body);
             JsonNode choices = envelope.path("choices");
             JsonNode choice = choices.path(0);
-            JsonNode message = localCpuOnly ? envelope.path("message") : choice.path("message");
+            boolean nativeChat = localCpuOnly || !exterior.isEmpty();
+            JsonNode message = nativeChat ? envelope.path("message") : choice.path("message");
             JsonNode content = message.path("content");
-            boolean complete = localCpuOnly
+            boolean complete = nativeChat
                     ? envelope.path("done").asBoolean(false) && "stop".equals(envelope.path("done_reason").textValue())
                     : choices.isArray() && choices.size() == 1 && "stop".equals(choice.path("finish_reason").textValue());
             if (envelope.hasNonNull("error") || !complete
@@ -357,6 +379,24 @@ public class ChecklistImageVisionClient {
             }
 
             JsonNode result = strictJson.readValue(content.textValue());
+            if (!exterior.isEmpty()) {
+                if (!result.isObject() || !result.path("wall_and_window_observation").isTextual()) throw invalidResponse();
+                var localized = new LinkedHashMap<String, Finding>();
+                for (var c : exterior) {
+                    var feature = result.path(ChecklistDefaultImageCriteria.exteriorFeature(c.instruction()));
+                    if (!feature.isNull() && !feature.isBoolean()) throw invalidResponse();
+                    var verdict = feature.isNull() ? Verdict.UNCERTAIN : feature.booleanValue() ? Verdict.MATCH : Verdict.MISMATCH;
+                    var observations = ChecklistDefaultImageCriteria.vietnameseExteriorObservations(c.instruction());
+                    String observation = switch (verdict) {
+                        case MATCH -> observations.get(0);
+                        case MISMATCH -> observations.get(1);
+                        case UNCERTAIN -> observations.get(2);
+                    };
+                    localized.put(c.code(), new Finding(verdict, observation,
+                            ChecklistDefaultImageCriteria.vietnameseExteriorCriterion(c.label())));
+                }
+                return Collections.unmodifiableMap(localized);
+            }
             JsonNode findings = result.path("findings");
             if (!result.isObject() || result.size() != 1 || !findings.isObject() || findings.size() != codes.size()) {
                 throw invalidResponse();

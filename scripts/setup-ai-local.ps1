@@ -21,7 +21,7 @@ $config = Join-Path $repo '.env'
 if (-not (Test-Path -LiteralPath $config)) { New-Item -ItemType File -Path $config | Out-Null }
 
 $envEntries = @(
-    @{ Folder = 'Python/.venv'; Requirements = 'requirements-description.txt'; Probe = 'import fastapi, uvicorn, qwen_agent, dotenv' }
+    @{ Folder = 'Python/.venv'; Requirements = 'requirements-description.txt'; Probe = 'import fastapi, uvicorn, qwen_agent, dotenv; from faster_whisper import WhisperModel' }
 )
 foreach ($entry in $envEntries) {
     $folder = Join-Path $repo $entry.Folder

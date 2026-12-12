@@ -22,3 +22,7 @@ CREATE TABLE IF NOT EXISTS image_quality_event (
  id bigserial PRIMARY KEY, check_id uuid NOT NULL REFERENCES image_quality_check(id),
  actor varchar(255) NOT NULL, action varchar(40) NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS ix_quality_event_check ON image_quality_event(check_id);
+CREATE INDEX IF NOT EXISTS ix_quality_review_check ON image_quality_review(check_id);
+CREATE INDEX IF NOT EXISTS ix_quality_retention ON image_quality_check(completed_at, id)
+    WHERE status = 'FAILED' OR (status = 'COMPLETED' AND result IS NOT NULL);

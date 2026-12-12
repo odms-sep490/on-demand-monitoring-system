@@ -43,11 +43,11 @@ spring:
         transcription: none
     openai:
       base-url: ${AI_OPENROUTER_RECOMMENDATION_BASE_URL:https://openrouter.ai/api/v1}
-      api-key: ${AI_OPENROUTER_RECOMMENDATION_API_KEY:}
+      api-key: ${AI_OPENROUTER_RECOMMENDATION_API_KEY:${AI_OPENROUTER_API_KEY:}}
       timeout: ${AI_OPENROUTER_RECOMMENDATION_READ_TIMEOUT_MS:60000}ms
       max-retries: 0
       chat:
-        model: ${AI_OPENROUTER_RECOMMENDATION_CHAT_MODEL:google/gemma-4-31b-it:free}
+        model: ${AI_OPENROUTER_RECOMMENDATION_CHAT_MODEL:${AI_OPENROUTER_CHAT_MODEL:google/gemma-4-31b-it:free}}
         max-completion-tokens: ${AI_OPENROUTER_RECOMMENDATION_MAX_TOKENS:2000}
         # response-format:
         #   type: JSON_OBJECT

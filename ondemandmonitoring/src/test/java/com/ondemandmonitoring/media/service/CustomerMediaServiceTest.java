@@ -18,7 +18,7 @@ class CustomerMediaServiceTest {
     final IMissionMediaAccessService access = mock(IMissionMediaAccessService.class);
     final MediaAssetRepository media = mock(MediaAssetRepository.class);
     final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
-    final MediaDerivativeService derivatives = mock(MediaDerivativeService.class);
+    final MediaDerivativeServiceImpl derivatives = mock(MediaDerivativeServiceImpl.class);
     final IResultRetentionAccessService retention = mock(IResultRetentionAccessService.class);
     final IDeliveryWorkflowService delivery = mock(IDeliveryWorkflowService.class);
     final CustomerMediaServiceImpl service = new CustomerMediaServiceImpl(access, media, storage, derivatives,
@@ -81,7 +81,7 @@ class CustomerMediaServiceTest {
     }
 
     private CustomerMediaServiceImpl fallbackService() {
-        var display = new MediaDerivativeService(media, storage,
+        var display = new MediaDerivativeServiceImpl(media, storage,
                 mock(org.springframework.transaction.PlatformTransactionManager.class), mock(com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox.class));
         var result = new CustomerMediaServiceImpl(access, media, storage, display,
                 org.mapstruct.factory.Mappers.getMapper(MediaWorkflowMapper.class), retention);

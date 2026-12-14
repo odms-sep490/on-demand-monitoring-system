@@ -23,7 +23,7 @@ class MediaObjectCleanupPostgresTest {
     JdbcTemplate admin, db;
     String schema;
     ObjectCleanupOutbox outbox;
-    MediaObjectCleanup cleanup;
+    MediaObjectCleanupImpl cleanup;
     MediaObjectCleanupGuard guard;
     ObjectCleanupWorker worker;
     TransactionTemplate tx;
@@ -77,7 +77,7 @@ class MediaObjectCleanupPostgresTest {
         tx = new TransactionTemplate(manager);
         var properties = new ObjectCleanupProperties();
         outbox = new ObjectCleanupOutbox(db, manager, properties);
-        cleanup = new MediaObjectCleanup(outbox);
+        cleanup = new MediaObjectCleanupImpl(outbox);
         guard = new MediaObjectCleanupGuard(db);
         storage = mock(IMediaObjectStorage.class);
         worker = new ObjectCleanupWorker(outbox, storage, properties, List.of(guard));

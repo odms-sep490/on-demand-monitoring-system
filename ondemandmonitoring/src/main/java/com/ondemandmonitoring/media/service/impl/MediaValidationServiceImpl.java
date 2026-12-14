@@ -37,7 +37,7 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
     IMediaObjectStorage storage;
     IMediaObjectVerificationService verification;
     IMissionMediaEvidenceGuard missionLock;
-    MediaObjectCleanup cleanup;
+    MediaObjectCleanupImpl cleanup;
 
     @Override
     @Transactional

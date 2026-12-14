@@ -8,7 +8,7 @@ import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.domain.*;
 import com.ondemandmonitoring.mission.dto.request.*;
 import com.ondemandmonitoring.mission.dto.response.*;
@@ -42,7 +42,7 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
     private final ChecklistEvidencePolicy policy;
     private final ChecklistEvidenceMapper mapper;
     private final IMediaObjectStorage storage;
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
     private final com.ondemandmonitoring.order.repository.OrderRepository orders;
     private final com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence;
     private final ChecklistDeliverySuggestionPolicy deliverySuggestions;

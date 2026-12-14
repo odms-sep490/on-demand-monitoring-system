@@ -8,7 +8,7 @@ import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox;
 import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -28,7 +28,7 @@ class MediaDerivativeServiceTest {
     private final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
     private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     private final ObjectCleanupOutbox cleanup = mock(ObjectCleanupOutbox.class);
-    private final MediaDerivativeService service = new MediaDerivativeService(media, storage, transactions, cleanup);
+    private final MediaDerivativeServiceImpl service = new MediaDerivativeServiceImpl(media, storage, transactions, cleanup);
     private MediaAsset asset;
 
     @BeforeEach void setUp() {

@@ -11,7 +11,7 @@ import java.util.*;
 /** Domain adapter; durable leases, retry policy and S3 I/O remain in the shared outbox. */
 @Service
 @RequiredArgsConstructor
-public class MediaObjectCleanup {
+public class MediaObjectCleanupImpl {
     private final ObjectCleanupOutbox outbox;
 
     public String enqueue(String bucket, String key, String ownerId) {

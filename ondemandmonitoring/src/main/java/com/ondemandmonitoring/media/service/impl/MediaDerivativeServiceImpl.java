@@ -1,6 +1,7 @@
 package com.ondemandmonitoring.media.service.impl;
 
 import com.ondemandmonitoring.media.domain.MediaAsset;
+import com.ondemandmonitoring.media.service.IMediaPreviewService;
 import com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox;
 import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.enums.MediaStorageStatus;
@@ -41,7 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class MediaDerivativeService {
+public class MediaDerivativeServiceImpl implements IMediaPreviewService {
     private static final int PREVIEW_EDGE = 2048;
     private static final int THUMBNAIL_EDGE = 480;
     private static final int MAX_CACHED_URLS = 10_000;
@@ -110,6 +111,7 @@ public class MediaDerivativeService {
     }
 
     /** Display URLs never expose the original; original viewing requires a separate authorized action. */
+    @Override
     public String thumbnailUrl(MediaAsset asset) {
         if (!ready(asset)) return null;
         String key = derivativeKeyOrNull(asset, asset.getThumbnailKey());
@@ -118,6 +120,7 @@ public class MediaDerivativeService {
         return key == null ? null : signedUrl(asset.getS3Bucket(), key);
     }
 
+    @Override
     public String previewUrl(MediaAsset asset) {
         var keys = viewingDerivativeKeys(asset);
         return keys.isEmpty() ? null : signedUrl(asset.getS3Bucket(), keys.getFirst());

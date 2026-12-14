@@ -2,7 +2,7 @@ package com.ondemandmonitoring.media.service.impl;
 
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
-import com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository;
+import com.ondemandmonitoring.delivery.service.PublishedMediaLookup;
 import com.ondemandmonitoring.media.dto.request.RemoveMediaRequest;
 import com.ondemandmonitoring.media.dto.response.MediaRemovalResponse;
 import com.ondemandmonitoring.media.enums.*;
@@ -26,7 +26,7 @@ public class MediaRemovalServiceImpl implements IMediaRemovalService {
     private final MediaAssetRepository media;
     private final MediaUploadAttemptRepository attempts;
     private final ManualUploadTaskRepository tasks;
-    private final ResultReviewRoundEvidenceRepository publishedEvidence;
+    private final PublishedMediaLookup publishedEvidence;
     private final IMediaAuditService audit;
     private final AuthenticatedUserResolver currentUser;
 

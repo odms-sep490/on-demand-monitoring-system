@@ -7,7 +7,7 @@ import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox;
 import com.ondemandmonitoring.media.enums.*;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import java.io.ByteArrayInputStream;
 import java.nio.file.*;
 import java.time.Instant;
@@ -25,7 +25,7 @@ class MediaVideoDerivativeTest {
     final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
     final PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
     final ObjectCleanupOutbox cleanup = mock(ObjectCleanupOutbox.class);
-    final MediaDerivativeService service = new MediaDerivativeService(media, storage, tx, cleanup);
+    final MediaDerivativeServiceImpl service = new MediaDerivativeServiceImpl(media, storage, tx, cleanup);
     MediaAsset asset;
     void setup(byte[] bytes, String ffmpeg, String ffprobe) {
         for (var entry : Map.<String, Object>of("batchSize", 1, "videoBatchSize", 1, "staleMinutes", 15,

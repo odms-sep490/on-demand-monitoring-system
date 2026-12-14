@@ -8,7 +8,7 @@ import com.ondemandmonitoring.delivery.repository.ResultRevisionRequestItemMedia
 import com.ondemandmonitoring.delivery.repository.ResultRevisionRequestItemRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
 import com.ondemandmonitoring.media.service.IResultRetentionAccessService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.enums.MissionPurpose;
 import com.ondemandmonitoring.mission.enums.MissionStaffAssignmentStatus;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
@@ -36,7 +36,7 @@ public class MissionReworkContextService implements com.ondemandmonitoring.missi
     private final AuthenticatedUserResolver currentUser;
     private final IResultRetentionAccessService retentionAccess;
     private final IMediaObjectStorage storage;
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
 
     @Override
     @Transactional(readOnly = true)

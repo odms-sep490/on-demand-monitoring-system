@@ -16,7 +16,7 @@ import com.ondemandmonitoring.delivery.repository.ResultReviewRoundItemRepositor
 import com.ondemandmonitoring.delivery.repository.ResultReviewRoundRepository;
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.media.service.IResultRetentionAccessService;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.domain.MissionChecklistEvidence;
@@ -63,7 +63,7 @@ public class ChecklistDeliveryQueryService {
     private final ChecklistEvidencePolicy evidencePolicy;
     private final IResultRetentionAccessService retentionAccess;
     private final IMediaObjectStorage storage;
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
     @Autowired private DeliveryMissionScope missionScope;
     @Autowired private com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy inspectionCorrections;
 

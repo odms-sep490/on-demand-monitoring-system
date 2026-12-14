@@ -6,7 +6,7 @@ import com.ondemandmonitoring.media.dto.response.MediaAssetResponse;
 import com.ondemandmonitoring.media.dto.response.MediaResponse;
 import com.ondemandmonitoring.media.mapper.MediaAssetMapper;
 import com.ondemandmonitoring.media.service.IMediaAssetService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.media.service.IMediaAssetService.MediaContent;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,7 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class DeviceMediaController {
 
     IMediaAssetService mediaAssetService;
-    MediaDerivativeService derivatives;
+    MediaDerivativeServiceImpl derivatives;
     MediaAssetMapper mediaAssetMapper;
 
     @Operation(summary = "List Device Media", description = "Lists image/video metadata captured by a device")

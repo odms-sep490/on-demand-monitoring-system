@@ -27,7 +27,7 @@ public class MediaOrphanCleanupServiceImpl implements IMediaOrphanCleanupService
     private final IMissionMediaEvidenceGuard guard;
     private final IMediaObjectStorage storage;
     private final PlatformTransactionManager transactions;
-    private final MediaObjectCleanup cleanup;
+    private final MediaObjectCleanupImpl cleanup;
     @Value("${app.media.orphan-cleanup.delay-seconds:300}") private long delaySeconds = 300;
     @Value("${app.media.orphan-cleanup.upload-grace-seconds:900}") private long graceSeconds = 900;
 

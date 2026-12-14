@@ -18,8 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Slf4j
 public class ResultRetentionCleanupServiceImpl implements IResultRetentionCleanupService {
     private final MediaAssetRepository media;
-    private final com.ondemandmonitoring.order.repository.OrderRepository orders;
-    private final MediaObjectCleanup cleanup;
+    private final com.ondemandmonitoring.order.service.OrderLock orders;
+    private final MediaObjectCleanupImpl cleanup;
     private final ResultRetentionProperties properties;
     private final PlatformTransactionManager transactionManager;
 

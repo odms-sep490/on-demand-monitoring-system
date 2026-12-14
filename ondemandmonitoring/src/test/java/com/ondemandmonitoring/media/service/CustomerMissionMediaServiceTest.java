@@ -24,7 +24,7 @@ class CustomerMissionMediaServiceTest {
     final ICustomerMediaService service = new CustomerMediaServiceImpl(access,
                 media,
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 org.mapstruct.factory.Mappers.getMapper(MediaWorkflowMapper.class),
                 mock(IResultRetentionAccessService.class));
 
@@ -42,9 +42,10 @@ class CustomerMissionMediaServiceTest {
         when(media.findByMissionIdAndIdInAndMediaStatus(eq("mission"), eq(java.util.Set.of("media", "second")), eq(MediaStatus.AVAILABLE), any(Pageable.class)))
                 .thenAnswer(call -> new PageImpl<>(List.of(asset("mission", MediaStatus.AVAILABLE)),
                         call.getArgument(3), 1));
-        when(storage.createPresignedGetUrl("bucket", "final/key")).thenReturn("signed");
         var response = service.listAvailablePage("MS-1", 0, 12);
-        assertThat(response.getItems().getFirst().getDownloadUrl()).isEqualTo("signed");
+        assertThat(response.getItems().getFirst().isCanDownloadOriginal()).isTrue();
+        assertThat(response.getItems().getFirst().getDownloadUrl()).isNull();
+        verify(storage, never()).createPresignedGetUrl("bucket", "final/key");
         verify(media, never()).save(any());
     }
 

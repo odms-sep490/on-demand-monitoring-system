@@ -39,7 +39,7 @@ public class CustomerMediaServiceImpl implements ICustomerMediaService {
     IMissionMediaAccessService missionAccess;
     MediaAssetRepository media;
     IMediaObjectStorage storage;
-    MediaDerivativeService derivatives;
+    MediaDerivativeServiceImpl derivatives;
     MediaWorkflowMapper mapper;
     IResultRetentionAccessService retentionAccess;
     @Autowired @NonFinal IDeliveryWorkflowService deliveryWorkflow;

@@ -73,7 +73,7 @@ class DeliveryWorkflowServiceTest {
     ResultRevisionCaseItemRepository revisionCaseItems = mock(ResultRevisionCaseItemRepository.class);
     DeliveryWorkflowServiceImpl service = new DeliveryWorkflowServiceImpl(
             deliveries, orders, missions, missionResults, invoices, paymentMilestones, media,
-            mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+            mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
             new com.ondemandmonitoring.media.service.impl.ResultRetentionAccessServiceImpl(media, java.time.Clock.systemUTC()),
             users, completion, reviewPublisher, reviewRounds, roundEvidence, roundItems, missionEvidence,
             checklistItems, evidencePolicy, revisionCases, revisionCaseItems);

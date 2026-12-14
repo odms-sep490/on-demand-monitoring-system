@@ -11,6 +11,10 @@ public interface ResourceTimeLockRepository extends JpaRepository<ResourceTimeLo
 
     List<ResourceTimeLock> findByMissionId(String missionId);
 
+    @org.springframework.data.jpa.repository.Query(
+            value = "select 1 from pg_advisory_xact_lock(hashtextextended(:key, 0))", nativeQuery = true)
+    int lockReservationKey(@org.springframework.data.repository.query.Param("key") String key);
+
     @org.springframework.data.jpa.repository.Query("""
             select distinct l.resourceId from ResourceTimeLock l where l.resourceId in :resourceIds
               and l.mission.id<>:missionId and l.releasedAt is null

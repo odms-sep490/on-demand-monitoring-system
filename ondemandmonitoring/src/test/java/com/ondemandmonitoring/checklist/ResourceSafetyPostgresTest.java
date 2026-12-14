@@ -61,7 +61,12 @@ class ResourceSafetyPostgresTest extends ExecutionPlanAmendmentPostgresTest {
     }
 
     static <T> T repository(EntityManagerFactory factory, Class<T> type) {
-        return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory)).getRepository(type);
+        var repositories = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory));
+        // Standalone repository proxies need the exception translation normally installed by Spring Data.
+        repositories.addRepositoryProxyPostProcessor((proxy, info) -> proxy.addAdvice(
+                new org.springframework.dao.support.PersistenceExceptionTranslationInterceptor(
+                        new org.springframework.orm.jpa.hibernate.HibernateExceptionTranslator())));
+        return repositories.getRepository(type);
     }
     @Override @BeforeEach void prepare() {
         super.prepare();
@@ -98,9 +103,23 @@ class ResourceSafetyPostgresTest extends ExecutionPlanAmendmentPostgresTest {
         });
     }
     String independentMission() {
-        String other = foreignOrder(); var request = request("Independent scope", 0);
+        String other = foreignOrder();
+        String itemId = UUID.randomUUID().toString();
+        jdbc.update("""
+                insert into order_checklist_items select (jsonb_populate_record(null::order_checklist_items,
+                    to_jsonb(i)||jsonb_build_object('id',?,'order_id',?))).*
+                    from order_checklist_items i where i.id=?
+                """, itemId, other, itemIds.getFirst());
+        var request = request("Independent scope", 0);
+        var sibling = missions.findById(first).orElseThrow();
+        request.setScheduledStartAt(sibling.getScheduledStartAt());
+        request.setScheduledEndAt(sibling.getScheduledEndAt());
+        request.setChecklistIds(List.of(itemId));
         String id = missionService.createMission(other, request).getId();
-        plan.finalizePlan(other,new ExecutionPlanFinalizeRequest(0L,true)); return id;
+        resources(id);
+        var revision = jdbc.queryForObject("select revision from order_execution_plans where order_id=?", Long.class, other);
+        plan.finalizePlan(other, new ExecutionPlanFinalizeRequest(revision,true));
+        return id;
     }
     void assertSingleConflict(List<Object> outcomes) { assertEquals(1,outcomes.stream().filter(x -> x == ErrorCode.RESOURCE_TIME_CONFLICT).count()); }
     String device() {
@@ -197,12 +216,9 @@ class ResourceSafetyPostgresTest extends ExecutionPlanAmendmentPostgresTest {
     }
     @Test void availabilityRequiresValidPersistedMissionSchedule() {
         ready(0);
-        // Persisted Missions cannot lack an end. Service guards also protect incomplete legacy/mock data.
-        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-                () -> jdbc.update("update missions set scheduled_end_at=null where id=?", first));
-        var incomplete = new Mission(); incomplete.setId(first);
-        var lookup = mock(MissionRepository.class);
-        when(lookup.findById(first)).thenReturn(Optional.of(incomplete));
+        // Legacy schedules can be incomplete. Check the actual persisted row at both service boundaries.
+        jdbc.update("update missions set scheduled_end_at=null where id=?", first);
+        var lookup = missions;
         error(ErrorCode.INVALID_REQUEST, () -> new com.ondemandmonitoring.device.service.impl.DeviceAvailabilityServiceImpl(
                 lookup, mock(DeviceRepository.class), mock(com.ondemandmonitoring.device.mapper.DeviceMapper.class))
                 .getAvailableForMission(first));
@@ -304,7 +320,7 @@ class ResourceSafetyPostgresTest extends ExecutionPlanAmendmentPostgresTest {
         jdbc.update("insert into mission_device_assignments(id,created_at,version,mission_id,device_id,device_role,checkup_status,is_current) values (?,now(),0,?,?,'MAIN','PENDING',true)",da,mission,device);
         jdbc.update("insert into mission_staff_assignments(id,created_at,version,mission_id,staff_id,assigned_role,response_status,is_current) values (?,now(),0,?,?,'PILOT','ACCEPTED',true)",sa,mission,pilot);
         withMission(mission,m -> reservations.reserveAll(m,Map.of(device,false,pilot,true)));
-        jdbc.update("update missions set status='IN_FLIGHT',actual_start_at=now(),completed_at=null where id=?",mission); return pilot;
+        jdbc.update("update missions set status='IN_PROGRESS',actual_start_at=now(),completed_at=null where id=?",mission); return pilot;
     }
     @Test void databaseRejectsOverlapEvenWithoutApplicationMutexButAllowsAdjacentWindows() {
         ready(0); withMission(first,m -> reservations.reserve(m,"R",false));

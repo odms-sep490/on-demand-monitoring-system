@@ -17,6 +17,8 @@ import org.springframework.data.repository.query.Param;
 public interface OrderChecklistItemRepository extends JpaRepository<OrderChecklistItem, String> {
     @Query("""
             select i from OrderChecklistItem i
+            left join fetch i.sourceChecklist
+            left join fetch i.duplicateOfItem
             where i.order.id in :orderIds and i.checklistRevision = i.order.checklistRevision
             order by i.displayOrder asc, i.id asc
             """)

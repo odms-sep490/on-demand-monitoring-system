@@ -118,6 +118,7 @@ class ChecklistPostgresTest {
     String checklist(String content) {
         var request = new ChecklistRequest(); request.setContent(content);
         request.setBasePrice(new java.math.BigDecimal("100000"));
+        request.setStandardAreaM2(new java.math.BigDecimal("10000"));
         return catalog.create(request).getId();
     }
 
@@ -240,13 +241,13 @@ class ChecklistPostgresTest {
 
 
     OrderCreateRequest orderRequest(String serviceId) {
-        boolean explicitEmpty = assignments.getByService(serviceId, true).isEmpty();
-        if (explicitEmpty) {
-            // An empty execution scope is valid, but its catalog service must still be priced.
+        if (assignments.getByService(serviceId, true).isEmpty()) {
             assignments.assign(serviceId, assignment(checklist("Priced catalog fixture " + serviceId), 0));
         }
         transaction.executeWithoutResult(status -> {
             var em = SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory);
+            new com.ondemandmonitoring.review.config.ReviewRegionPolicySeeder(
+                    new JpaRepositoryFactory(em).getRepository(com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository.class)).run();
             var role = Role.builder().code(RoleCode.CUSTOMER).name("Customer").active(true).systemRole(true).build();
             em.persist(role);
             var user = User.builder().fullName("Snapshot customer").email("snapshot@test.local").role(role).build();
@@ -258,8 +259,10 @@ class ChecklistPostgresTest {
             when(serviceDeliverables.existsByServiceIdAndDeliverableTypeId(serviceId, type.getId())).thenReturn(true);
         });
         var typeId = new JdbcTemplate(dataSource).queryForObject("select id from deliverable_types", String.class);
-        return OrderCreateRequest.builder().termsAccepted(true).dataRetentionDays(30).serviceId(serviceId).startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
-                .checklistItems(explicitEmpty ? List.of() : null)
+        var policy = new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()).current();
+        return OrderCreateRequest.builder().termsAccepted(true)
+                .policyConsent(new com.ondemandmonitoring.order.policy.OrderPolicyReference(
+                        policy.version(), policy.contentHash(), "vi")).dataRetentionDays(30).serviceId(serviceId).startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .monitoringAuthorizationConfirmed(true)
                 .monitoringRelationship(com.ondemandmonitoring.order.enums.MonitoringRelationship.OWNER)
                 .preferredDateFrom(java.time.LocalDate.now().plusDays(7)).preferredDateTo(java.time.LocalDate.now().plusDays(9))
@@ -279,6 +282,7 @@ class ChecklistPostgresTest {
     }
 
     void approveReviewedOrder(String orderId) {
+        orderService.startReview(orderId);
         orderService.reviewFlightArea(orderId, new com.ondemandmonitoring.order.dto.request.FlightAreaReviewRequest(
                 com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REQUIRED, true, null, "Reviewed test area"));
         orderService.approveOrder(orderId);
@@ -311,7 +315,7 @@ class ChecklistPostgresTest {
         String s = service("History"), c1 = checklist("Check emergency exits"), c2 = checklist("Check PPE");
         assignments.assign(s, assignment(c1, 0)); assignments.assign(s, assignment(c2, 1));
         var request = orderRequest(s);
-        request.setChecklistItems(List.of(selected(c1, "Check emergency exits on floors 1-3"),
+        request.setChecklistItems(List.of(selected(c1, null),
                 selected(c2, null), selected(null, "Check temporary safety barriers")));
         var created = orderService.createOrder(request);
         var before = created.getChecklistItems();
@@ -323,7 +327,7 @@ class ChecklistPostgresTest {
         assertEquals(persistedSnapshotAt, reloaded.getChecklistSnapshotAt());
         assertEquals(before.stream().map(item -> item.getId()).toList(),
                 reloaded.getChecklistItems().stream().map(item -> item.getId()).toList());
-        assertEquals(List.of("Check emergency exits on floors 1-3", "Check PPE", "Check temporary safety barriers"),
+        assertEquals(List.of("Check emergency exits", "Check PPE", "Check temporary safety barriers"),
                 reloaded.getChecklistItems().stream().map(item -> item.getContent()).toList());
         assertEquals(c1, reloaded.getChecklistItems().get(0).getSourceChecklistId());
         assertEquals(c2, reloaded.getChecklistItems().get(1).getSourceChecklistId());
@@ -334,19 +338,21 @@ class ChecklistPostgresTest {
                 reloaded.getChecklistItems().get(2).getSourceType());
     }
 
-    @Test void orderSupportsSubsetEditedCustomAndExplicitEmptySnapshots() {
+    @Test void orderSupportsSubsetEditedCustomAndRejectsExplicitEmptySnapshots() {
         String s = service("A"), c1 = checklist("Original"), c2 = checklist("Omitted");
         assignments.assign(s, assignment(c1, 0)); assignments.assign(s, assignment(c2, 1));
         var request = orderRequest(s);
         request.setChecklistItems(List.of(selected(c1, "Customer edited"), selected(null, "Customer custom")));
+        assertThrows(ApiException.class, () -> orderService.createOrder(request));
+        request.setChecklistItems(List.of(selected(c1, null), selected(null, "Customer custom")));
         var result = orderService.createOrder(request);
-        assertEquals(List.of("Customer edited", "Customer custom"),
+        assertEquals(List.of("Original", "Customer custom"),
                 result.getChecklistItems().stream().map(item -> item.getContent()).toList());
         assertEquals("Original", catalog.getById(c1).getContent());
         request.setChecklistItems(List.of());
-        var empty = orderService.createOrder(request);
-        assertTrue(empty.getChecklistItems().isEmpty());
-        assertNotNull(orderService.getOrderById(empty.getId()).getChecklistSnapshotAt());
+        var invalid = assertThrows(ApiException.class, () -> orderService.createOrder(request));
+        assertEquals(ErrorCode.INVALID_REQUEST, invalid.getErrorCode());
+        assertEquals("Select at least one checklist item", invalid.getMessage());
     }
 
     @Test void invalidItemRollsBackOrderAndDeliverables() {
@@ -381,7 +387,7 @@ class ChecklistPostgresTest {
         request.setChecklistItems(List.of(selected(foreign, null)));
         var added = orderService.createOrder(request);
         assertEquals(foreign, added.getChecklistItems().getFirst().getSourceChecklistId());
-        transaction.executeWithoutResult(status -> { snapshots.deleteAllInBatch(); orders.deleteAll(); orders.flush(); });
+        assertNotNull(orderService.getOrderById(added.getId()));
         request.setChecklistItems(List.of(selected(c, null), selected(c, null)));
         assertThrows(ApiException.class, () -> orderService.createOrder(request));
         request.setChecklistItems(List.of(selected(c, null)));
@@ -391,7 +397,7 @@ class ChecklistPostgresTest {
         var stale = selected(c, null); stale.setExpectedChecklistVersion(0L);
         request.setChecklistItems(List.of(stale));
         assertThrows(ApiException.class, () -> orderService.createOrder(request));
-        assertEquals(0, orders.count());
+        assertEquals(1, orders.count());
     }
 
     @Test void imageAssessmentCriteriaAreFrozenForEachOrder() {
@@ -476,7 +482,7 @@ class ChecklistPostgresTest {
         assignments.assign(s, assignment(c, 0));
         var created = orderService.createOrder(orderRequest(s));
         var jdbc = new JdbcTemplate(dataSource);
-        String sql = "INSERT INTO order_checklist_items(id, order_id, source_checklist_id, content, display_order, source_type, created_at, version, review_status) VALUES (?, ?, ?, 'Copied', 0, ?, now(), 0, 'PENDING')";
+        String sql = "INSERT INTO order_checklist_items(id, order_id, source_checklist_id, content, display_order, source_type, created_at, version, review_status, checklist_revision) VALUES (?, ?, ?, 'Copied', 0, ?, now(), 0, 'PENDING', 1)";
         var duplicate = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(sql,
                 UUID.randomUUID().toString(), created.getId(), c, "SERVICE_TEMPLATE"));
         assertTrue(duplicate.getMostSpecificCause().getMessage().contains("uk_order_checklist_source"));
@@ -494,9 +500,10 @@ class ChecklistPostgresTest {
     @Test void legacyOrderWithoutSnapshotIsNotBackfilledFromCurrentTemplate() {
         String s = service("A"), c = checklist("Current template");
         assignments.assign(s, assignment(c, 0));
-        var request = orderRequest(s); request.setChecklistItems(List.of());
-        var created = orderService.createOrder(request);
-        new JdbcTemplate(dataSource).update("UPDATE orders SET checklist_snapshot_at = null WHERE id = ?", created.getId());
+        var created = orderService.createOrder(orderRequest(s));
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("DELETE FROM order_checklist_items WHERE order_id = ?", created.getId());
+        jdbc.update("UPDATE orders SET checklist_snapshot_at = null WHERE id = ?", created.getId());
         var legacy = orderService.getOrderById(created.getId());
         assertNull(legacy.getChecklistSnapshotAt());
         assertTrue(legacy.getChecklistItems().isEmpty());
@@ -591,6 +598,22 @@ class ChecklistPostgresTest {
                     Mappers.getMapper(OrderChecklistItemMapper.class), resolver, pricingPolicies,
                     new com.ondemandmonitoring.pricing.service.ChecklistPriceCalculator(),
                     new com.ondemandmonitoring.pricing.service.ServicePriceResolver(assignments));
+        }
+        @Bean com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService flightScheduleSettings() { return org.mockito.Mockito.mock(com.ondemandmonitoring.order.service.impl.FlightScheduleSettingsService.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.refund.service.RefundService fallbackRefundService() { return mock(com.ondemandmonitoring.refund.service.RefundService.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.service.IMissionService fallbackIMissionService() { return mock(com.ondemandmonitoring.mission.service.IMissionService.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.repository.MissionRepository fallbackMissionRepository() { return mock(com.ondemandmonitoring.mission.repository.MissionRepository.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository fallbackReviewRegionPolicyRepository(EntityManagerFactory factory) {
+            return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory))
+                    .getRepository(com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository.class);
+        }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService batterySettings() {
+            return mock(com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService.class);
         }
         @Bean IOrderService orderService(OrderRepository orders, ServiceRepository services,
                 DeliverableTypeRepository deliverables, ServiceDeliverableRepository links,

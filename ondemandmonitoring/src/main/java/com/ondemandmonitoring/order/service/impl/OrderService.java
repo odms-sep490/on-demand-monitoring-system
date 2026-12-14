@@ -138,8 +138,8 @@ public class OrderService implements IOrderService {
         var authentication = org.springframework.security.core.context.SecurityContextHolder
                 .getContext().getAuthentication();
         boolean manager = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(authority -> authority.getAuthority().equals("ROLE_MANAGER")
-                        || authority.getAuthority().equals("ROLE_ADMIN"));
+                .anyMatch(authority -> "ROLE_MANAGER".equals(authority.getAuthority())
+                        || "ROLE_ADMIN".equals(authority.getAuthority()));
         String cancellationNote = trimToNull(reason);
         if (manager && cancellationNote == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "A cancellation reason is required");

@@ -179,16 +179,14 @@ class ChecklistPriceCalculatorTest {
         assertThat(result.subtotal()).isEqualByComparingTo("440000"); // 300k + ceil(7/5)=2 blocks x 70k
     }
 
-    @Test void customChecklistUsesTheSharedMediaPriceListNotOneOfItsOwn() {
-        // A list left over on the customer-added profile is ignored: extra media has one price list.
+    @Test void customChecklistUsesItsOwnConfiguredTierBeforeTheSharedTier() {
         PricingPolicy p = policy(media("CUSTOM", MediaPricingComponent.CHECKLIST_BASE, "300000"),
-                tier("CUSTOM", MediaPricingComponent.EXTRA_IMAGE, "0", null, "10", "999999", PricingRounding.CEILING),
+                tier("CUSTOM", MediaPricingComponent.EXTRA_IMAGE, "0", null, "10", "75000", PricingRounding.CEILING),
                 tier("DEFAULT", MediaPricingComponent.EXTRA_IMAGE, "0", null, "10", "50000", PricingRounding.CEILING));
         var custom = new ChecklistPriceCalculator.Input(null, "Check antenna", null, true, null, null, null, 10, null, null, null, true);
         var catalog = new ChecklistPriceCalculator.Input("c1", "Check roof", null, false, BigDecimal.ZERO, 0, 0, 10, null, "DEFAULT", null, true);
-        // The same ten extra images cost the same on both; only the base price differs.
-        assertThat(calculator.price(p, custom).subtotal().subtract(new BigDecimal("300000")))
-                .isEqualByComparingTo(calculator.price(p, catalog).subtotal()).isEqualByComparingTo("50000");
+        assertThat(calculator.price(p, custom).subtotal()).isEqualByComparingTo("375000");
+        assertThat(calculator.price(p, catalog).subtotal()).isEqualByComparingTo("50000");
     }
 
     @Test void customChecklistIsChargedOnlyForAreaAboveTheIncludedAllowance() {

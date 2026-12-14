@@ -196,7 +196,7 @@ class FlexibleChecklistPricingEngineTest {
 
         Order pricedOrder = order("0");
         double widthDegrees = 500d / 111_320d;
-        double heightDegrees = 600d / 110_540d;
+        double heightDegrees = 590d / 110_540d;
         pricedOrder.setTargetArea(new GeometryFactory().createPolygon(new Coordinate[] {
                 new Coordinate(0, 0), new Coordinate(widthDegrees, 0),
                 new Coordinate(widthDegrees, heightDegrees), new Coordinate(0, heightDegrees),

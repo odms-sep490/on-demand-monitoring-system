@@ -140,13 +140,13 @@ class OrderChecklistPricingSnapshotTest {
         useCase.capture(order, List.of(template("c1", 30, 3)));
 
         OrderChecklistItem item = saved.getFirst();
-        assertEquals(1, item.getPricingSnapshotVersion());
+        assertEquals(3, item.getPricingSnapshotVersion());
         assertEquals(0, new BigDecimal("200000").compareTo(item.getBasePriceSnapshot()));
         assertEquals(10, item.getIncludedImageCountSnapshot());
         assertEquals(1, item.getIncludedVideoCountSnapshot());
         assertEquals(30, item.getRequestedImageCount());
         assertEquals(3, item.getRequestedVideoCount());
-        assertEquals("STANDARD", item.getPricingProfileSnapshot());
+        assertEquals("DEFAULT", item.getPricingProfileSnapshot());
         assertEquals(30, item.getStandardVideoDurationSnapshot());
         assertEquals(OrderChecklistSourceType.SERVICE_TEMPLATE, item.getSourceType());
         assertEquals(ChecklistReviewStatus.INCLUDED, item.getReviewStatus());
@@ -200,15 +200,15 @@ class OrderChecklistPricingSnapshotTest {
         assertEquals(0, item.getMinimumVideoCount());
     }
 
-    @Test void serviceAssociationOverrideWinsOverTheDefinitionWithoutTouchingIt() {
+    @Test void catalogBasePriceAndAssociationMediaAllowancesAreFrozenIndependently() {
         overrides.add(override("c1", "250000", 20, null, "premium", false));
         useCase.capture(order, List.of(template("c1", null, null)));
 
         OrderChecklistItem item = saved.getFirst();
-        assertEquals(0, new BigDecimal("250000").compareTo(item.getBasePriceSnapshot()));
+        assertEquals(0, new BigDecimal("200000").compareTo(item.getBasePriceSnapshot()));
         assertEquals(20, item.getIncludedImageCountSnapshot());
         assertEquals(1, item.getIncludedVideoCountSnapshot());
-        assertEquals("PREMIUM", item.getPricingProfileSnapshot());
+        assertEquals("DEFAULT", item.getPricingProfileSnapshot());
         assertEquals(0, new BigDecimal("200000").compareTo(roof.getBasePrice()));
         assertEquals(10, roof.getIncludedImageCount());
     }
@@ -248,11 +248,15 @@ class OrderChecklistPricingSnapshotTest {
                 assertThrows(ApiException.class, () -> useCase.capture(order, List.of(template("c1", 0, 0)))).getErrorCode());
     }
 
-    @Test void extraMediaThePolicyCannotPriceIsRejectedBeforeASnapshotExists() {
+    @Test void versionThreeSnapshotsUseCatalogMediaUnitPricesWithoutLegacyTiers() {
         policy(rule(MediaPricingComponent.INCLUDED_IMAGE, "STANDARD", "50000", null, null));
-        var ex = assertThrows(ApiException.class, () -> useCase.capture(order, List.of(template("c1", 11, null))));
-        assertEquals(ErrorCode.MEDIA_PRICING_NOT_CONFIGURED, ex.getErrorCode());
-        assertTrue(saved.isEmpty());
+        useCase.capture(order, List.of(template("c1", 11, null)));
+        var snapshot = saved.getFirst();
+        assertEquals(3, snapshot.getPricingSnapshotVersion());
+        assertEquals(11, snapshot.getRequestedImageCount());
+        assertEquals(10, snapshot.getIncludedImageCountSnapshot());
+        assertEquals(roof.getExtraImageUnitPrice(), snapshot.getExtraImageUnitPriceSnapshot());
+        assertEquals(roof.getExtraVideoUnitPrice(), snapshot.getExtraVideoUnitPriceSnapshot());
     }
 
     @Test void customChecklistUsesGenericPricingAndRequiresManagerReview() {

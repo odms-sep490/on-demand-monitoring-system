@@ -87,7 +87,7 @@ public class ChecklistPricingPreviewService {
         for (ServiceChecklist row : assignments.findAllByServiceIdOrderByDisplayOrderAscIdAsc(service.getId())) {
             if (!Boolean.TRUE.equals(row.getChecklist().getIsActive())) continue;
             priced.add(priceConfiguredChecklist(null, row.getChecklist(), row.getChecklist().getBasePrice(),
-                    ChecklistPriceCalculator.RequestContext.empty(), effectiveIncludedImages(row),
+                    new ChecklistPriceCalculator.RequestContext(null, null, null), effectiveIncludedImages(row),
                     effectiveIncludedVideos(row), null, null, warnings));
         }
         BigDecimal subtotal = priced.stream().map(ChecklistPriceBreakdown::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);

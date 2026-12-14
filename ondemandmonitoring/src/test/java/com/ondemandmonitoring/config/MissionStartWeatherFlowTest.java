@@ -94,6 +94,7 @@ class MissionStartWeatherFlowTest {
                 .thenAnswer(call -> crew.stream().filter(a -> "staff-1".equals(a.getStaff().getId())).toList());
         when(assignments.findByMissionId("mission-1")).thenReturn(crew);
         device = new MissionDeviceAssignment(); device.setDeviceRole(DeviceRole.MAIN); device.setDevice(new Device());
+        device.getDevice().setStatus(com.ondemandmonitoring.device.enums.DeviceStatus.PREFLIGHT);
         device.setStatus(MissionDeviceAssignmentStatus.READY_TO_FLY); device.setIsCurrent(true);
         when(devices.findAllByMissionIdAndDeviceRoleAndIsCurrentTrueOrderByCreatedAtDesc("mission-1", DeviceRole.MAIN)).thenReturn(List.of(device));
         when(devices.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc("mission-1")).thenReturn(List.of(device));

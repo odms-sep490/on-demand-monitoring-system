@@ -65,8 +65,10 @@ public class MissionChecklistAssignmentServiceImpl implements IMissionChecklistA
     }
 
     private ChecklistAssignmentSelectionResponse replaceSelection(String missionId, ChecklistAssignmentSelectionRequest request) {
-        var orderId = mission(missionId).getOrder().getId();
-        var order = orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        // Read only the id before locking. Loading the graph here can cache a stale plan revision.
+        var orderId = missions.findOrderIdByMissionId(missionId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
+        var order = orders.findByIdForUpdate(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
         var mission = missions.findById(missionId).orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
         if (!orderId.equals(mission.getOrder().getId())) throw new ApiException(ErrorCode.CHECKLIST_ASSIGNMENT_CROSS_ORDER);
         boolean finalizedPlanning = order.getExecutionPlan().getStatus() == ExecutionPlanStatus.FINALIZED

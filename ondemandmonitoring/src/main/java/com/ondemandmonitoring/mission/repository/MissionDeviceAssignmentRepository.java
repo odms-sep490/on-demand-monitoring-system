@@ -80,6 +80,7 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
             String missionId,
             String deviceId);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"device", "device.deviceModel"})
     List<MissionDeviceAssignment> findByMissionId(String missionId);
 
     @Query("""

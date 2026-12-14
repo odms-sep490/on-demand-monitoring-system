@@ -63,6 +63,8 @@ class MissionAuthorizationHttpTest {
         mission = new Mission();
         mission.setId("mission-1");
         mission.setStatus(MissionStatus.READY);
+        mission.setOrder(new com.ondemandmonitoring.order.domain.Order());
+        com.ondemandmonitoring.mission.service.ScopeTestFixture.finalizePlan(mission.getOrder());
         when(resolver.getCurrentUser()).thenReturn(user);
         when(resolver.getCurrentUserId()).thenReturn(user.getId());
         when(missions.findById("mission-1")).thenReturn(Optional.of(mission));
@@ -72,6 +74,7 @@ class MissionAuthorizationHttpTest {
     void exactRoutesRejectOrderAndCodeAliasesWhileCodeLookupRemainsExplicit() throws Exception {
         var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("order-1");
         mission.setOrder(order);
+        com.ondemandmonitoring.mission.service.ScopeTestFixture.finalizePlan(order);
         crew(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.ACCEPTED);
         when(missions.findByMissionCode("MS-001")).thenReturn(Optional.of(mission));
         mvc.perform(get("/api/missions/order-1").with(jwt().authorities(() -> "ROLE_STAFF")))
@@ -94,7 +97,7 @@ class MissionAuthorizationHttpTest {
 
     @Test
     void pendingStaffCannotAcceptForAnotherStaff() throws Exception {
-        mission.setStatus(MissionStatus.READY);
+        mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         crew(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.PENDING);
         mvc.perform(patch("/api/missions/mission-1/accept-staff").param("staffId", "staff-2")
                         .with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf())).andExpect(status().isForbidden());
@@ -164,7 +167,8 @@ class MissionAuthorizationHttpTest {
 
     @Test
     void inspectorOwnsFinalAcceptanceWhilePilotAndOperatorCannotSubmit() throws Exception {
-        mission.setStatus(MissionStatus.PENDING_REVIEW);
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        mission.setActualEndAt(java.time.Instant.now());
         crew(MissionStaffRole.PILOT, MissionStaffAssignmentStatus.ACCEPTED);
         mvc.perform(get("/api/missions/mission-1/permissions").with(jwt().authorities(() -> "ROLE_STAFF")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.canCompleteMission").value(false))
@@ -175,11 +179,11 @@ class MissionAuthorizationHttpTest {
         crew(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
         mvc.perform(get("/api/missions/mission-1/permissions").with(jwt().authorities(() -> "ROLE_STAFF")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.canCompleteMission").value(true))
-                .andExpect(jsonPath("$.data.canSubmitMissionResult").value(true));
+                .andExpect(jsonPath("$.data.canSubmitMissionResult").value(false));
         mvc.perform(post("/api/missions/mission-1/complete").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
                 .andExpect(status().isOk());
         verify(service).completeMission("mission-1");
-        mission.setStatus(MissionStatus.COMPLETED);
+        mission.setCompletedAt(java.time.Instant.now());
         var inspector = assignments.findByMissionId("mission-1").getFirst();
         inspector.setReleasedAt(java.time.Instant.now()); inspector.setReleaseReason("MISSION_COMPLETE");
         submitResult(status().isCreated());
@@ -191,25 +195,33 @@ class MissionAuthorizationHttpTest {
     }
 
     @Test
-    void inspectorMayUploadMediaAndSubmitTheFinalResult() throws Exception {
-        mission.setStatus(MissionStatus.PENDING_REVIEW);
+    void inspectorMayReviewButCannotUploadCrewMedia() throws Exception {
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        mission.setActualEndAt(java.time.Instant.now());
+        mission.setCompletedAt(java.time.Instant.now());
         crew(MissionStaffRole.INSPECTOR, MissionStaffAssignmentStatus.ACCEPTED);
+        var inspector = assignments.findByMissionId("mission-1").getFirst();
+        inspector.setReleasedAt(java.time.Instant.now());
+        inspector.setReleaseReason("MISSION_COMPLETE");
         var mediaUploads = context.getBean(IMissionMediaUploadService.class);
         reset(mediaUploads);
         mvc.perform(get("/api/missions/mission-1/permissions").with(jwt().authorities(() -> "ROLE_STAFF")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.canUploadMedia").value(true))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.canUploadMedia").value(false))
                 .andExpect(jsonPath("$.data.canSubmitMissionResult").value(true));
         var file = new org.springframework.mock.web.MockMultipartFile("file", "capture.jpg", "image/jpeg", new byte[]{1,2,3});
         mvc.perform(multipart("/api/missions/mission-1/media").file(file)
                 .with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
-                .andExpect(status().isCreated());
-        verify(mediaUploads).uploadWithRetry(eq("mission-1"),isNull(),any(),isNull());
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(mediaUploads);
     }
 
     @Configuration
     @EnableWebMvc
     static class Beans {
-        @Bean com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy mEvidenceHandoffPolicy3() { return org.mockito.Mockito.mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class); }
+        @Bean com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy mEvidenceHandoffPolicy3() { var policy = org.mockito.Mockito.mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
+            when(policy.editable(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            when(policy.reviewable(org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+            return policy; }
         @Bean com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRepository mPersistedPostDeviceCheckRepository2() { return org.mockito.Mockito.mock(com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRepository.class); }
         @Bean com.ondemandmonitoring.flightpermit.service.IFlightPermitService mIFlightPermitService1() { return org.mockito.Mockito.mock(com.ondemandmonitoring.flightpermit.service.IFlightPermitService.class); }
         @Bean com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments() {

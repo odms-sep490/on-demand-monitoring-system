@@ -62,7 +62,7 @@ class ChecklistCustomerSelectionServiceTest {
                 new ChecklistEvidencePolicy(),
                 org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class),
                 mock(IMediaObjectStorage.class),
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 orders,
                 publishedEvidence,
                 new ChecklistDeliverySuggestionPolicy(quality));

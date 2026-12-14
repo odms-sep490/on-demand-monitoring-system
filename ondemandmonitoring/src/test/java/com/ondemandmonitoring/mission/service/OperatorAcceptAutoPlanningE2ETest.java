@@ -141,6 +141,7 @@ class OperatorAcceptAutoPlanningE2ETest {
         order.setPreferredDateFrom(java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(2));
         order.setPreferredDateTo(order.getPreferredDateFrom());
         order.setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.APPROVED);
+        order.setChecklistRevision(1);
         order.setChecklistSnapshotAt(Instant.now());
         order.setDataRetentionDays(90);
         order = orderRepository.saveAndFlush(order);
@@ -161,15 +162,14 @@ class OperatorAcceptAutoPlanningE2ETest {
         String staffId = staff.getId();
 
         java.time.LocalDate targetDate = order.getPreferredDateFrom() != null ? order.getPreferredDateFrom() : java.time.LocalDate.now(java.time.ZoneOffset.UTC);
-        java.time.Instant startAt = targetDate.atTime(9, 0).toInstant(java.time.ZoneOffset.UTC);
-        java.time.Instant endAt = targetDate.atTime(11, 0).toInstant(java.time.ZoneOffset.UTC);
+        java.time.Instant startAt = targetDate.atTime(9, 0).atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
+        java.time.Instant endAt = targetDate.atTime(11, 0).atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toInstant();
 
         MissionCreateRequest createRequest = new MissionCreateRequest();
         createRequest.setScopeLabel("E2E acceptance verification");
         createRequest.setScheduledStartAt(startAt);
         createRequest.setScheduledEndAt(endAt);
         authenticate(manager);
-        MissionResponse created = missionService.createMission(order.getId(), createRequest);
 
         OrderChecklistItem checklistItem = new OrderChecklistItem();
         checklistItem.setOrder(order);
@@ -182,9 +182,8 @@ class OperatorAcceptAutoPlanningE2ETest {
         checklistItem.setRequiredEvidenceType(RequiredEvidenceType.IMAGE_OR_VIDEO);
         checklistItem = orderChecklistItemRepository.saveAndFlush(checklistItem);
 
-        checklistAssignmentService.replace(created.getId(), new ChecklistAssignmentSelectionRequest(
-                order.getExecutionPlan().getRevision(),
-                java.util.List.of(new ChecklistAssignmentSelectionRequest.Item(checklistItem.getId()))));
+        createRequest.setChecklistIds(java.util.List.of(checklistItem.getId()));
+        MissionResponse created = missionService.createMission(order.getId(), createRequest);
 
         AssignDeviceRequest deviceRequest = new AssignDeviceRequest();
         deviceRequest.setDeviceId(device.getId());
@@ -204,14 +203,9 @@ class OperatorAcceptAutoPlanningE2ETest {
 
         MissionResponse awaitingConfirmation = missionService.getByIdResponse(created.getId());
         assertThat(awaitingConfirmation.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
-        MissionResponse confirmed = missionService.transitionToPendingConfirmation(order.getId()).stream()
-                .filter(mission -> mission.getId().equals(created.getId()))
-                .findFirst()
-                .orElseThrow();
-        assertThat(confirmed.getStatus()).isEqualTo(MissionStatus.PENDING_CONFIRMATION);
 
         authenticate(staff);
-        MissionResponse accepted = missionService.acceptMission(confirmed.getId(), staffId);
+        MissionResponse accepted = missionService.acceptMission(awaitingConfirmation.getId(), staffId);
         entityManager.flush();
         entityManager.clear();
 

@@ -103,7 +103,7 @@ class MissionResultEvidencePolicyV2Test {
                 policy,
                 Mappers.getMapper(ChecklistEvidenceMapper.class),
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 mock(com.ondemandmonitoring.order.repository.OrderRepository.class),
                 mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class),
                 mock(ChecklistDeliverySuggestionPolicy.class));
@@ -118,14 +118,24 @@ class MissionResultEvidencePolicyV2Test {
                 resultMapper,
                 completionPolicy, executionService, resolver, auth);
 
+        var corrections = mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(executionService, "inspectionCorrections", corrections);
+        org.springframework.test.util.ReflectionTestUtils.setField(resultService, "inspectionCorrections", corrections);
+        org.springframework.test.util.ReflectionTestUtils.setField(resultService, "evidenceHandoff",
+                mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(resultService, "deliveryWorkflow",
+                mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class));
+
         order = new Order();
         order.setId("order-1");
-        order.getExecutionPlan().setRevision(1L);
+        ScopeTestFixture.finalizePlan(order);
 
         mission = new Mission();
         mission.setId("mission-1");
         mission.setOrder(order);
-        mission.setStatus(MissionStatus.COMPLETED);
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        mission.setActualEndAt(Instant.now());
+        mission.setCompletedAt(Instant.now());
 
         item = new OrderChecklistItem();
         item.setId("item-1");
@@ -191,6 +201,7 @@ class MissionResultEvidencePolicyV2Test {
         link.setMissionChecklistExecution(execution);
         link.setMediaAsset(asset);
         link.setAttachedAt(Instant.now());
+        link.setSelectedForCustomer(true);
         activeLinks.add(link);
         if (!missionMediaList.contains(asset)) {
             missionMediaList.add(asset);
@@ -208,9 +219,8 @@ class MissionResultEvidencePolicyV2Test {
         req.setStatus(MissionResultStatus.COMPLETED);
 
         ApiException ex = assertThrows(ApiException.class, () -> resultService.upsert("mission-1", req));
-        assertEquals(ErrorCode.CHECKLIST_NOT_READY, ex.getErrorCode());
-        assertTrue(ex.getMessage().contains("requires at least 2 IMAGE"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("current eligible count is 1"), ex.getMessage());
+        assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, ex.getErrorCode());
+        assertEquals(1, policy.eligibleDistinctCount(activeLinks, execution.getId(), RequiredEvidenceType.IMAGE, false));
     }
 
     @Test
@@ -225,9 +235,8 @@ class MissionResultEvidencePolicyV2Test {
         req.setStatus(MissionResultStatus.COMPLETED);
 
         ApiException ex = assertThrows(ApiException.class, () -> resultService.upsert("mission-1", req));
-        assertEquals(ErrorCode.CHECKLIST_NOT_READY, ex.getErrorCode());
-        assertTrue(ex.getMessage().contains("EVIDENCE_TYPE_NOT_ELIGIBLE"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("current eligible count is 0"), ex.getMessage());
+        assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, ex.getErrorCode());
+        assertEquals(0, policy.eligibleDistinctCount(activeLinks, execution.getId(), RequiredEvidenceType.IMAGE, false));
     }
 
     @Test
@@ -244,15 +253,15 @@ class MissionResultEvidencePolicyV2Test {
         req.setStatus(MissionResultStatus.COMPLETED);
 
         ApiException ex = assertThrows(ApiException.class, () -> resultService.upsert("mission-1", req));
-        assertEquals(ErrorCode.CHECKLIST_NOT_READY, ex.getErrorCode());
-        assertTrue(ex.getMessage().contains("current eligible count is 1"), ex.getMessage());
+        assertEquals(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, ex.getErrorCode());
+        assertEquals(1, policy.eligibleDistinctCount(activeLinks, execution.getId(), RequiredEvidenceType.IMAGE, false));
     }
 
     @Test
     void upsert_SucceedsWithSufficientEligibleEvidence() {
         // Item requires 2 IMAGEs, attach 2 valid PENDING_MANAGER_APPROVAL IMAGEs
-        MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL);
-        MediaAsset img2 = createAsset("img-2", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL);
+        MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE);
+        MediaAsset img2 = createAsset("img-2", "IMAGE", MediaStatus.AVAILABLE);
         attach(img1);
         attach(img2);
 
@@ -261,7 +270,7 @@ class MissionResultEvidencePolicyV2Test {
 
         var response = resultService.upsert("mission-1", req);
         assertNotNull(response);
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, response.getApprovalStatus());
+        assertEquals(MissionResultApprovalStatus.APPROVED, response.getApprovalStatus());
     }
 
     @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")

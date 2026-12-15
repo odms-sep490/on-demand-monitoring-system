@@ -76,7 +76,7 @@ def setup(container):
         MYBATIS_MAP_UNDERSCORE_TO_CAMEL_CASE="true", SERVER_PORT="0",
         AWS_REGION="us-east-1", AWS_COGNITO_REGION="us-east-1", AWS_EC2_METADATA_DISABLED="true",
         AWS_ACCESS_KEY_ID="fixture", AWS_SECRET_ACCESS_KEY="fixture", AWS_S3_BUCKET="ci-fixture",
-        AWS_S3_PREFIX="test/", CORS_ADDRESS="http://localhost:3000",
+        AWS_S3_PREFIX="test/", CORS_ADDRESS="http://localhost:5173",
         AI_OPENROUTER_API_KEY="fixture", AI_OPENROUTER_RECOMMENDATION_BASE_URL="http://127.0.0.1:1",
     )
     return env

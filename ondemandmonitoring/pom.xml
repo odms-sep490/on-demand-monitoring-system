@@ -27,6 +27,7 @@
 		<url/>
 	</scm>
 	<properties>
+		<argLine/>
 		<java.version>21</java.version>
 		<lombok.version>1.18.42</lombok.version>
 		<mybatis-spring-boot.version>4.1.0</mybatis-spring-boot.version>
@@ -202,6 +203,26 @@
 
 	<build>
 		<plugins>
+			<!-- Resolve the test-scoped Mockito jar from the project dependency graph. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>resolve-test-agents</id>
+						<phase>initialize</phase>
+						<goals><goal>properties</goal></goals>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!-- Inline mocking appends bootstrap classes, so disable CDS only in the test JVM. -->
+					<argLine>@{argLine} -Xshare:off -javaagent:"${org.mockito:mockito-core:jar}"</argLine>
+				</configuration>
+			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>

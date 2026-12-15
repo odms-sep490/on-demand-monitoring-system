@@ -213,7 +213,9 @@ class MissionReworkPlanFinalizeTest {
     }
 
     @Test void reworkPlanInsidePermitLeadTimeCannotBeFinalized() {
-        mission.setScheduledStartAt(java.time.Instant.now().plusSeconds(6 * 86400));
+        // Keep the one-hour flight within a single local day even when CI runs after 23:00.
+        var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        mission.setScheduledStartAt(java.time.LocalDate.now(zone).plusDays(6).atTime(9, 0).atZone(zone).toInstant());
         mission.setScheduledEndAt(mission.getScheduledStartAt().plusSeconds(3600));
         assertThatThrownBy(() -> service.finalizeReworkPlan("case", new ExecutionPlanFinalizeRequest(7L, true)))
             .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);

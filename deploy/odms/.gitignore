@@ -1,0 +1,10 @@
+/runtime.properties
+/pg_admin
+/web/
+/api/*.jar
+*.log
+*.tgz
+compose.override.yaml*
+.odms-*
+/ghcr/
+__pycache__/

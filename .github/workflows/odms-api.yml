@@ -1,0 +1,85 @@
+name: ODMS API
+on:
+  push:
+    branches: [main]
+concurrency:
+  group: odms-api-main
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: github.repository == 'odms-sep490/on-demand-monitoring-system'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/odms-sep490/odms-api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test deployment logic without server access
+        working-directory: deploy/odms
+        run: python3 -B test_update.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: ondemandmonitoring/pom.xml
+      - name: Start isolated checklist test database
+        run: |
+          docker build -t odms-test-db deploy/odms/db
+          docker run -d --name checklist-db -p 127.0.0.1:55432:5432 \
+            -e POSTGRES_USER=checklist_test -e POSTGRES_PASSWORD=checklist_test_only \
+            -e POSTGRES_DB=odms_checklist_verification odms-test-db
+          for i in {1..60}; do
+            if docker exec checklist-db pg_isready -h 127.0.0.1 -U checklist_test -d odms_checklist_verification; then break; fi
+            sleep 1
+          done
+          docker exec checklist-db psql -U checklist_test -d odms_checklist_verification \
+            -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS vector;'
+      - name: Test and package
+        env:
+          ODMS_CHECKLIST_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:55432/odms_checklist_verification
+          ODMS_CHECKLIST_TEST_DB_USER: checklist_test
+          ODMS_CHECKLIST_TEST_DB_PASSWORD: checklist_test_only
+        working-directory: ondemandmonitoring
+        run: ./mvnw -B -ntp clean verify
+      - name: Remove temporary test database
+        if: always()
+        run: docker rm -fv checklist-db || true
+      - name: Prepare isolated build context
+        run: |
+          mkdir "$RUNNER_TEMP/odms-api"
+          cp deploy/odms/api/Dockerfile "$RUNNER_TEMP/odms-api/"
+          cp ondemandmonitoring/target/ondemandmonitoring-*.jar "$RUNNER_TEMP/odms-api/app.jar"
+      - name: Build ARM64 image
+        run: |
+          docker build --platform linux/arm64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$GITHUB_SHA" "$RUNNER_TEMP/odms-api"
+          docker run --rm --network none --entrypoint sh "$IMAGE:$GITHUB_SHA" -ec '
+            java -version
+            java -Djarmode=tools -jar /app/app.jar list-layers
+            ffmpeg -version >/dev/null
+          '
+      - name: Publish tested revision and promote current main head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/ghcr"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
+            docker push "$IMAGE:main"
+          else
+            echo "Newer commit on main, skipping promotion"
+          fi

@@ -513,9 +513,8 @@ class QuoteServiceTest {
                 48, 12, "admin", java.time.Instant.EPOCH));
         order.setOrderStatus(OrderStatus.APPROVED);
         User customer = new User(); customer.setId("u1"); order.setCustomer(customer); when(users.getCurrentUser()).thenReturn(customer);
-        var preferred = new com.ondemandmonitoring.warehouse.domain.PreferredTime();
-        preferred.setStartTime(java.time.LocalTime.of(8, 0)); preferred.setEndTime(java.time.LocalTime.of(10, 0));
-        order.setPreferredTime(preferred); order.setPreferredDateFrom(java.time.LocalDate.of(2026, 10, 10));
+
+        order.setStartTime(java.time.LocalTime.of(8, 0)); order.setEndTime(java.time.LocalTime.of(10, 0)); order.setPreferredDateFrom(java.time.LocalDate.of(2026, 10, 10));
         Quote quote = new Quote(); quote.setId("q1"); quote.setOrder(order); quote.setQuoteVersion(1);
         quote.setStatus(QuoteStatus.APPROVED); quote.setTotalAmount(new BigDecimal("8500000"));
         when(quotes.findByIdForUpdate("q1")).thenReturn(Optional.of(quote));

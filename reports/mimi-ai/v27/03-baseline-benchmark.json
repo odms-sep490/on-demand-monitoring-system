@@ -1,7 +1,0 @@
-{
-  "model": "keyword_heuristic_baseline",
-  "test_samples": 4369,
-  "intent_accuracy": 16.73,
-  "intent_macro_f1": 23.14,
-  "avg_latency_ms": 0.0124
-}

@@ -87,13 +87,13 @@ class ManagerDashboardAuthorizationTest {
 
     private ManagerDashboardResponse emptyDashboard() {
         return new ManagerDashboardResponse(
-                new ManagerDashboardResponse.Summary(0, java.math.BigDecimal.ZERO, 0, 0, 0, 0, 0),
+                new ManagerDashboardResponse.Summary(0, java.math.BigDecimal.ZERO, 0, 0, 0, 0, 0, 0, 0),
                 List.of(), List.of(), List.of(),
                 new ManagerDashboardResponse.PriceAdjustmentSummary(0, 0), List.of(), List.of(),
                 List.of(), List.of(),
                 new ManagerDashboardResponse.PricingPipeline(0, 0, 0, 0, 0),
                 new ManagerDashboardResponse.MissionOverview(0, 0, 0, 0, 0, 0),
-                List.of(), List.of(), Instant.parse("2026-10-22T00:00:00Z"), null);
+                List.of(), List.of(), Instant.parse("2026-10-22T00:00:00Z"), null, List.of());
     }
 
     @Configuration

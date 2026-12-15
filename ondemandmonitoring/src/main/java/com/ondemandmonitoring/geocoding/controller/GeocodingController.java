@@ -1,6 +1,6 @@
 package com.ondemandmonitoring.geocoding.controller;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.common.api.ApiResponse;
 import com.ondemandmonitoring.geocoding.dto.GeocodingSearchResponse;
 import com.ondemandmonitoring.geocoding.service.GeocodingService;
@@ -26,11 +26,14 @@ public class GeocodingController {
     }
 
     @GetMapping("/candidates")
-    public ApiResponse<JsonNode> candidates(
+    public ApiResponse<Object> candidates(
             @RequestParam String q,
             @RequestParam(required = false) String district,
             @RequestParam(defaultValue = "5") int limit) {
-        return ApiResponse.ok(geocodingService.searchCandidates(q, district, limit));
+        // Spring's Jackson 3 would serialize a Jackson 2 JsonNode as a bean and drop every
+        // candidate, so hand it plain maps and lists instead.
+        return ApiResponse.ok(new ObjectMapper()
+                .convertValue(geocodingService.searchCandidates(q, district, limit), Object.class));
     }
 
     @GetMapping("/reverse")

@@ -22,7 +22,7 @@ public class AiResourceEstimateController {
 
     @PostMapping("/resource-estimate")
     @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
-    @Operation(summary = "Estimate device and staff quantities for a mission using AI")
+    @Operation(summary = "Estimate device quantities by device type for a mission using AI")
     public ResponseEntity<ApiResponse<AiResourceEstimateResponse>> estimate(
             @PathVariable String missionId) {
         return ResponseEntity.ok(ApiResponse.ok(

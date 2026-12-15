@@ -9,3 +9,5 @@ fastapi
 uvicorn
 pydantic>=2,<3
 python-dotenv
+# The MiMi streaming STT worker also runs in Python/.venv.
+faster-whisper==1.2.1

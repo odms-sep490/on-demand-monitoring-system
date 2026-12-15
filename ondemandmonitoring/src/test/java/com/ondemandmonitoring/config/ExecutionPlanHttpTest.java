@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringJUnitConfig(classes={SecurityConfig.class,ActiveAccountFilter.class,GlobalExceptionHandler.class,
-        MissionController.class,MissionChecklistAssignmentController.class,ExecutionPlanController.class,MissionAuthorizationHttpTest.Beans.class,ExecutionPlanHttpTest.Beans.class})
+        com.ondemandmonitoring.mission.controller.MissionCancellationController.class,MissionController.class,MissionChecklistAssignmentController.class,ExecutionPlanController.class,MissionAuthorizationHttpTest.Beans.class,ExecutionPlanHttpTest.Beans.class})
 @WebAppConfiguration
 class ExecutionPlanHttpTest {
     @Autowired WebApplicationContext context;
@@ -32,9 +32,10 @@ class ExecutionPlanHttpTest {
     @Autowired IMissionChecklistAssignmentService selection;
     @Autowired IExecutionPlanService plan;
     @Autowired IMissionService missions;
+    @Autowired com.ondemandmonitoring.mission.service.IMissionCancellationService cancellation;
     MockMvc mvc;
     @BeforeEach void prepare() {
-        reset(resolver,selection,plan,missions);
+        reset(resolver,selection,plan,missions,cancellation);
         when(resolver.getCurrentUser()).thenReturn(User.builder().isActive(true).role(Role.builder().code(RoleCode.MANAGER).active(true).build()).build());
         mvc=MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     }
@@ -77,6 +78,9 @@ class ExecutionPlanHttpTest {
     }
 
     @Configuration static class Beans {
+        @Bean com.ondemandmonitoring.mission.service.IMissionCancellationService cancellation() {
+            return mock(com.ondemandmonitoring.mission.service.IMissionCancellationService.class);
+        }
         @Bean com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy mEvidenceHandoffPolicy3() { return org.mockito.Mockito.mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class); }
         @Bean com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRepository mPersistedPostDeviceCheckRepository2() { return org.mockito.Mockito.mock(com.ondemandmonitoring.devicecheck.repository.PersistedPostDeviceCheckRepository.class); }
         @Bean com.ondemandmonitoring.flightpermit.service.IFlightPermitService mIFlightPermitService1() { return org.mockito.Mockito.mock(com.ondemandmonitoring.flightpermit.service.IFlightPermitService.class); }
@@ -99,7 +103,7 @@ class ExecutionPlanHttpTest {
                         .andExpect(status().isOk());
             }
         }
-        verify(missions,times(2)).cancelMission("m","Weather");
+        verify(cancellation,times(2)).cancel("m", new com.ondemandmonitoring.mission.dto.request.MissionCancelRequest(4L,"Weather"));
     }
     @Test void missionConfirmationAndDeletionRequireManagerAdmin() throws Exception {
         for (String role : List.of("CUSTOMER", "STAFF")) {

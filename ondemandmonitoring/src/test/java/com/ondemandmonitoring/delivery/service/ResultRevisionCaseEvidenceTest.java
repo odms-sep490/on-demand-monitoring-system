@@ -11,7 +11,7 @@ import com.ondemandmonitoring.delivery.repository.*;
 import com.ondemandmonitoring.delivery.service.impl.ResultRevisionCaseService;
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.service.IResultRetentionAccessService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.service.IMissionService;
 import com.ondemandmonitoring.order.domain.Order;
@@ -32,7 +32,7 @@ class ResultRevisionCaseEvidenceTest {
     final ResultRevisionRequestItemRepository requests = mock(ResultRevisionRequestItemRepository.class);
     final ResultRevisionRequestItemMediaRepository media = mock(ResultRevisionRequestItemMediaRepository.class);
     final SupportCustomerTicketRepository tickets = mock(SupportCustomerTicketRepository.class);
-    final MediaDerivativeService derivatives = mock(MediaDerivativeService.class);
+    final MediaDerivativeServiceImpl derivatives = mock(MediaDerivativeServiceImpl.class);
     final IResultRetentionAccessService retention = mock(IResultRetentionAccessService.class);
     final ResultRevisionCaseService service = new ResultRevisionCaseService(cases, items, requests, tickets,
             mock(SupportTicketService.class), mock(AuthenticatedUserResolver.class), mock(IMissionService.class),

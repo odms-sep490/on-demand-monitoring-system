@@ -52,7 +52,7 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
     MediaAssetRepository mediaAssetRepository;
     IMissionMediaAccessService missionAccess;
     IMissionMediaEvidenceGuard missionLock;
-    MediaObjectCleanup cleanup;
+    MediaObjectCleanupImpl cleanup;
 
     @Transactional
     @Override

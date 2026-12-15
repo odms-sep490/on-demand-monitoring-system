@@ -8,7 +8,7 @@ import bpy
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.blend"
 BACKUP = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.before-green-flight-path-removal.blend"
-REPORT = ROOT / "Forest3D" / "green_flight_path_obstacle_removal_report.json"
+REPORT = ROOT / "drone" / "Forest3D" / "green_flight_path_obstacle_removal_report.json"
 
 TARGET_OBJECTS = {
     "POLISH_River_Shrub_4_-1",

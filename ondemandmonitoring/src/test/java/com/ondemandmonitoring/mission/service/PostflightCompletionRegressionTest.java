@@ -60,10 +60,10 @@ class PostflightCompletionRegressionTest {
         verifyNoInteractions(fixture.missionResultService);
     }
 
-    @Test void failedCheckStillRequiresMaintenanceAndCreatesOneTicket() {
+    @Test void failedCheckRequiresMaintenanceAndPersistsInspectionOnce() {
         results.put("p1", InspectionResult.FAIL); save(DeviceStatus.MAINTENANCE);
         assertEquals(DeviceStatus.MAINTENANCE, device.getStatus());
-        verify(fixture.maintenanceTicketRepository, times(1)).save(any());
+        verify(fixture.persistedPostDeviceCheckService, times(1)).recordInspection("mission", "device", results, null);
         assertNotNull(mission.getActualEndAt());
     }
 

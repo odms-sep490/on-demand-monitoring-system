@@ -101,23 +101,4 @@ public final class WorkTimeCalculator {
                 .mapToLong(span -> Duration.between(span.start(), span.end()).getSeconds())
                 .sum();
     }
-
-    /**
-     * Returns the rest duration in seconds between the nearest prior work span ending on or before
-     * {@code targetStart}, or {@code null} if no prior work span exists.
-     */
-    public Long restSecondsBefore(List<Span> existingSpans, Instant targetStart) {
-        if (targetStart == null || existingSpans == null || existingSpans.isEmpty()) {
-            return null;
-        }
-        Instant latestEnd = null;
-        for (Span span : union(existingSpans)) {
-            if (!span.end().isAfter(targetStart)) {
-                if (latestEnd == null || span.end().isAfter(latestEnd)) {
-                    latestEnd = span.end();
-                }
-            }
-        }
-        return latestEnd == null ? null : Duration.between(latestEnd, targetStart).getSeconds();
-    }
 }

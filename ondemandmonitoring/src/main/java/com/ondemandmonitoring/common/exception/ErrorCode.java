@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public enum ErrorCode {
+    ORDER_POLICY_CHANGED("Điều khoản hoặc chính sách đã thay đổi. Vui lòng tải lại tài liệu, đọc và đồng ý lại trước khi gửi đơn.", HttpStatus.CONFLICT),
     INSPECTION_CORRECTION_PENDING("Complete inspection corrections before publishing the result", HttpStatus.CONFLICT),
     INSPECTION_CORRECTION_STATE_CONFLICT("Inspection correction state changed", HttpStatus.CONFLICT),
     CONTRACT_NOT_FOUND("Contract not found", HttpStatus.NOT_FOUND),
@@ -206,6 +207,7 @@ public enum ErrorCode {
     DEVICE_MODEL_CODE_EXISTS("Device model code already exists", HttpStatus.CONFLICT),
     DEVICE_NOT_FOUND("Device not found", HttpStatus.NOT_FOUND),
     DEVICE_SERIAL_NUMBER_EXISTS("Device serial number already exists", HttpStatus.CONFLICT),
+    DEVICE_IN_USE("Drone đã có lịch sử nhiệm vụ, bảo trì hoặc dữ liệu bay nên không thể xóa. Hãy chuyển trạng thái sang Ngừng hoạt động.", HttpStatus.CONFLICT),
     DEVICE_IMAGE_STORAGE_ERROR("Unable to store device image", HttpStatus.BAD_GATEWAY),
     AI_PROVIDER_UNAVAILABLE("AI provider is unavailable", HttpStatus.BAD_GATEWAY),
     AI_RESPONSE_INVALID("AI provider returned an unreadable response", HttpStatus.BAD_GATEWAY),

@@ -62,6 +62,8 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
     MissionCreateRequest request(String orderId) {
         var request = new MissionCreateRequest();
         request.setScopeLabel("Whole Order scope");
+        request.setChecklistIds(snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId)
+                .stream().map(item -> item.getId()).toList());
         var start = java.time.LocalDate.now().plusDays(7).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
         request.setScheduledStartAt(start);
         request.setScheduledEndAt(start.plusSeconds(3600));
@@ -73,6 +75,11 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
         return transaction.execute(tx -> {
             var mission = new com.ondemandmonitoring.mission.domain.Mission();
             mission.setOrder(orders.findById(orderId).orElseThrow());
+            var plan = mission.getOrder().getExecutionPlan();
+            plan.setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+            plan.setRevision(Math.max(1L, plan.getRevision()));
+            plan.setFinalizedAt(java.time.Instant.now());
+            plan.setFinalizedBy(resolver.getCurrentUser().getId());
             mission.setMissionCode("legacy-" + UUID.randomUUID());
             mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING);
             mission.setScheduledStartAt(request.getScheduledStartAt());
@@ -163,7 +170,6 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
             var mission = missions.findById(missionId).orElseThrow();
             assertFalse(org.hibernate.Hibernate.isInitialized(mission.getOrder()));
             assertEquals(id, mission.getOrder().getId());
-            assertEquals("Snapshot order", mission.getOrder().getTitle());
         });
     }
 
@@ -171,14 +177,14 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
         var jdbc = new JdbcTemplate(dataSource);
         // JDBC bypasses both Hibernate nullability checks and Bean Validation.
         var exception = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
-                INSERT INTO missions(id, mission_code, order_id, status, scheduled_start_at, scheduled_end_at, created_at, version)
-                VALUES (?, 'missing-order', NULL, 'PLANNING', now(), now() + interval '1 hour', now(), 0)
+                INSERT INTO missions(id, mission_code, order_id, status, scheduled_start_at, scheduled_end_at, created_at, version, mission_purpose, schedule_revision)
+                VALUES (?, 'missing-order', NULL, 'PLANNING', now(), now() + interval '1 hour', now(), 0, 'ORIGINAL', 0)
                 """, UUID.randomUUID().toString()));
         assertEquals("23502", ((java.sql.SQLException) exception.getMostSpecificCause()).getSQLState());
         assertTrue(exception.getMostSpecificCause().getMessage().contains("order_id"));
         var missingOrder = assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
-                INSERT INTO missions(id, mission_code, order_id, status, scheduled_start_at, scheduled_end_at, created_at, version)
-                VALUES (?, 'invalid-order', 'nonexistent-order', 'PLANNING', now(), now() + interval '1 hour', now(), 0)
+                INSERT INTO missions(id, mission_code, order_id, status, scheduled_start_at, scheduled_end_at, created_at, version, mission_purpose, schedule_revision)
+                VALUES (?, 'invalid-order', 'nonexistent-order', 'PLANNING', now(), now() + interval '1 hour', now(), 0, 'ORIGINAL', 0)
                 """, UUID.randomUUID().toString()));
         assertEquals("23503", ((java.sql.SQLException) missingOrder.getMostSpecificCause()).getSQLState());
         assertTrue(missingOrder.getMostSpecificCause().getMessage().contains("order_id"));
@@ -226,6 +232,26 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
 
     @Configuration @Import(ChecklistPostgresTest.Config.class)
     static class MissionConfig {
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository fallbackMissionWeatherCheckRepository() { return mock(com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService fallbackIMissionReworkContextSnapshotService() { return mock(com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository fallbackResultRevisionCaseRepository() { return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository fallbackResultRevisionCaseItemRepository() { return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionItemRepository fallbackInspectionCorrectionItemRepository() { return mock(com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionItemRepository.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard fallbackInspectionCorrectionMutationGuard() { return mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy fallbackInspectionCorrectionPolicy() { return mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.media.service.IMediaOrphanCleanupService fallbackIMediaOrphanCleanupService() { return mock(com.ondemandmonitoring.media.service.IMediaOrphanCleanupService.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy fallbackEvidenceHandoffPolicy() { return mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class); }
+        @Bean @org.springframework.context.annotation.Fallback
+        com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService fallbackIInspectionCorrectionService() { return mock(com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService.class); }
         @Bean MissionRepository missions(EntityManagerFactory factory) {
             return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory))
                     .getRepository(MissionRepository.class);
@@ -254,9 +280,7 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
                     null,
                     null,
                     null,
-                    null,
                     orders,
-                    null,
                     invoiceRepository,
                     eligibility,
                     null,
@@ -339,7 +363,7 @@ class OrderMissionPostgresTest extends ChecklistPostgresTest {
                 new com.ondemandmonitoring.mission.service.impl.ChecklistEvidencePolicy(),
                 org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper.class),
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 selectionOrders,
                 mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class),
                 mock(com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionPolicy.class));

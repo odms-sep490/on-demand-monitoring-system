@@ -56,7 +56,7 @@ class ContractObjectCleanupPostgresTest {
     }
     int start = bootstrap.indexOf("CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox");
     assertThat(start).isGreaterThanOrEqualTo(0);
-    db.execute(bootstrap.substring(start, bootstrap.indexOf("COMMIT;", start)).replace("public.", ""));
+    db.execute(bootstrap.substring(start, bootstrap.indexOf(";", bootstrap.indexOf("CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention", start)) + 1).replace("public.", ""));
     var manager = new DataSourceTransactionManager(source);
     tx = new TransactionTemplate(manager);
     properties = new ObjectCleanupProperties(); properties.setMaxAttempts(1);

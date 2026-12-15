@@ -446,6 +446,30 @@ class ChecklistImageVisionClientTest {
         assertThat(findings.values()).allSatisfy(finding -> assertThat(finding.observation()).isNotBlank());
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "ODMS_TEST_VULKAN_VISION", matches = "true")
+    void exteriorCriteriaDoNotPassOnAnEmptyImage() throws Exception {
+        vision.setEnabled(true);
+        vision.setProvider(ChecklistVisionProperties.Provider.OLLAMA);
+        vision.setModel("qwen3-vl:2b-instruct");
+        vision.setOllamaBaseUrl("http://127.0.0.1:11439");
+        client = new ChecklistImageVisionClient(vision, shared, mapper);
+        var criteria = com.ondemandmonitoring.checklist.config.ChecklistDefaultImageCriteria
+                .forSeed("S4020", "Chụp ảnh các mặt ngoài công trình");
+        assertThat(criteria).hasSize(2);
+        var jpeg = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(320, 240,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "jpeg", jpeg);
+        var findings = client.assess(jpeg.toByteArray(), "vi", List.of(
+                new CriterionInput("PHOTO_1", criteria.get(0), criteria.get(0)),
+                new CriterionInput("PHOTO_2", criteria.get(1), criteria.get(1))));
+        assertThat(findings).hasSize(2);
+        assertThat(findings.values()).allSatisfy(finding -> {
+            assertThat(finding.verdict()).isNotEqualTo(Verdict.MATCH);
+            assertThat(finding.observation()).containsPattern("[ăâđêôơư\\u1ea0-\\u1ef9]");
+        });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"vi", "en"})
     void enforcesOutputLanguageForEnglishSourceCriteria(String language) throws Exception {

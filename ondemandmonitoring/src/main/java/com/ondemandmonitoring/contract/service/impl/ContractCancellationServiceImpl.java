@@ -112,6 +112,7 @@ public class ContractCancellationServiceImpl implements IContractCancellationSer
     context.order().setOrderStatus(OrderStatus.CANCELLED);
     context.order().setCancelledAt(Instant.now(clock));
     context.order().setCancellationReason(OrderCancellationReason.CONTRACT_REVIEW_REQUIRED);
+    context.order().setCancellationNote(row.getReason());
     cancellations.saveAndFlush(row);
     settle(row, context.invoice(), request.responsibility(), request.basis());
     return response(cancellations.saveAndFlush(row));

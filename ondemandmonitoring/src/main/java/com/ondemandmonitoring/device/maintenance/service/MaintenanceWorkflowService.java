@@ -103,6 +103,12 @@ public class MaintenanceWorkflowService {
     private IMediaObjectStorage mediaObjectStorage;
 
     @Transactional
+    public MaintenanceWorkflowDetailResponse createAndSubmitHandover(CreateTicketWithHandoverRequest request) {
+        var draft = createTicketWithInboundDraft(request);
+        return submitInboundHandover(draft.ticketId(), new SubmitInboundHandoverRequest(draft.version(), null));
+    }
+
+    @Transactional
     public MaintenanceWorkflowDetailResponse createTicketWithInboundDraft(CreateTicketWithHandoverRequest request) {
         User actor = requireAuthenticatedNonCustomer();
         Device device = deviceRepository.findById(request.deviceId())
@@ -343,7 +349,7 @@ public class MaintenanceWorkflowService {
     public MaintenanceWorkflowDetailResponse claimTicket(String ticketId, ClaimTicketRequest request) {
         User actor = requireAuthenticatedNonCustomer();
         if (!capabilityResolver.isQualifiedTechnical(actor)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "Bạn cần chứng chỉ kỹ thuật còn hiệu lực để nhận việc bảo trì.");
+            throw new ApiException(HttpStatus.FORBIDDEN, "Bạn cần được phân công Bảo trì tại văn phòng để nhận việc.");
         }
         MaintenanceTicket ticket = lockTicket(ticketId);
         transitionPolicy.requireStageIn(ticket, MaintenanceWorkflowStage.AWAITING_TECHNICAL_RECEIPT);
@@ -1493,6 +1499,18 @@ public class MaintenanceWorkflowService {
                 .toList();
     }
 
+    @Transactional
+    public void setOfficeMaintenance(String userId, boolean assigned) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Staff user not found"));
+        if (user.getRole() == null || user.getRole().getCode() != RoleCode.STAFF
+                || !Boolean.TRUE.equals(user.getIsActive())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Only active staff can receive office maintenance assignments");
+        }
+        user.setOfficeMaintenance(assigned);
+        userRepository.save(user);
+    }
+
     @Transactional(readOnly = true)
     public List<QualifiedTechnicalOption> listQualifiedTechnicals() {
         requireAuthenticatedNonCustomer();
@@ -1519,7 +1537,7 @@ public class MaintenanceWorkflowService {
         if (!capabilityResolver.isQualifiedTechnical(user)) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
-                    "Selected user does not hold an active Technical qualification (TECHNICAL license or MAINTAINER role).");
+                    "Selected user does not have an office maintenance assignment.");
         }
         return user;
     }

@@ -64,8 +64,8 @@ class OrderMultiMissionFoundationTest {
     @Test void negativePlanningValuesFailValidation() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var order = new Order(); order.getExecutionPlan().setRevision(-1);
-            assertTrue(factory.getValidator().validate(order).stream()
-                    .anyMatch(v -> v.getPropertyPath().toString().equals("executionPlanRevision")));
+            assertTrue(factory.getValidator().validate(order.getExecutionPlan()).stream()
+                    .anyMatch(v -> v.getPropertyPath().toString().equals("revision")));
             var assignment = new MissionChecklistAssignment(); assignment.setDisplayOrder(-1);
             assertFalse(factory.getValidator().validate(assignment).isEmpty());
         }

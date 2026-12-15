@@ -13,7 +13,7 @@ import java.lang.annotation.Target;
 @Target({ElementType.FIELD, ElementType.PARAMETER})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface AllowedRetentionDays {
-    String message() default "Thời hạn lưu trữ chỉ được chọn 30, 90, 180 hoặc 365 ngày.";
+    String message() default "Thời hạn lưu trữ cố định 30 ngày.";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }

@@ -108,29 +108,23 @@ public class WorkforceWorkloadService {
 
         Instant now = Instant.now();
         LocalDate today = now.atZone(VN_ZONE).toLocalDate();
-        Instant referenceInstant;
         LocalDate referenceDate;
         if (projectedStart != null) {
-            referenceInstant = projectedStart;
             referenceDate = projectedStart.atZone(VN_ZONE).toLocalDate();
         } else if (asOfDate != null && !asOfDate.equals(today)) {
             referenceDate = asOfDate;
-            referenceInstant = asOfDate.plusDays(1).atStartOfDay(VN_ZONE).toInstant().minusSeconds(1);
         } else {
-            referenceInstant = now;
             referenceDate = today;
         }
         YearMonth referenceMonth = YearMonth.from(referenceDate);
         int referenceYear = referenceDate.getYear();
 
         // Assignment check only: missions already scheduled for this person on the SAME day as the new
-        // mission count toward that day's limit and the rest rule. Displayed workload stays actual-only,
+        // mission count toward that day's limit. Displayed workload stays actual-only,
         // and scheduled missions on other days never block (per-day blocking rule).
         if (projectedStart != null) {
             combinedSpans.addAll(collectScheduledSameDaySpans(staff.getId(), excludeMissionId, referenceDate));
         }
-
-        Long restBeforeMission = workTimeCalculator.restSecondsBefore(combinedSpans, referenceInstant);
 
         if (projectedStart != null && projectedEnd != null && projectedStart.isBefore(projectedEnd)) {
             combinedSpans.add(new WorkTimeCalculator.Span(projectedStart, projectedEnd));
@@ -154,7 +148,6 @@ public class WorkforceWorkloadService {
                 projectedDaily,
                 projectedWeekly,
                 projectedMonthly,
-                projectedStart != null ? restBeforeMission : null,
                 Set.of(),
                 limits);
 
@@ -170,7 +163,6 @@ public class WorkforceWorkloadService {
                 monthlyEstimated,
                 yearlyActual,
                 yearlyEstimated,
-                restBeforeMission,
                 projectedStart == null && referenceDate.equals(today) && !estimatedSpans.isEmpty()
                         && "ELIGIBLE".equals(evaluation.status()) ? "WORKING" : evaluation.status(),
                 evaluation.maxUtilizationPercent(),
@@ -252,7 +244,6 @@ public class WorkforceWorkloadService {
         Long maxDailySeconds = readDurationSeconds(rules, "maxDailySeconds", "maxDailyHours");
         Long maxWeeklySeconds = readDurationSeconds(rules, "maxWeeklySeconds", "maxWeeklyHours");
         Long maxMonthlySeconds = readDurationSeconds(rules, "maxMonthlySeconds", "maxMonthlyHours");
-        Long minRestSeconds = readDurationSeconds(rules, "minRestSeconds", "minRestHours");
         int warningPercent = Optional.ofNullable(jsonHelper.readInt(rules, "warningPercent")).orElse(80);
 
         Set<String> requiredCertificates = new HashSet<>();
@@ -269,7 +260,6 @@ public class WorkforceWorkloadService {
                 maxDailySeconds,
                 maxWeeklySeconds,
                 maxMonthlySeconds,
-                minRestSeconds,
                 warningPercent,
                 Set.copyOf(requiredCertificates));
     }

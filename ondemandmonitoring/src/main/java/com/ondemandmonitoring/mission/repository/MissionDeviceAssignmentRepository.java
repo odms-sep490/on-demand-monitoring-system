@@ -21,7 +21,8 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
     @Query("""
             SELECT COUNT(DISTINCT mda.mission.id) FROM MissionDeviceAssignment mda
             WHERE mda.deviceRole = com.ondemandmonitoring.mission.enums.DeviceRole.MAIN
-              AND mda.isCurrent = true
+              AND mda.isCurrent = true AND mda.releasedAt is null
+              AND mda.mission.status not in ('COMPLETED','FAILED','CANCELLED')
               AND mda.status = :status
             """)
     long countCurrentMainMissionsByStatus(MissionDeviceAssignmentStatus status);
@@ -45,6 +46,18 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
             @org.springframework.data.repository.query.Param("staffId") String staffId,
             org.springframework.data.domain.Pageable pageable);
 
+    /** Every replacement request still on record, including drones that were already swapped out. */
+    @Query("""
+            SELECT assignment FROM MissionDeviceAssignment assignment
+            JOIN FETCH assignment.mission
+            JOIN FETCH assignment.device
+            LEFT JOIN FETCH assignment.replacementAssignment replacement
+            LEFT JOIN FETCH replacement.device
+            WHERE assignment.replacementRequestedAt IS NOT NULL
+            ORDER BY assignment.replacementRequestedAt DESC, assignment.id DESC
+            """)
+    List<MissionDeviceAssignment> findAllReplacementRequests();
+
     boolean existsByMissionId(String missionId);
 
     Optional<MissionDeviceAssignment> findFirstByMissionIdOrderByCreatedAtDesc(String missionId);
@@ -67,6 +80,7 @@ public interface MissionDeviceAssignmentRepository extends JpaRepository<Mission
             String missionId,
             String deviceId);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"device", "device.deviceModel"})
     List<MissionDeviceAssignment> findByMissionId(String missionId);
 
     @Query("""

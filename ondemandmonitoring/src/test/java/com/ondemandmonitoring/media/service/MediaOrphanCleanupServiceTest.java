@@ -4,7 +4,7 @@ import com.ondemandmonitoring.media.domain.*;
 import com.ondemandmonitoring.media.enums.*;
 import com.ondemandmonitoring.media.repository.*;
 import com.ondemandmonitoring.media.service.impl.MediaOrphanCleanupServiceImpl;
-import com.ondemandmonitoring.media.service.impl.MediaObjectCleanup;
+import com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl;
 import com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard;
 import java.time.Instant;
 import java.util.*;
@@ -21,7 +21,7 @@ class MediaOrphanCleanupServiceTest {
     final MediaUploadAttemptRepository attempts = mock(MediaUploadAttemptRepository.class);
     final IMissionMediaEvidenceGuard guard = mock(IMissionMediaEvidenceGuard.class);
     final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
-    final MediaObjectCleanup cleanup = mock(MediaObjectCleanup.class);
+    final MediaObjectCleanupImpl cleanup = mock(MediaObjectCleanupImpl.class);
     final PlatformTransactionManager tx = spy(new AbstractPlatformTransactionManager() {
         @Override protected Object doGetTransaction() { return new Object(); }
         @Override protected void doBegin(Object tx, TransactionDefinition definition) {}

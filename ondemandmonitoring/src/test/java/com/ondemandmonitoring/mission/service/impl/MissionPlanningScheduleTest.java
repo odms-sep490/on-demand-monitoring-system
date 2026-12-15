@@ -9,7 +9,6 @@ import static org.mockito.Mockito.mock;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.mission.enums.MissionPurpose;
 import com.ondemandmonitoring.order.domain.Order;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -26,7 +25,7 @@ class MissionPlanningScheduleTest {
     void reworkUsesNewDateAndTimeWithoutChangingOriginalPreferences() {
         assertThatCode(() -> validate(newStart, newEnd, MissionPurpose.REWORK)).doesNotThrowAnyException();
         assertThat(order.getPreferredDateTo()).isEqualTo(LocalDate.of(2026, 11, 9));
-        assertThat(order.getPreferredTime().getEndTime()).isEqualTo(LocalTime.of(9, 0));
+        assertThat(order.getEndTime()).isEqualTo(LocalTime.of(9, 0));
     }
 
     @Test
@@ -58,6 +57,20 @@ class MissionPlanningScheduleTest {
                 .isInstanceOf(ApiException.class).hasMessageContaining("same day");
     }
 
+    @Test
+    void preferredSlotUsesBothLocalTimeBoundaries() {
+        order.setStartTime(LocalTime.of(7, 0));
+        order.setEndTime(LocalTime.of(14, 0));
+        Instant start = Instant.parse("2026-11-09T00:00:00Z");
+        Instant end = Instant.parse("2026-11-09T07:00:00Z");
+
+        assertThatCode(() -> validate(start, end, MissionPurpose.ORIGINAL)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validate(start.minusSeconds(60), end, MissionPurpose.ORIGINAL))
+                .isInstanceOf(ApiException.class).hasMessageContaining("customer preferred time slot");
+        assertThatThrownBy(() -> validate(start, end.plusSeconds(60), MissionPurpose.ORIGINAL))
+                .isInstanceOf(ApiException.class).hasMessageContaining("customer preferred time slot");
+    }
+
     private void validate(Instant start, Instant end, MissionPurpose purpose) {
         ReflectionTestUtils.invokeMethod(service, "validatePlanningSchedule", start, end, order, purpose);
     }
@@ -66,10 +79,9 @@ class MissionPlanningScheduleTest {
         Order order = new Order();
         order.setPreferredDateFrom(LocalDate.of(2026, 11, 9));
         order.setPreferredDateTo(LocalDate.of(2026, 11, 9));
-        PreferredTime slot = new PreferredTime();
-        slot.setStartTime(LocalTime.of(8, 0));
-        slot.setEndTime(LocalTime.of(9, 0));
-        order.setPreferredTime(slot);
+
+
+        order.setStartTime(LocalTime.of(8, 0)); order.setEndTime(LocalTime.of(9, 0));
         return order;
     }
 }

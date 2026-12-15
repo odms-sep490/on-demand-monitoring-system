@@ -37,7 +37,7 @@ public class OperatorMissionMediaServiceImpl implements IOperatorMissionMediaSer
     MediaUploadAttemptRepository attempts;
     ManualUploadTaskRepository manualTasks;
     IMediaObjectStorage storage;
-    MediaDerivativeService derivatives;
+    MediaDerivativeServiceImpl derivatives;
     MediaWorkflowMapper mapper;
     IResultRetentionAccessService retentionAccess;
 

@@ -37,7 +37,8 @@ public class GeocodingService {
         if (env != null && !env.isBlank()) {
             return env.replaceAll("/+$", "");
         }
-        return "http://127.0.0.1:8000";
+        // The /geo endpoints are served by description_agent (see scripts/start-description-ai.ps1).
+        return "http://127.0.0.1:8002";
     }
 
     public GeocodingSearchResponse search(String query) {

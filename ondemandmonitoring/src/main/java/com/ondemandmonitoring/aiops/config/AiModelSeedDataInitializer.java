@@ -22,16 +22,12 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
 
     private final JdbcTemplate db;
 
-    @Value("${IMAGE_AI_URL:http://localhost:8000}")
-    private String imageWorkerUrl;
-
     @Value("${DESCRIPTION_AI_URL:http://localhost:8002}")
     private String aiWorkerUrl;
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        String imgBase = normalizeBase(imageWorkerUrl, "http://localhost:8000");
         String workerBase = normalizeBase(aiWorkerUrl, "http://localhost:8002");
 
         List<Object[]> defaults = List.of(
@@ -39,54 +35,6 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
                         "v1", "COMPUTER_VISION", "Assess checklist image criteria", "Configured provider",
                         "Provider-specific", "deployment-managed", "Chat completions", "Provider",
                         "", "N/A", "{}"},
-                new Object[]{
-                        "mdl-opencd",
-                        "open-cd-changer",
-                        "Open-CD Changer",
-                        "v1.0",
-                        "COMPUTER_VISION",
-                        "Phát hiện thay đổi công trình",
-                        "GitHub · Open-CD",
-                        "Apache-2.0",
-                        "local-checkpoint",
-                        "PyTorch",
-                        "CPU",
-                        imgBase + "/ready",
-                        "~420 MB",
-                        "{\"threshold\":0.5,\"timeoutSec\":60}"
-                },
-                new Object[]{
-                        "mdl-imgqual",
-                        "image-quality-worker",
-                        "Image Quality Worker",
-                        "v1.0",
-                        "COMPUTER_VISION",
-                        "Đánh giá chất lượng ảnh bàn giao",
-                        "Internal CV Pipeline",
-                        "Proprietary",
-                        "local-pipeline",
-                        "OpenCV / PyTorch",
-                        "CPU",
-                        imgBase + "/quality/ready",
-                        "~180 MB",
-                        "{\"blurThreshold\":100,\"timeoutSec\":30}"
-                },
-                new Object[]{
-                        "mdl-qwen-desc",
-                        "qwen3-description",
-                        "Qwen3 1.7B",
-                        "1.7b",
-                        "LLM",
-                        "Sinh nội dung mô tả & gợi ý checklist",
-                        "Ollama Registry",
-                        "Apache-2.0",
-                        "ollama-managed",
-                        "Ollama",
-                        "GPU/CPU",
-                        workerBase + "/conversation/health",
-                        "1.4 GB",
-                        "{\"temperature\":0.2,\"timeoutSec\":120,\"maxTokens\":2048}"
-                },
                 new Object[]{
                         "mdl-qwen-order",
                         "odm-order-qwen-3b",
@@ -118,26 +66,16 @@ public class AiModelSeedDataInitializer implements ApplicationRunner {
                         workerBase + "/conversation/health",
                         "1.1 GB",
                         "{\"language\":\"vi\",\"timeoutSec\":45}"
-                },
-                new Object[]{
-                        "mdl-zerotts",
-                        "zerotts",
-                        "ZeroTTS (Mai Chi)",
-                        "v1.0",
-                        "TTS",
-                        "Chuyển văn bản phản hồi thành giọng nói",
-                        "Hugging Face",
-                        "MIT",
-                        "local-cache",
-                        "PyTorch",
-                        "CPU",
-                        workerBase + "/conversation/health",
-                        "680 MB",
-                        "{\"sampleRate\":48000,\"timeoutSec\":30}"
                 }
         );
 
         db.update("DELETE FROM ai_models WHERE code = 'resource_allocation_rule_engine' OR id = 'mdl-resource-allocation-rule-engine'");
+        // ZeroTTS was retired: speech now goes through ElevenLabs / Edge TTS only.
+        db.update("DELETE FROM ai_models WHERE code = 'zerotts' OR id = 'mdl-zerotts'");
+        // Description AI (Qwen3 1.7B) was retired with the mission description assistant.
+        db.update("DELETE FROM ai_models WHERE code = 'qwen3-description' OR id = 'mdl-qwen-desc'");
+        // Open-CD change analysis was retired with the customer "AI phân tích thay đổi" feature.
+        db.update("DELETE FROM ai_models WHERE code = 'open-cd-changer' OR id = 'mdl-opencd'");
 
         for (Object[] model : defaults) {
             db.update("""

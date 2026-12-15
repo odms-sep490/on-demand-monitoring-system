@@ -79,4 +79,7 @@ public interface PaymentRepository extends JpaRepository<Payment, String> {
             @Param("paymentType") PaymentType paymentType,
             Pageable pageable);
 
+    @EntityGraph(attributePaths = {"invoice", "invoice.order"})
+    List<Payment> findByStatusAndPaidAtGreaterThanEqualAndPaidAtLessThanOrderByPaidAtDesc(
+            PaymentStatus status, java.time.Instant from, java.time.Instant to, Pageable pageable);
 }

@@ -1,24 +1,15 @@
 package com.ondemandmonitoring.aiops.controller;
 
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiEvaluationView;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiIncidentView;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiModelView;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiOverviewView;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiSecurityOverviewView;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.AiTraceView;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.CreateIncidentRequest;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.EvaluationCaseView;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.EvaluationJobView;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.ServiceHealthView;
-import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.StartEvaluationJobRequest;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.ToggleModelRequest;
 import com.ondemandmonitoring.aiops.dto.AiOperationsDtos.UpdateModelConfigRequest;
 import com.ondemandmonitoring.aiops.service.IAiOperationsService;
 import com.ondemandmonitoring.common.api.ApiResponse;
 import jakarta.validation.Valid;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -67,11 +58,6 @@ public class AiOperationsController {
         return ApiResponse.ok(aiOps.probeModel(code));
     }
 
-    @GetMapping("/services")
-    public ApiResponse<List<ServiceHealthView>> services() {
-        return ApiResponse.ok(aiOps.checkServices());
-    }
-
     @GetMapping("/traces")
     public ApiResponse<List<AiTraceView>> traces(@RequestParam(defaultValue = "80") int limit) {
         return ApiResponse.ok(aiOps.listTraces(limit));
@@ -80,72 +66,5 @@ public class AiOperationsController {
     @GetMapping("/traces/{traceId}")
     public ApiResponse<AiTraceView> trace(@PathVariable String traceId) {
         return ApiResponse.ok(aiOps.getTrace(traceId));
-    }
-
-    @GetMapping("/evaluations")
-    public ApiResponse<List<AiEvaluationView>> evaluations() {
-        return ApiResponse.ok(aiOps.listEvaluations());
-    }
-
-    @PostMapping("/evaluations/sync")
-    public ApiResponse<List<AiEvaluationView>> syncEvaluations() {
-        return ApiResponse.ok(aiOps.syncDeepEvalFromDisk());
-    }
-
-    @GetMapping("/evaluations/cases")
-    public ApiResponse<List<EvaluationCaseView>> evaluationCases(
-            @RequestParam(required = false) String metric,
-            @RequestParam(required = false) String status,
-            @RequestParam(required = false) String difficulty,
-            @RequestParam(required = false) String language,
-            @RequestParam(required = false) String search,
-            @RequestParam(defaultValue = "200") int limit) {
-        return ApiResponse.ok(
-                aiOps.listEvaluationCases(metric, status, difficulty, language, search, limit)
-        );
-    }
-
-    @GetMapping("/evaluations/history")
-    public ApiResponse<List<Map<String, Object>>> evaluationHistory(
-            @RequestParam(defaultValue = "10") int limit) {
-        return ApiResponse.ok(aiOps.listEvaluationHistory(limit));
-    }
-
-    @GetMapping("/evaluations/jobs")
-    public ApiResponse<List<EvaluationJobView>> evaluationJobs() {
-        return ApiResponse.ok(aiOps.listEvaluationJobs());
-    }
-
-    @PostMapping("/evaluations/jobs")
-    public ApiResponse<EvaluationJobView> startEvaluationJob(
-            @RequestBody(required = false) StartEvaluationJobRequest request) {
-        return ApiResponse.ok(aiOps.startEvaluationJob(request));
-    }
-
-    @PostMapping("/evaluations/jobs/{id}/cancel")
-    public ApiResponse<EvaluationJobView> cancelEvaluationJob(@PathVariable UUID id) {
-        return ApiResponse.ok(aiOps.cancelEvaluationJob(id));
-    }
-
-    @GetMapping("/security")
-    public ApiResponse<AiSecurityOverviewView> security() {
-        return ApiResponse.ok(aiOps.getSecurityOverview());
-    }
-
-    @GetMapping("/incidents")
-    public ApiResponse<List<AiIncidentView>> incidents(
-            @RequestParam(required = false) String status) {
-        return ApiResponse.ok(aiOps.listIncidents(status));
-    }
-
-    @PostMapping("/incidents")
-    public ApiResponse<AiIncidentView> createIncident(
-            @Valid @RequestBody CreateIncidentRequest request) {
-        return ApiResponse.ok(aiOps.createIncident(request));
-    }
-
-    @PatchMapping("/incidents/{id}/resolve")
-    public ApiResponse<AiIncidentView> resolveIncident(@PathVariable UUID id) {
-        return ApiResponse.ok(aiOps.resolveIncident(id));
     }
 }

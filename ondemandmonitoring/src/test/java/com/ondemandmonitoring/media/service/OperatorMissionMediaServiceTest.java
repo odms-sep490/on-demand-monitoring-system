@@ -7,7 +7,7 @@ import com.ondemandmonitoring.media.mapper.MediaWorkflowMapper;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.repository.MediaUploadAttemptRepository;
 import com.ondemandmonitoring.media.repository.ManualUploadTaskRepository;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.media.service.impl.OperatorMissionMediaServiceImpl;
 import com.ondemandmonitoring.mission.dto.response.MissionMediaContext;
 import com.ondemandmonitoring.mission.service.IMissionMediaAccessService;
@@ -26,7 +26,7 @@ class OperatorMissionMediaServiceTest {
     final MediaUploadAttemptRepository attempts = mock(MediaUploadAttemptRepository.class);
     final ManualUploadTaskRepository manualTasks = mock(ManualUploadTaskRepository.class);
     final IMediaObjectStorage storage = mock(IMediaObjectStorage.class);
-    final MediaDerivativeService derivatives = mock(MediaDerivativeService.class);
+    final MediaDerivativeServiceImpl derivatives = mock(MediaDerivativeServiceImpl.class);
     final MediaWorkflowMapper mapper = org.mapstruct.factory.Mappers.getMapper(MediaWorkflowMapper.class);
     final IResultRetentionAccessService retention = mock(IResultRetentionAccessService.class);
     final IOperatorMissionMediaService service = new OperatorMissionMediaServiceImpl(

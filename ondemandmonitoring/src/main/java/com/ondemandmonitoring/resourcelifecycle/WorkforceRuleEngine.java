@@ -14,7 +14,6 @@ public final class WorkforceRuleEngine {
             Long maxDailySeconds,
             Long maxWeeklySeconds,
             Long maxMonthlySeconds,
-            Long minRestSeconds,
             int warningPercent,
             Set<String> requiredCertificates) {
     }
@@ -32,7 +31,6 @@ public final class WorkforceRuleEngine {
             long projectedDailySeconds,
             long projectedWeeklySeconds,
             long projectedMonthlySeconds,
-            Long restSecondsBeforeMission,
             Set<String> staffCertificates,
             PolicyLimits limits) {
         if (limits == null) {
@@ -80,11 +78,6 @@ public final class WorkforceRuleEngine {
             }
         }
 
-        if (limits.minRestSeconds() != null && restSecondsBeforeMission != null
-                && restSecondsBeforeMission < limits.minRestSeconds()) {
-            blockingReasons.add("INSUFFICIENT_REST_TIME");
-        }
-
         // Certificates are intentionally not a workforce assignment constraint; only time-based rules apply.
 
         boolean blocked = !blockingReasons.isEmpty();
@@ -116,9 +109,6 @@ public final class WorkforceRuleEngine {
         }
         if (limits.maxMonthlySeconds() != null && limits.maxMonthlySeconds() <= 0L) {
             throw new IllegalArgumentException("Monthly limit must be positive");
-        }
-        if (limits.minRestSeconds() != null && limits.minRestSeconds() < 0L) {
-            throw new IllegalArgumentException("Minimum rest seconds cannot be negative");
         }
     }
 }

@@ -30,8 +30,6 @@ import com.ondemandmonitoring.service.repository.ServiceDeliverableRepository;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +44,6 @@ class OrderServiceTest {
     private ServiceRepository serviceRepository;
     private DeliverableTypeRepository deliverableTypeRepository;
     private ServiceDeliverableRepository serviceDeliverableRepository;
-    private PreferredTimeRepository preferredTimeRepository;
     private AuthenticatedUserResolver authenticatedUserResolver;
     private OrderMapper orderMapper;
     private OrderService orderService;
@@ -59,7 +56,6 @@ class OrderServiceTest {
         serviceRepository = mock(ServiceRepository.class);
         deliverableTypeRepository = mock(DeliverableTypeRepository.class);
         serviceDeliverableRepository = mock(ServiceDeliverableRepository.class);
-        preferredTimeRepository = mock(PreferredTimeRepository.class);
         authenticatedUserResolver = mock(AuthenticatedUserResolver.class);
         orderMapper = Mappers.getMapper(OrderMapper.class);
         checklistSnapshots = mock(IOrderChecklistSnapshotService.class);
@@ -70,14 +66,14 @@ class OrderServiceTest {
                 serviceRepository,
                 deliverableTypeRepository,
                 serviceDeliverableRepository,
-                preferredTimeRepository,
                 authenticatedUserResolver,
                 mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),
                 orderMapper,
                 checklistSnapshots,
                 mock(OrderReviewRecordInitializer.class),
                 quotes,
-                mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class)
+                mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),
+                new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC())
         );
 
         String userId = UUID.randomUUID().toString();
@@ -222,13 +218,10 @@ class OrderServiceTest {
         Service service = Service.builder().name("Land Monitoring")
                 .basePrice(new java.math.BigDecimal("2800000")).build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").defaultFormat("JPEG").build();
         delType.setId("dt-1");
 
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -243,13 +236,12 @@ class OrderServiceTest {
                 .build();
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .title("Survey Forest")
-                .termsAccepted(true)
-                .dataRetentionDays(90)
+                .termsAccepted(true).policyConsent(policyReference())
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7005)
@@ -264,7 +256,6 @@ class OrderServiceTest {
         // Assert
         assertNotNull(response);
         assertEquals("ord-123", response.getId());
-        assertEquals("", response.getTitle()); // Current Create Order has no customer-supplied title.
         assertEquals(OrderStatus.PENDING, response.getOrderStatus());
         assertEquals(106.7005, response.getLongitude());
         assertEquals(10.7765, response.getLatitude());
@@ -277,7 +268,6 @@ class OrderServiceTest {
     @Test
     void approveOrder_ReturnsApprovedOrderWhenAlreadyApproved() {
         Order order = Order.builder()
-                .title("Already approved")
                 .orderStatus(OrderStatus.APPROVED)
                 .build();
         order.setId("ord-approved");
@@ -296,24 +286,20 @@ class OrderServiceTest {
     void createOrder_ThrowsWhenGpsCoordinatesInvalid() {
         Service service = Service.builder().name("Land Monitoring").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").build();
         delType.setId("dt-1");
 
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
 
         OrderCreateRequest request = OrderCreateRequest.builder()
-                .title("Outside Point")
-                .termsAccepted(true)
-                .dataRetentionDays(90)
+                .termsAccepted(true).policyConsent(policyReference())
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7)
@@ -338,12 +324,9 @@ class OrderServiceTest {
             List<com.ondemandmonitoring.order.dto.OrderPermitDocument> documents, LocalDate expiresOn) {
         Service service = Service.builder().name("Airport Check").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").build();
         delType.setId("dt-1");
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -360,13 +343,12 @@ class OrderServiceTest {
                         List.of(106.6600, 10.8160),
                         List.of(106.6600, 10.8150))));
         return OrderCreateRequest.builder()
-                .title("Runway check")
-                .termsAccepted(true)
-                .dataRetentionDays(90)
+                .termsAccepted(true).policyConsent(policyReference())
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(8))
                 .longitude(106.6605)
@@ -447,12 +429,9 @@ class OrderServiceTest {
     private OrderCreateRequest.OrderCreateRequestBuilder deliveryRequest() {
         Service service = Service.builder().name("Land Monitoring").build();
         service.setId("srv-1");
-        PreferredTime preferredTime = PreferredTime.builder().name("Morning").build();
-        preferredTime.setId("pt-1");
         DeliverableType delType = DeliverableType.builder().name("Photo Map").defaultFormat("JPEG").build();
         delType.setId("dt-1");
         when(serviceRepository.findByIdForUpdate("srv-1")).thenReturn(Optional.of(service));
-        when(preferredTimeRepository.findById("pt-1")).thenReturn(Optional.of(preferredTime));
         when(deliverableTypeRepository.findById("dt-1")).thenReturn(Optional.of(delType));
         when(serviceDeliverableRepository.existsByServiceIdAndDeliverableTypeId("srv-1", "dt-1")).thenReturn(true);
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
@@ -461,13 +440,12 @@ class OrderServiceTest {
             return o;
         });
         return OrderCreateRequest.builder()
-                .title("Delivery options")
-                .termsAccepted(true)
-                .dataRetentionDays(90)
+                .termsAccepted(true).policyConsent(policyReference())
+                .dataRetentionDays(30)
                 .monitoringRelationship(MonitoringRelationship.OWNER)
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
-                .preferredTimeId("pt-1")
+                .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
                 .preferredDateFrom(LocalDate.now().plusDays(7))
                 .preferredDateTo(LocalDate.now().plusDays(9))
                 .longitude(106.7005)
@@ -506,39 +484,43 @@ class OrderServiceTest {
     @Test
     void createOrder_FlightPurposeDefaultsToSurveyAndMonitoring() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
-        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.SURVEY_MONITORING, response.getFlightPurpose());
+        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.SURVEY_MONITORING.name(), response.getFlightPurpose());
     }
 
     @Test
     void createOrder_KeepsTheFlightPurposeTheCustomerChose() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest()
-                .flightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE).build());
-        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE, response.getFlightPurpose());
+                .flightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE.name()).build());
+        assertEquals(com.ondemandmonitoring.order.enums.OrderFlightPurpose.AGRICULTURE.name(), response.getFlightPurpose());
     }
 
     @Test
-    void createOrder_DefaultsDeliveryOptionsAndRecordsAcceptance() {
-        OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
-        assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderResultFormat.PHOTO), response.getResultFormats());
-        assertEquals(List.of(com.ondemandmonitoring.order.enums.OrderDeliveryMethod.DOWNLOAD), response.getDeliveryMethods());
-        assertEquals(90, response.getDataRetentionDays());
-        assertNotNull(response.getTermsAcceptedAt());
-    }
-
-    @Test
-    void createOrder_KeepsChosenDeliveryOptionsWithoutDuplicates() {
-        var pdf = com.ondemandmonitoring.order.enums.OrderResultFormat.PDF_REPORT;
-        var photo = com.ondemandmonitoring.order.enums.OrderResultFormat.PHOTO;
-        var email = com.ondemandmonitoring.order.enums.OrderDeliveryMethod.EMAIL;
-        var api = com.ondemandmonitoring.order.enums.OrderDeliveryMethod.API;
+    void createOrder_KeepsCustomFlightPurposeInTheSameField() {
         OrderCreateResponse response = orderService.createOrder(deliveryRequest()
-                .resultFormats(List.of(pdf, photo, pdf))
-                .deliveryMethods(List.of(email, api))
-                .dataRetentionDays(180)
-                .build());
-        assertEquals(List.of(pdf, photo), response.getResultFormats());
-        assertEquals(List.of(email, api), response.getDeliveryMethods());
-        assertEquals(180, response.getDataRetentionDays());
+                .flightPurpose("Kiểm tra mái nhà máy").build());
+        assertEquals("Kiểm tra mái nhà máy", response.getFlightPurpose());
+    }
+
+    @Test
+    void createOrder_StoresCustomerSelectedTimeOnOrder() {
+        OrderCreateResponse response = orderService.createOrder(deliveryRequest()
+                .startTime(java.time.LocalTime.parse("09:15")).endTime(java.time.LocalTime.parse("10:45")).build());
+        assertEquals(java.time.LocalTime.of(9, 15), response.getPreferredTimeStart());
+        assertEquals(java.time.LocalTime.of(10, 45), response.getPreferredTimeEnd());
+    }
+
+    @Test
+    void createOrder_RejectsInvalidCustomerSelectedTime() {
+        OrderCreateRequest request = deliveryRequest()
+                .startTime(java.time.LocalTime.parse("10:45")).endTime(java.time.LocalTime.parse("09:15")).build();
+        assertThrows(ApiException.class, () -> orderService.createOrder(request));
+    }
+
+    @Test
+    void createOrder_DefaultsRetentionAndRecordsAcceptance() {
+        OrderCreateResponse response = orderService.createOrder(deliveryRequest().build());
+        assertEquals(30, response.getDataRetentionDays());
+        assertNotNull(response.getTermsAcceptedAt());
     }
 
     private static final Map<String, Object> AREA_A = Map.of("type", "Polygon", "coordinates",
@@ -565,8 +547,10 @@ class OrderServiceTest {
     private static com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest areaUpdate(
             double longitude, double latitude, Map<String, Object> area) {
         return new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
-                null, null, null, longitude, latitude, null, area, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, longitude, latitude, null, area,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null);
     }
 
     @Test
@@ -585,6 +569,34 @@ class OrderServiceTest {
         orderService.updateCustomerOrder(order.getId(), areaUpdate(106.7105, 10.7865, AREA_B));
         assertEquals(com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REVIEWED,
                 order.getFlightAreaReview().getLegalReviewStatus());
+    }
+
+    @Test
+    void customerEditAppendsOptionalSiteDocuments() {
+        Order order = reviewedOrderInAreaA(OrderStatus.PENDING);
+        var document = new com.ondemandmonitoring.order.dto.OrderAuthorizationDocument(
+                "doc-1", com.ondemandmonitoring.order.enums.CustomerAuthorizationDocumentType.OTHER,
+                "so-do-cong.pdf", "so-do-cong.pdf", "application/pdf", 1200,
+                "data:application/pdf;base64,AAAA", null, null, null, null, null, "Sơ đồ cổng");
+        orderService.updateCustomerOrder(order.getId(),
+                new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
+                        null, null, null, null, null, null,
+                        null, null, "Lan", null, null, null,
+                        null, null, null, null, null, null, null, null,
+                        null, List.of(document), null, null, null, null));
+        var stored = order.getFlightCompliance().getMonitoringAuthorizationDocuments();
+        assertEquals(1, stored.size());
+        assertEquals("Sơ đồ cổng", stored.getFirst().otherDocumentType());
+        assertEquals(com.ondemandmonitoring.order.enums.DocumentVerificationStatus.PENDING,
+                stored.getFirst().verificationStatus());
+        assertEquals("Lan", order.getSiteContactName());
+        orderService.updateCustomerOrder(order.getId(),
+                new com.ondemandmonitoring.order.dto.request.OrderCustomerUpdateRequest(
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, List.of("doc-1")));
+        assertEquals(List.of(), order.getFlightCompliance().getMonitoringAuthorizationDocuments());
     }
 
     @Test
@@ -637,5 +649,23 @@ class OrderServiceTest {
         var calls = org.mockito.Mockito.inOrder(missionService, refunds);
         calls.verify(missionService).cancelUnstartedMissionsForOrder(order.getId(), "Khach doi y");
         calls.verify(refunds).requestDepositRefundOnOrderCancellation(order.getId(), "Khach doi y");
+    }
+    private static com.ondemandmonitoring.order.policy.OrderPolicyReference policyReference() {
+        var catalog = new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()).current();
+        return new com.ondemandmonitoring.order.policy.OrderPolicyReference(catalog.version(), catalog.contentHash(), "vi");
+    }
+    @Test
+    void createOrderRecordsTheAuthenticatedIdentityAndReturnsAnAcceptanceReceipt() {
+        var response = orderService.createOrder(deliveryRequest().build());
+        assertNotNull(response.getPolicyAcceptance());
+        assertEquals(authenticatedUserResolver.getCurrentUser().getId(), response.getPolicyAcceptance().acceptedBy());
+        assertEquals(response.getTermsAcceptedAt(), response.getPolicyAcceptance().acceptedAt());
+        assertEquals(policyReference().contentHash(), response.getPolicyAcceptance().contentHash());
+    }
+
+    @Test
+    void createOrderRejectsAnAcceptedFlagWithoutTheCurrentPolicyReference() {
+        assertThrows(ApiException.class, () -> orderService.createOrder(deliveryRequest().policyConsent(null).build()));
+        verify(orderRepository, never()).save(any(Order.class));
     }
 }

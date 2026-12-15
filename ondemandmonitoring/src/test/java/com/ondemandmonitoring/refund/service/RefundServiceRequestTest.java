@@ -89,7 +89,6 @@ class RefundServiceRequestTest {
         order = new Order();
         order.setId("order-1");
         order.setOrderCode("ORD-001");
-        order.setTitle("Survey");
         order.setCustomer(customer);
         order.setOrderStatus(OrderStatus.APPROVED);
         order.getFlightCompliance().setPermitRequired(true);

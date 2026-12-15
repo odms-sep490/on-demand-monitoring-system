@@ -8,12 +8,18 @@ import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.repository.MissionResultRepository;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.*;
+import java.util.Set;
 
 /**
  * Shared existing cancellation preconditions for locked commands and
  * non-mutating capability reads.
  */
 final class MissionCancellationGuard {
+    private static final Set<MissionStatus> UNSTARTED_STATUSES = Set.of(
+            MissionStatus.PLANNING,
+            MissionStatus.PENDING_CONFIRMATION,
+            MissionStatus.READY);
+
     private MissionCancellationGuard() {
     }
 
@@ -23,6 +29,9 @@ final class MissionCancellationGuard {
             throw new ApiException(ErrorCode.MISSION_CANCELLATION_NOT_ALLOWED);
         if (mission.getStatus() == MissionStatus.CANCELLED || mission.getCancellationAt() != null)
             throw new ApiException(ErrorCode.MISSION_ALREADY_CANCELLED);
+        if (mission.getActualStartAt() != null || !UNSTARTED_STATUSES.contains(mission.getStatus()))
+            throw new ApiException(ErrorCode.MISSION_CANCELLATION_NOT_ALLOWED,
+                    "Chỉ có thể hủy nhiệm vụ trước khi bắt đầu thực hiện.");
         if (order.getOrderStatus() != OrderStatus.APPROVED && order.getOrderStatus() != OrderStatus.IN_PROGRESS
                 && !(order.getOrderStatus() == OrderStatus.COMPLETED && mission.getPurpose() == MissionPurpose.REWORK
                 && (mission.getResultRevisionCaseId() != null || mission.getInspectionCorrection() != null)))

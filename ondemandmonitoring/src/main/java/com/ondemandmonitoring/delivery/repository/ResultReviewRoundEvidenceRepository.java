@@ -8,7 +8,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface ResultReviewRoundEvidenceRepository extends JpaRepository<ResultReviewRoundEvidence, String> {
+public interface ResultReviewRoundEvidenceRepository extends JpaRepository<ResultReviewRoundEvidence, String>, com.ondemandmonitoring.delivery.service.PublishedMediaLookup {
     boolean existsByMediaAsset_Id(String mediaId);
     boolean existsByMediaAsset_Mission_Id(String missionId);
 

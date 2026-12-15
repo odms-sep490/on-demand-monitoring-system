@@ -120,7 +120,7 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
 
         var created = orderService.createOrder(request);
         var response = created.getChecklistItems().getFirst();
-        assertEquals(2, response.getPricingSnapshotVersion());
+        assertEquals(3, response.getPricingSnapshotVersion());
         assertEquals(30, response.getRequestedImageCount());
         assertEquals(10, response.getIncludedImageCountSnapshot());
         assertEquals(3, response.getEvidencePolicyVersion());
@@ -140,7 +140,9 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
             var order = orders.findById(created.getId()).orElseThrow();
             return engine.calculate(order, snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(created.getId()));
         });
-        assertEquals(0, frozenTotal.compareTo(firstPrice.systemCalculatedAmount()));
+        // The package includes ten images. The twenty extras are frozen at submission.
+        var extraMedia = new BigDecimal("50000").multiply(BigDecimal.valueOf(20));
+        assertEquals(0, frozenTotal.add(extraMedia).compareTo(firstPrice.systemCalculatedAmount()));
         assertEquals(0, firstPrice.policyVersion());
 
         // The catalog's current standard area is read at pricing time. The order's submitted base price and evidence remain frozen.
@@ -154,7 +156,7 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
                 .map(i -> List.of(i.getBasePriceSnapshot().toPlainString(),
                         "" + i.getIncludedImageCountSnapshot(), "" + i.getRequestedImageCount(), "" + i.getPricingSnapshotVersion(),
                         "" + i.getMinimumImageCount())).toList());
-        assertEquals(List.of(List.of("200000", "10", "30", "2", "30")), frozen);
+        assertEquals(List.of(List.of("200000", "10", "30", "3", "30")), frozen);
         BigDecimal stillV1 = transaction.execute(status -> {
             var order = orders.findById(created.getId()).orElseThrow();
             return engine.calculate(order, snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(created.getId()))
@@ -167,21 +169,24 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
             return calculator.calculate(snapshot.getBasePriceSnapshot(), snapshot.getSourceChecklist().getStandardAreaM2(),
                     calculator.measureSquareMeters(order.getTargetArea())).calculatedPrice();
         });
-        assertEquals(0, currentStandardAreaTotal.compareTo(stillV1));
-        assertNotEquals(0, frozenTotal.compareTo(stillV1), "the live standard area should be used when preparing a new quote");
+        assertEquals(0, currentStandardAreaTotal.add(extraMedia).compareTo(stillV1));
+        assertNotEquals(0, frozenTotal.add(extraMedia).compareTo(stillV1), "the live standard area should be used when preparing a new quote");
     }
 
     @Test void legacySnapshotRowsKeepVersionZeroAndLegacyPricing() {
-        String orderId = orderService.createOrder(orderRequest(service("Legacy"))).getId();
+        String serviceId = service("Legacy");
+        transaction.executeWithoutResult(tx -> services.findById(serviceId).orElseThrow()
+                .setBasePrice(new BigDecimal("3200000")));
+        String orderId = orderService.createOrder(orderRequest(serviceId)).getId();
         resetPricing();
         // This fixture models a pre-policy-snapshot order, so it deliberately uses the legacy ACTIVE-policy fallback.
         new JdbcTemplate(dataSource).update(
                 "update orders set pricing_policy_id = null, pricing_policy_version = null where id = ?", orderId);
         new JdbcTemplate(dataSource).update("""
                 insert into order_checklist_items
-                    (id,created_at,version,order_id,content,display_order,source_type,review_status,
+                    (id,created_at,version,checklist_revision,order_id,content,display_order,source_type,review_status,
                      evidence_policy_version,minimum_evidence_count,required_evidence_type,difficulty_snapshot)
-                values ('legacy-item',now(),0,?,'Old checklist',0,'CUSTOMER_CUSTOM','PENDING',1,1,'IMAGE_OR_VIDEO','HARD')
+                values ('legacy-item',now(),0,1,?,'Old checklist',0,'CUSTOMER_CUSTOM','PENDING',1,1,'IMAGE_OR_VIDEO','HARD')
                 """, orderId);
         var item = transaction.execute(status -> snapshots.findById("legacy-item").orElseThrow());
         assertEquals(0, item.getPricingSnapshotVersion());
@@ -205,7 +210,8 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
         var engine = new RuleBasedPricingEngine(policyRepository, mock(CustomWorkAssessmentRepository.class), new ChecklistPriceCalculator());
         var total = transaction.execute(status -> {
             var order = orders.findById(orderId).orElseThrow();
-            var loaded = snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
+            // Price the legacy row alone, without the modern checklist required to create the fixture order.
+            var loaded = List.of(snapshots.findById("legacy-item").orElseThrow());
             loaded.forEach(i -> i.setReviewStatus(ChecklistReviewStatus.ADDITIONAL));
             return engine.calculate(order, loaded).systemCalculatedAmount();
         });
@@ -216,9 +222,9 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
     @Test void evidencePolicyV3ConstraintAcceptsConsistentRowsAndRejectsInconsistentOnes() {
         String orderId = orderService.createOrder(orderRequest(service("V3"))).getId();
         var jdbc = new JdbcTemplate(dataSource);
-        String sql = "insert into order_checklist_items(id,created_at,version,order_id,content,display_order,source_type,review_status,"
+        String sql = "insert into order_checklist_items(id,created_at,version,checklist_revision,order_id,content,display_order,source_type,review_status,"
                 + "evidence_policy_version,minimum_evidence_count,required_evidence_type,minimum_image_count,minimum_video_count) "
-                + "values (?,now(),0,?,?,?,'CUSTOMER_CUSTOM','PENDING',?,?,?,?,?)";
+                + "values (?,now(),0,1,?,?,?,'CUSTOMER_CUSTOM','PENDING',?,?,?,?,?)";
         assertEquals(1, jdbc.update(sql, "ok-both", orderId, "both", 0, 3, 5, "IMAGE_OR_VIDEO", 4, 1));
         assertEquals(1, jdbc.update(sql, "ok-images", orderId, "images", 1, 3, 2, "IMAGE", 2, 0));
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(sql, "bad-sum", orderId, "x1", 2, 3, 5, "IMAGE_OR_VIDEO", 2, 1));
@@ -310,9 +316,9 @@ class FlexibleChecklistPricingPostgresTest extends ChecklistPostgresTest {
         // the database only lets a manager price sit on a checklist that required one
         var jdbc = new JdbcTemplate(dataSource);
         String orderId = created.getId();
-        String insert = "insert into order_checklist_items(id,created_at,version,order_id,content,display_order,source_type,review_status,"
+        String insert = "insert into order_checklist_items(id,created_at,version,checklist_revision,order_id,content,display_order,source_type,review_status,"
                 + "evidence_policy_version,minimum_evidence_count,required_evidence_type,manager_quote_required,manager_quoted_price) "
-                + "values (?,now(),0,?,?,?,'CUSTOMER_CUSTOM','PENDING',2,1,'IMAGE',?,1000)";
+                + "values (?,now(),0,1,?,?,?,'CUSTOMER_CUSTOM','PENDING',2,1,'IMAGE',?,1000)";
         assertEquals(1, jdbc.update(insert, "mq-ok", orderId, "MQ", 5, true));
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update(insert, "mq-bad", orderId, "MQ2", 6, false));
     }

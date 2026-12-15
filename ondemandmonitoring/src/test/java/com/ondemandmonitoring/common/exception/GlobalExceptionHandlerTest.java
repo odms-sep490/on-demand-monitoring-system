@@ -142,6 +142,15 @@ class GlobalExceptionHandlerTest {
         }
     }
 
+    @Test
+    void apiErrorStillReturnsJsonWhenClientAskedForAudio() throws Exception {
+        denialMvc().perform(get("/test/provider-unavailable")
+                        .accept(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("AI_PROVIDER_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value("Voice not ready"));
+    }
+
     private MockMvc denialMvc() {
         return MockMvcBuilders.standaloneSetup(new DeniedController())
                 .setControllerAdvice(handler)
@@ -153,6 +162,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/access-denied")
         public void accessDenied() {
             throw new AccessDeniedException("Internal authorization details");
+        }
+
+        @GetMapping("/test/provider-unavailable")
+        public void providerUnavailable() {
+            throw new ApiException(ErrorCode.AI_PROVIDER_UNAVAILABLE, "Voice not ready");
         }
 
         @GetMapping("/test/authorization-denied")

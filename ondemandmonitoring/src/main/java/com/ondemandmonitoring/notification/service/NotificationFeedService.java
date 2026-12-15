@@ -12,6 +12,7 @@ import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
 import com.ondemandmonitoring.notification.dto.NotificationFeedResponse;
 import com.ondemandmonitoring.notification.dto.NotificationItemResponse;
+import com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus;
 import com.ondemandmonitoring.notification.dto.NotificationType;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.OrderStatus;
@@ -52,6 +53,7 @@ public class NotificationFeedService {
     private final com.ondemandmonitoring.finance.repository.InvoiceRepository invoices;
     private final MissionStaffAssignmentRepository staffAssignments;
     private final com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments;
+    private final com.ondemandmonitoring.delivery.repository.ResultReviewRoundRepository reviewRounds;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.ondemandmonitoring.device.maintenance.service.MaintenanceNotificationService maintenanceNotifications;
@@ -66,7 +68,8 @@ public class NotificationFeedService {
             PaymentRepository payments,
             com.ondemandmonitoring.finance.repository.InvoiceRepository invoices,
             MissionStaffAssignmentRepository staffAssignments,
-            com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments) {
+            com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments,
+            com.ondemandmonitoring.delivery.repository.ResultReviewRoundRepository reviewRounds) {
         this.missionActions = missionActions;
         this.contractNotifications = contractNotifications;
         this.feedbackNotifications = feedbackNotifications;
@@ -77,6 +80,7 @@ public class NotificationFeedService {
         this.invoices = invoices;
         this.staffAssignments = staffAssignments;
         this.deviceAssignments = deviceAssignments;
+        this.reviewRounds = reviewRounds;
     }
 
     @Transactional(readOnly = true)
@@ -106,6 +110,15 @@ public class NotificationFeedService {
                     order.getOrderCode() == null ? order.getId() : order.getOrderCode(), at, null,
                     invoice.getDepositAmount().subtract(invoice.getPaidAmount()).max(java.math.BigDecimal.ZERO)));
         });
+        // One notification per published round, so a revised preview is announced again.
+        reviewRounds.findCustomerRounds(customerId, ResultReviewRoundStatus.OPEN, PageRequest.of(0, limit))
+                .forEach(round -> {
+                    Order order = round.getOrder();
+                    items.add(new NotificationItemResponse("review-round:" + round.getId() + ":result_available",
+                            NotificationType.ORDER_RESULT_AVAILABLE, order.getId(), round.getMissionId(),
+                            order.getOrderCode() == null ? order.getId() : order.getOrderCode(),
+                            round.getPublishedAt()));
+                });
         orders.findByCustomer_IdOrderByCreatedAtDesc(customerId, PageRequest.of(0, limit))
                 .stream()
                 .filter(order -> order.getOrderStatus() != OrderStatus.PENDING)

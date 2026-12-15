@@ -122,6 +122,7 @@ class MissionCreationHttpTest {
         @Bean com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence(){return mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class);}
         @Bean com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy handoffPolicy(){return mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);}
         @Bean IMissionChecklistScopeService scope(){return ScopeTestFixture.validScope();}
+        @Bean com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService batterySettings() { return org.mockito.Mockito.mock(com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService.class); }
         @Bean MissionServiceTest fixture(){var f=new MissionServiceTest();f.setUp();return f;}
         @Bean IMissionService missionService(MissionServiceTest f){return f.missionService;}
         @Bean MissionRepository missions(MissionServiceTest f){return f.missionRepository;}

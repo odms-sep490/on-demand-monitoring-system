@@ -76,6 +76,51 @@ class ChecklistDeliverySuggestionPolicyTest {
                 response.candidates());
     }
 
+    @Test void fillsMinimumFromSimilarButDistinctQualityPassedImages() {
+        var reader = mock(DeliveryImageQualityReader.class);
+        var policy = new ChecklistDeliverySuggestionPolicy(reader);
+        var execution = new MissionChecklistExecution();
+        execution.setMissionId("mission");
+        execution.setVersion(1L);
+        var images = List.of(image("a", "a"), image("b", "b"), image("c", "c"),
+                image("d", "d"), image("e", "e"));
+        when(reader.read(eq("mission"), anyList())).thenReturn(Map.of(
+                "a", new Signal("a", null, "PASS", 0L),
+                "b", new Signal("b", null, "PASS", 65535L),
+                "c", new Signal("c", null, "PASS", 65536L),
+                "d", new Signal("d", null, "PASS", -1L),
+                "e", new Signal("e", null, "PASS", -2L)));
+
+        var response = policy.suggest(execution, images, 4);
+
+        assertEquals(List.of("a", "b", "d", "c"), response.suggestedImageEvidenceIds());
+        assertEquals(4, response.suggestedImageCount());
+        assertEquals(List.of(), response.warnings());
+        assertEquals(SUGGESTED, response.candidates().get(2).recommendation());
+        assertEquals(List.of("TECHNICAL_CHECKS_PASS", "SIMILAR_IMAGE_TO_MEET_MINIMUM"),
+                response.candidates().get(2).reasonCodes());
+        assertEquals(RESERVE, response.candidates().get(4).recommendation());
+    }
+
+    @Test void neverFillsMinimumWithExactDuplicatesEvenWhenQualityPasses() {
+        var reader = mock(DeliveryImageQualityReader.class);
+        var policy = new ChecklistDeliverySuggestionPolicy(reader);
+        var execution = new MissionChecklistExecution();
+        execution.setMissionId("mission");
+        execution.setVersion(1L);
+        when(reader.read(eq("mission"), anyList())).thenReturn(Map.of(
+                "a", new Signal("a", null, "PASS", 0L),
+                "b", new Signal("b", null, "PASS", 0L),
+                "c", new Signal("c", null, "PASS", 0L)));
+
+        var response = policy.suggest(execution,
+                List.of(image("a", "SAME"), image("b", "same"), image("c", "distinct")), 3);
+
+        assertEquals(List.of("a", "c"), response.suggestedImageEvidenceIds());
+        assertEquals(List.of("INSUFFICIENT_RECOMMENDABLE_IMAGES"), response.warnings());
+        assertEquals(RESERVE, response.candidates().get(1).recommendation());
+    }
+
     private MissionChecklistEvidence image(String id, String checksum) {
         var asset = new MediaAsset();
         asset.setId(id);

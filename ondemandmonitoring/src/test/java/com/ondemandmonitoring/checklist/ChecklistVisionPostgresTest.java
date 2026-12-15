@@ -20,14 +20,12 @@ import com.ondemandmonitoring.media.enums.MediaDerivativeStatus;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.controller.ChecklistEvidenceController;
 import com.ondemandmonitoring.mission.dto.request.ChecklistExecutionUpdateRequest;
 import com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus;
 import com.ondemandmonitoring.mission.enums.ChecklistExecutionStatus;
 import com.ondemandmonitoring.mission.enums.MissionStatus;
-import com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionMutationGuard;
-import com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy;
 import com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper;
 import com.ondemandmonitoring.mission.repository.*;
 import com.ondemandmonitoring.mission.service.IChecklistEvidenceService;
@@ -173,7 +171,7 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
             var assessment = new ChecklistImageContentAssessmentService(
                     evidenceService, storage, vision, resolver, Clock.systemUTC(), settings);
             ReflectionTestUtils.setField(assessment, "runtime", runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(evidenceService, assessment))
+            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(evidenceService, assessment, new com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService(evidenceService, mock(com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.class), mock(com.ondemandmonitoring.imagequality.ImageQualityService.class))))
                     .setControllerAdvice(new com.ondemandmonitoring.common.exception.GlobalExceptionHandler()).build();
             for (String orderId : List.of(originalOrder, updatedOrder)) {
                 transaction.executeWithoutResult(tx -> {
@@ -337,50 +335,6 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
     @Configuration
     @Import(ChecklistEvidenceIntegrationPostgresTest.EvidenceConfig.class)
     static class VisionConfig {
-        @Bean com.ondemandmonitoring.inspectionreport.ReportSourceGuard reportSourceGuard() {
-            return mock(com.ondemandmonitoring.inspectionreport.ReportSourceGuard.class);
-        }
-
-        @Bean com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository weatherChecks() {
-            return mock(com.ondemandmonitoring.weather.repository.MissionWeatherCheckRepository.class);
-        }
-
-        @Bean com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService reworkContext() {
-            return mock(com.ondemandmonitoring.mission.service.IMissionReworkContextSnapshotService.class);
-        }
-
-        @Bean com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository revisionCases() {
-            return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseRepository.class);
-        }
-
-        @Bean com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository revisionItems() {
-            return mock(com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository.class);
-        }
-
-        @Bean com.ondemandmonitoring.refund.service.RefundService refunds() {
-            return mock(com.ondemandmonitoring.refund.service.RefundService.class);
-        }
-
-        @Bean com.ondemandmonitoring.finance.repository.PaymentRepository payments() {
-            return mock(com.ondemandmonitoring.finance.repository.PaymentRepository.class);
-        }
-
-        @Bean InspectionCorrectionPolicy inspectionCorrections() {
-            return mock(InspectionCorrectionPolicy.class);
-        }
-
-        @Bean EvidenceHandoffPolicy handoffPolicy() {
-            return mock(EvidenceHandoffPolicy.class);
-        }
-
-        @Bean com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService correctionWorkflow() {
-            return mock(com.ondemandmonitoring.mission.inspection.service.IInspectionCorrectionService.class);
-        }
-
-        @Bean InspectionCorrectionMutationGuard inspectionMutation() {
-            return mock(InspectionCorrectionMutationGuard.class);
-        }
-
         @Bean @Primary
         IChecklistEvidenceService visionEvidence(EntityManagerFactory factory, OrderRepository orders,
                 MissionRepository missions, MissionChecklistExecutionRepository executions,
@@ -390,7 +344,7 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
             var repositories = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory));
             return new ChecklistEvidenceServiceImpl(missions, executions, evidence, media, results, auth, resolver,
                     new ChecklistEvidencePolicy(), Mappers.getMapper(ChecklistEvidenceMapper.class),
-                    storage, mock(MediaDerivativeService.class), orders,
+                    storage, mock(MediaDerivativeServiceImpl.class), orders,
                     repositories.getRepository(ResultReviewRoundEvidenceRepository.class),
                     new ChecklistDeliverySuggestionPolicy(new DeliveryImageQualityReader(
                             new NamedParameterJdbcTemplate(dataSource))));

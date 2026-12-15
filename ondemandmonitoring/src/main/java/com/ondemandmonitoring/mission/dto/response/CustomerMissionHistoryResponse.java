@@ -18,7 +18,6 @@ public class CustomerMissionHistoryResponse {
     String id;
     String missionCode;
     String orderId;
-    String orderTitle;
     String address;
     MissionStatus status;
     Instant scheduledStartAt;

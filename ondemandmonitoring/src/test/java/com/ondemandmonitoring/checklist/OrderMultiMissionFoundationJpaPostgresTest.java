@@ -18,7 +18,7 @@ class OrderMultiMissionFoundationJpaPostgresTest extends OrderMissionPostgresTes
         String s = service("Monitoring");
         assignments.assign(s, assignment(checklist("Requirement"), 0));
         var order = orderService.createOrder(orderRequest(s));
-        orderService.approveOrder(order.getId());
+        transaction.executeWithoutResult(tx -> orders.findById(order.getId()).orElseThrow().setOrderStatus(OrderStatus.APPROVED));
         String missionId = legacyMission(order.getId(), request(order.getId())).getId();
         var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
                 .getRepository(MissionChecklistAssignmentRepository.class);
@@ -52,7 +52,7 @@ class OrderMultiMissionFoundationJpaPostgresTest extends OrderMissionPostgresTes
     @Test void mandatoryExecutionLinkAndScopeMappingPreserveOptimisticVersion() {
         String s = service("Monitoring");
         assignments.assign(s, assignment(checklist("Requirement"), 0));
-        var order = orderService.createOrder(orderRequest(s)); orderService.approveOrder(order.getId());
+        var order = orderService.createOrder(orderRequest(s)); transaction.executeWithoutResult(tx -> orders.findById(order.getId()).orElseThrow().setOrderStatus(OrderStatus.APPROVED));
         String missionId = legacyMission(order.getId(), request(order.getId())).getId();
         var repository = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
                 .getRepository(MissionChecklistExecutionRepository.class);
@@ -70,10 +70,10 @@ class OrderMultiMissionFoundationJpaPostgresTest extends OrderMissionPostgresTes
             var mission = missions.findById(missionId).orElseThrow();
             assertNull(mission.getReplacesMissionId());
             var persistedOrder = orders.findById(order.getId()).orElseThrow();
-            assertEquals(ExecutionPlanStatus.DRAFT, persistedOrder.getExecutionPlan().getStatus());
-            long oldVersion = persistedOrder.getVersion();
+            assertEquals(ExecutionPlanStatus.FINALIZED, persistedOrder.getExecutionPlan().getStatus());
+            long oldVersion = persistedOrder.getExecutionPlan().getVersion();
             persistedOrder.getExecutionPlan().setRevision(42); orders.saveAndFlush(persistedOrder);
-            assertEquals(oldVersion + 1, persistedOrder.getVersion());
+            assertEquals(oldVersion + 1, persistedOrder.getExecutionPlan().getVersion());
             assertEquals(42, persistedOrder.getExecutionPlan().getRevision());
             assertEquals(OrderStatus.APPROVED, persistedOrder.getOrderStatus());
         });

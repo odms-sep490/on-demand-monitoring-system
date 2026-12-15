@@ -12,7 +12,6 @@ import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
 import com.ondemandmonitoring.pricing.dto.ChecklistPricingPreviewRequests.Customer;
 import com.ondemandmonitoring.pricing.dto.ChecklistPricingPreviewRequests.CustomerItem;
 import com.ondemandmonitoring.pricing.repository.PricingPolicyRepository;
@@ -57,7 +56,7 @@ class ChecklistPricingPreviewServiceTest {
     @Test
     void customerGetsBackendAreaFormulaWithoutAnAdvancedPricingPolicy() {
         var result = preview.customerQuote(new Customer("s1", List.of(
-                new CustomerItem("c1", null, 25, 3), new CustomerItem("c2", null, null, null)),
+                new CustomerItem("c1", null, null, null), new CustomerItem("c2", null, null, null)),
                 new BigDecimal("0.015"), null, null));
 
         assertThat(result.policyId()).isNull();
@@ -70,7 +69,7 @@ class ChecklistPricingPreviewServiceTest {
             assertThat(row.basePrice()).isPositive();
             assertThat(row.standardAreaM2()).isEqualByComparingTo("100");
             assertThat(row.actualAreaM2()).isEqualByComparingTo("150.000");
-            assertThat(row.calculationDisplay()).contains("150");
+            assertThat(row.calculationDisplay()).contains("0,005 ha");
         });
         assertThat(result.addOns()).isEmpty();
     }
@@ -78,8 +77,8 @@ class ChecklistPricingPreviewServiceTest {
     @Test
     void serviceDefaultAndCustomerBaselineUseTheSameChecklistTotalWithoutPolicy() {
         var defaultPrice = preview.defaultPrice("s1");
-        var customer = preview.customerQuote(new Customer("s1", null, null, null, null, null,
-                List.of(OrderResultFormat.VIDEO), OrderPermitStatus.NEED_SUPPORT));
+        var customer = preview.customerQuote(new Customer("s1", null, null, null, null,
+                OrderPermitStatus.NEED_SUPPORT));
 
         assertThat(defaultPrice.total()).isEqualByComparingTo("5000000");
         assertThat(defaultPrice.policyId()).isNull();
@@ -97,7 +96,7 @@ class ChecklistPricingPreviewServiceTest {
     }
 
     @Test
-    void configuredCatalogPricesDoNotChangeWhenEvidenceCountsOrPoliciesChange() {
+    void catalogQuoteChargesOnlyEvidenceBeyondTheIncludedCounts() {
         BigDecimal before = preview.customerQuote(new Customer("s1", List.of(
                 new CustomerItem("c1", null, 0, 0)))).total();
         roof.setIncludedImageCount(50);
@@ -109,7 +108,10 @@ class ChecklistPricingPreviewServiceTest {
                 new CustomerItem("c1", null, 500, 500)))).total();
 
         assertThat(before).isEqualByComparingTo("2000000");
-        assertThat(after).isEqualByComparingTo(before);
+        // The area charge is unchanged, with 450 extra images and 460 extra videos.
+        assertThat(after).isEqualByComparingTo(before
+                .add(new BigDecimal("50000").multiply(BigDecimal.valueOf(450)))
+                .add(new BigDecimal("100000").multiply(BigDecimal.valueOf(460))));
     }
 
     @Test

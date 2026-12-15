@@ -29,23 +29,28 @@ class MultiMissionCreationPostgresTest extends ChecklistPostgresTest {
     String order() {
         // Reuse one identity/time fixture when creating another Order in the same test.
         var s=baseRequest==null ? service("Monitoring") : baseRequest.getServiceId();
-        if(baseRequest==null) baseRequest=orderRequest(s);
+        if(baseRequest==null) {
+            assignments.assign(s, assignment(checklist("Roof"), 0));
+            assignments.assign(s, assignment(checklist("Walls"), 1));
+            baseRequest=orderRequest(s);
+        }
         baseRequest.setServiceId(s);
         var created=orderService.createOrder(baseRequest);
         transaction.executeWithoutResult(tx->orders.findById(created.getId()).orElseThrow().setOrderStatus(OrderStatus.APPROVED));
         return created.getId();
     }
-    MissionCreateRequest request() {
+    MissionCreateRequest request(String orderId, int index) {
         var r=new MissionCreateRequest();
-        r.setScopeLabel("Whole Order scope");
+        r.setScopeLabel("Inspection scope");
+        r.setChecklistIds(List.of(snapshots.findAllByOrderIdInOrderByDisplayOrderAscIdAsc(List.of(orderId)).get(index).getId()));
         var start=java.time.LocalDate.now().plusDays(7).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
         r.setScheduledStartAt(start); r.setScheduledEndAt(start.plusSeconds(3600)); return r;
     }
     long count(String order) {return jdbc.queryForObject("select count(*) from missions where order_id=?",Long.class,order);}
     @Test void multipleRequestsPersistWithoutAnyExecutions() {
         String o=order();
-        var first=missionService.createMission(o, request());
-        var second=missionService.createMission(o, request());
+        var first=missionService.createMission(o, request(o, 0));
+        var second=missionService.createMission(o, request(o, 1));
         assertNotEquals(first.getId(),second.getId()); assertEquals(2,count(o));
         assertEquals(0,jdbc.queryForObject("select count(*) from mission_checklist_executions",Integer.class));
         var children=missions.findAllByOrderIdOrderByScheduledStartAtAscIdAsc(o);
@@ -53,7 +58,7 @@ class MultiMissionCreationPostgresTest extends ChecklistPostgresTest {
         assertTrue(children.stream().allMatch(m->m.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING));
     }
     @Test void failedInsertRollsBackPlanRevisionAtomically() {
-        String o=order(); var request=request();
+        String o=order(); var request=request(o, 0);
         jdbc.execute("alter table missions add constraint fixture_reject_new check (mission_code is null)");
         try {assertThrows(jakarta.persistence.PersistenceException.class,()->missionService.createMission(o, request)); assertEquals(0,count(o));}
         finally {jdbc.execute("alter table missions drop constraint fixture_reject_new");}
@@ -75,7 +80,7 @@ class MultiMissionCreationPostgresTest extends ChecklistPostgresTest {
         } finally {release.countDown();}
     }
     @Test void concurrentRequestsAreSerializedAndBothPersist() throws Exception {
-        String o=order();var a=request();var b=request();
+        String o=order();var a=request(o, 0);var b=request(o, 1);
         var outcomes=concurrent(o,a,b);
         assertEquals(2,outcomes.stream().filter(MissionResponse.class::isInstance).count());
         assertEquals(2,count(o));

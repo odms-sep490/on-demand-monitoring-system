@@ -41,6 +41,7 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
         super.prepare();
         jdbc = new JdbcTemplate(dataSource);
         reset(staff, devices);
+        when(auth.canManageMissions()).thenReturn(true);
     }
 
     void fixture() {
@@ -48,7 +49,8 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
         for (int i = 0; i < 2; i++) assignments.assign(serviceId, assignment(checklist("Requirement " + i), i));
         orderId = orderService.createOrder(orderRequest(serviceId)).getId();
         transaction.executeWithoutResult(tx -> orders.findById(orderId).orElseThrow().setOrderStatus(OrderStatus.APPROVED));
-        when(resolver.getCurrentUserId()).thenReturn(resolver.getCurrentUser().getId());
+        var actorId = resolver.getCurrentUser().getId();
+        when(resolver.getCurrentUserId()).thenReturn(actorId);
         itemIds = snapshots.findAllByOrderIdInOrderByDisplayOrderAscIdAsc(List.of(orderId)).stream().map(i -> i.getId()).toList();
         first = missionService.createMission(orderId, request("First scope", 0)).getId();
         second = missionService.createMission(orderId, request("Second scope", 1)).getId();
@@ -64,16 +66,16 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
     }
 
     void resources(String missionId) {
-        when(staff.findAllByMissionIdAndIsCurrentTrue(missionId)).thenReturn(Arrays.stream(MissionStaffRole.values())
+        when(staff.findByMissionId(missionId)).thenReturn(Arrays.stream(MissionStaffRole.values())
                 .map(role -> MissionStaffAssignment.builder().staff(new User()).assignedRole(role)
                         .responseStatus(MissionStaffAssignmentStatus.PENDING).build()).toList());
-        when(devices.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(missionId)).thenReturn(List.of(
+        when(devices.findByMissionId(missionId)).thenReturn(List.of(
                 MissionDeviceAssignment.builder().device(new Device()).deviceRole(DeviceRole.MAIN).isCurrent(true).build()));
     }
 
-    long revision() { return jdbc.queryForObject("select execution_plan_revision from orders where id=?", Long.class, orderId); }
+    long revision() { return jdbc.queryForObject("select revision from order_execution_plans where order_id=?", Long.class, orderId); }
     String state(String mission) { return jdbc.queryForObject("select status from missions where id=?", String.class, mission); }
-    String planStatus() { return jdbc.queryForObject("select execution_plan_status from orders where id=?", String.class, orderId); }
+    String planStatus() { return jdbc.queryForObject("select status from order_execution_plans where order_id=?", String.class, orderId); }
     void cancel(String mission) { cancellation.cancel(mission, new MissionCancelRequest(revision(), "  Weather requires another flight  ")); }
     void error(ErrorCode code, Runnable action) { assertEquals(code, assertThrows(ApiException.class, action::run).getErrorCode()); }
     Map<String, Object> history(String mission) {
@@ -85,14 +87,14 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
 
     @Test void additionalMissionRetainsFinalizationAuditAndExistingHistory() {
         fixture();
-        var audit = jdbc.queryForMap("select execution_plan_finalized_at,execution_plan_finalized_by from orders where id=?", orderId);
+        var audit = jdbc.queryForMap("select finalized_at,finalized_by from order_execution_plans where order_id=?", orderId);
         var originalHistory = history(first); var siblingHistory = history(second);
         cancel(first); long before = revision();
         var third = missionService.createAdditionalMission(orderId, request("Additional scope", 0)).getId();
         assertEquals("FINALIZED", planStatus()); assertEquals("PLANNING", state(third));
         assertEquals(before + 1, revision());
         assertEquals(originalHistory, history(first)); assertEquals(siblingHistory, history(second));
-        assertEquals(audit, jdbc.queryForMap("select execution_plan_finalized_at,execution_plan_finalized_by from orders where id=?", orderId));
+        assertEquals(audit, jdbc.queryForMap("select finalized_at,finalized_by from order_execution_plans where order_id=?", orderId));
         assertEquals(0, jdbc.queryForObject("select count(*) from mission_checklist_executions where mission_id=?", Integer.class, third));
     }
 
@@ -104,15 +106,17 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
         assertEquals("PLANNING", state(third));
         resources(third); long before = revision();
         missionService.confirmMissionPlanning(third);
-        assertEquals("READY", state(third)); assertEquals("FINALIZED", planStatus());
+        assertEquals("PENDING_CONFIRMATION", state(third)); assertEquals("FINALIZED", planStatus());
         assertEquals(before + 1, revision()); assertEquals(siblingHistory, history(second));
         assertEquals(1, jdbc.queryForObject("select count(*) from mission_checklist_executions where mission_id=?", Integer.class, third));
-        error(ErrorCode.MISSION_STATUS_INVALID, () -> missionService.confirmMissionPlanning(third));
+        var confirmed = history(third);
+        missionService.confirmMissionPlanning(third);
+        assertEquals(confirmed, history(third));
+        assertEquals(before + 1, revision());
     }
 
     @Test void cancellationPreservesExecutionHistory() {
         fixture(); var before = history(first);
-        jdbc.update("update missions set status='IN_FLIGHT' where id=?", first);
         cancel(first);
         assertEquals("CANCELLED", state(first)); assertEquals(before, history(first));
         assertEquals("Weather requires another flight", jdbc.queryForObject("select cancellation_reason from missions where id=?", String.class, first));
@@ -125,18 +129,18 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
         var audit = jdbc.queryForMap("select cancellation_at,cancelled_by,cancellation_reason,version from missions where id=?", first);
         error(ErrorCode.MISSION_ALREADY_CANCELLED, () -> cancel(first));
         // Deliberately inconsistent fixture verifies the guard; there is no amend command.
-        jdbc.update("update orders set execution_plan_status='DRAFT' where id=?", orderId);
+        jdbc.update("update order_execution_plans set status='DRAFT' where order_id=?", orderId);
         error(ErrorCode.EXECUTION_PLAN_NOT_FINALIZED, () -> cancel(second));
         assertEquals(before + 1, revision());
         assertEquals(audit, jdbc.queryForMap("select cancellation_at,cancelled_by,cancellation_reason,version from missions where id=?", first));
     }
 
-    @Test void additionalMissionCanBeEditedBeforeConfirmation() {
+    @Test void finalizedOriginalScopeCannotBeEditedThroughPlanningUpdate() {
         fixture(); cancel(first);
         var third = missionService.createAdditionalMission(orderId, request("Additional scope", 0)).getId();
         var update = new MissionUpdateRequest(); update.setScheduledEndAt(request("Additional scope", 0).getScheduledEndAt().plusSeconds(60));
-        missionService.updateMission(third, update);
-        assertEquals(update.getScheduledEndAt(), transaction.execute(tx -> missions.findById(third).orElseThrow().getScheduledEndAt()));
+        error(ErrorCode.MISSION_STATUS_INVALID, () -> missionService.updateMission(third, update));
+        assertNotEquals(update.getScheduledEndAt(), transaction.execute(tx -> missions.findById(third).orElseThrow().getScheduledEndAt()));
         resources(third); missionService.confirmMissionPlanning(third);
         error(ErrorCode.MISSION_STATUS_INVALID, () -> missionService.updateMission(third, update));
         assertEquals("FINALIZED", planStatus());
@@ -152,7 +156,8 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
 
     String foreignOrder() {
         String id = UUID.randomUUID().toString();
-        jdbc.update("insert into orders select (jsonb_populate_record(null::orders,to_jsonb(o)||jsonb_build_object('id',?,'order_code',?,'execution_plan_status','DRAFT','execution_plan_revision',0,'execution_plan_finalized_at',null,'execution_plan_finalized_by',null,'execution_plan_amended_at',null,'execution_plan_amended_by',null,'execution_plan_amendment_reason',null))).* from orders o where id=?", id,id,orderId);
+        jdbc.update("insert into orders select (jsonb_populate_record(null::orders,to_jsonb(o)||jsonb_build_object('id',?,'order_code',?))).* from orders o where id=?", id,id,orderId);
+        jdbc.update("insert into order_execution_plans(id,order_id,status,revision,created_at,version) values (?,?,'DRAFT',0,now(),0)", UUID.randomUUID().toString(), id);
         return id;
     }
     List<Object> race(Callable<?> one, Callable<?> two) throws Exception {
@@ -170,7 +175,9 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
         @Bean MissionDeviceAssignmentRepository devices() { return mock(MissionDeviceAssignmentRepository.class); }
         @Bean @Primary IMissionService planningMissionService(MissionRepository missions, OrderRepository orders,
                 IMissionChecklistExecutionService executions, AuthenticatedUserResolver actor,
-                IMissionChecklistAssignmentService selection, MissionStaffAssignmentRepository staff, MissionDeviceAssignmentRepository devices) {
+                IMissionChecklistAssignmentService selection, MissionStaffAssignmentRepository staff, MissionDeviceAssignmentRepository devices,
+                com.ondemandmonitoring.order.repository.OrderChecklistItemRepository items,
+                com.ondemandmonitoring.mission.service.impl.MissionPlanningActivationService activation) {
             var mapper = mock(MissionMapper.class);
             when(mapper.toResponse(any())).thenAnswer(call -> {
                 Mission mission = call.getArgument(0);
@@ -185,9 +192,7 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
                     null,
                     null,
                     null,
-                    null,
                     orders,
-                    null,
                     OrderMissionPostgresTest.paidInvoices(),
                     OrderMissionPostgresTest.paidEligibility(),
                     null,
@@ -200,13 +205,13 @@ class ExecutionPlanAmendmentPostgresTest extends OrderAggregateCompletionPostgre
                     staff,
                     mock(ResourceTimeLockRepository.class),
                     executions,
-                    mock(com.ondemandmonitoring.mission.service.impl.MissionPlanningActivationService.class),
+                    activation,
                     selection,
                     mock(IResourceReservationService.class),
                     null,
                     null,
                     null,
-                    null,
+                    items,
                     null,
                     null);
         }

@@ -37,4 +37,27 @@ public interface QuoteRepository extends JpaRepository<Quote, String> {
 
     @EntityGraph(attributePaths = "order")
     List<Quote> findByStatusInOrderByUpdatedAtDesc(Collection<QuoteStatus> statuses, Pageable pageable);
+    @Query("""
+            select count(q) from Quote q where q.status = :status
+              and q.order.orderStatus not in ('COMPLETED','CANCELLED','REJECTED')
+              and q.checklistRevision = q.order.checklistRevision
+              and q.quoteVersion = (select max(q2.quoteVersion) from Quote q2 where q2.order = q.order)
+              and (q.expiresAt is null or q.expiresAt > :now)
+            """)
+    long countCurrentDashboardQuotes(@Param("status") QuoteStatus status, @Param("now") Instant now);
+
+    @EntityGraph(attributePaths = "order")
+    @Query("""
+            select q from Quote q where q.status = :status
+              and q.order.orderStatus not in ('COMPLETED','CANCELLED','REJECTED')
+              and q.checklistRevision = q.order.checklistRevision
+              and q.quoteVersion = (select max(q2.quoteVersion) from Quote q2 where q2.order = q.order)
+              and (q.expiresAt is null or q.expiresAt > :now)
+            order by q.updatedAt asc, q.id
+            """)
+    List<Quote> findCurrentDashboardQuotes(@Param("status") QuoteStatus status, @Param("now") Instant now, Pageable pageable);
+
+    @EntityGraph(attributePaths = "order")
+    List<Quote> findByStatusInAndUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
+            Collection<QuoteStatus> statuses, Instant from, Instant to, Pageable pageable);
 }

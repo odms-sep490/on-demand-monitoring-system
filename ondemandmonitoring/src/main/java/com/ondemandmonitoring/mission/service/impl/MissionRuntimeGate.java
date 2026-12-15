@@ -13,6 +13,7 @@ public final class MissionRuntimeGate {
     }
     public static boolean isStructurallyFinalized(Mission mission) {
         return mission.getOrder() != null
+                && mission.getOrder().getExecutionPlan() != null
                 && mission.getOrder().getExecutionPlan().getStatus()
                     == com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED
                 && mission.getOrder().getExecutionPlan().getRevision() > 0;

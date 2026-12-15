@@ -11,10 +11,12 @@ mkdir -p "$DRONE_WORKDIR"
 cd "$DRONE_WORKDIR" || exit 1
 cp "$REPO_CONTROLLER/flight_controller.py" flight_controller.py
 cp "$REPO_CONTROLLER/flight_smoothing.py" flight_smoothing.py
+cp "$REPO_CONTROLLER/camera_gimbal.py" camera_gimbal.py
 cp "$REPO_CONTROLLER/devicecheck_media_probe.py" devicecheck_media_probe.py
 cp "$REPO_CONTROLLER/media_uploader.py" media_uploader.py
 cp "$REPO_CONTROLLER/media_review.py" media_review.py
 cp "$REPO_CONTROLLER/fresh_frame_capture.py" fresh_frame_capture.py
+cp "$REPO_CONTROLLER/simulation_capture.py" simulation_capture.py
 cp "$REPO_CONTROLLER/battery_simulator.py" battery_simulator.py
 cp "$REPO_CONTROLLER/geofence_monitor.py" geofence_monitor.py
 cp "$REPO_CONTROLLER/thermal_camera_gateway.py" thermal_camera_gateway.py
@@ -23,6 +25,7 @@ cp "$REPO_CONTROLLER/video/__init__.py" video/__init__.py
 cp "$REPO_CONTROLLER/video/video_recorder.py" video/video_recorder.py
 
 requested_sim_world="${SIM_WORLD:-}"
+use_compact_profile="${ODMS_COMPACT_DEMO_PROFILE:-0}"
 if [ -f "$ENV_FILE" ]; then
     set -a
     # Strip Windows BOM/CRLF endings while keeping the source .env unchanged.
@@ -32,6 +35,9 @@ fi
 if [ -n "$requested_sim_world" ]; then
     SIM_WORLD="$requested_sim_world"
     export SIM_WORLD
+fi
+if [ "$use_compact_profile" = "1" ]; then
+    source "$PROJECT_PATH/scripts/wsl-compact-demo-profile.sh" || exit 1
 fi
 if [ "$SIM_WORLD" = "light" ]; then
     export GAZEBO_CAMERA_TOPIC="/world/default/model/x500_0/link/camera_link/sensor/camera_down/image"

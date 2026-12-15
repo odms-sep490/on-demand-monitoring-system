@@ -10,8 +10,8 @@ public record OrderDraftValidationResponse(boolean readyForReview, OrderCreateRe
         if(field.startsWith("service") || field.equals("flightPurpose"))return 1;
         if(field.equals("coverageArea") || field.equals("latitude") || field.equals("longitude") || field.equals("address"))return 2;
         if(field.startsWith("checklist"))return 3;
-        if(field.startsWith("siteContact") || field.startsWith("permit") || field.startsWith("monitoring") || field.equals("accessNotes") || field.equals("altitudeM") || field.equals("estimatedLengthM"))return 4;
-        if(field.startsWith("preferred") || field.startsWith("recurrence") || field.equals("resultDeadline"))return 5;
+        if(field.startsWith("siteContact") || field.startsWith("permit") || field.startsWith("monitoring") || field.equals("accessNotes") || field.equals("altitudeM"))return 4;
+        if(field.startsWith("preferred"))return 5;
         return 6;
     }
 }

@@ -6,7 +6,7 @@ import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.mapper.ChecklistEvidenceMapper;
 import com.ondemandmonitoring.mission.repository.*;
@@ -25,7 +25,7 @@ class ChecklistEvidencePosterTest {
         var links = mock(MissionChecklistEvidenceRepository.class);
         var media = mock(MediaAssetRepository.class);
         var auth = mock(IMissionAuthorizationService.class);
-        var derivatives = mock(MediaDerivativeService.class);
+        var derivatives = mock(MediaDerivativeServiceImpl.class);
         var mission = new Mission(); mission.setId("m");
         var asset = new MediaAsset(); asset.setId("video"); asset.setType("VIDEO");
         asset.setValidatedAt(Instant.now()); asset.setMediaStatus(MediaStatus.AVAILABLE);

@@ -23,11 +23,12 @@ class ImageQualityServiceTest {
     final IMissionAuthorizationService authorization=mock(IMissionAuthorizationService.class);
     final IResultRetentionAccessService retention=mock(IResultRetentionAccessService.class);
     final AuthenticatedUserResolver user=mock(AuthenticatedUserResolver.class,RETURNS_DEEP_STUBS);
-    final ImageQualityService service=new ImageQualityService(db,mock(TransactionTemplate.class),media,customer,
+    final TransactionTemplate tx=mock(TransactionTemplate.class);
+    final ImageQualityService service=new ImageQualityService(db,tx,media,customer,
             mock(IMediaObjectStorage.class),retention,authorization,user,new ObjectMapper());
     MediaAsset asset() {
         MediaAsset asset=mock(MediaAsset.class);
-        when(asset.getMissionId()).thenReturn("mission"); when(asset.getType()).thenReturn("IMAGE");
+        when(asset.getId()).thenReturn("media"); when(asset.getMissionId()).thenReturn("mission"); when(asset.getType()).thenReturn("IMAGE");
         when(asset.getStorageStatus()).thenReturn(MediaStorageStatus.AVAILABLE);
         when(asset.getMediaStatus()).thenReturn(MediaStatus.AVAILABLE);
         when(asset.getValidatedAt()).thenReturn(Instant.now()); when(asset.getFileSize()).thenReturn(1024L);
@@ -110,4 +111,30 @@ class ImageQualityServiceTest {
         assertThrows(ResponseStatusException.class,()->service.request("media",UUID.randomUUID(),"PANORAMA",false));
         verify(db,never()).update(anyString(),any(Object[].class));
     }
+    @Test void suggestionReusesProcessingJobWithSelectionPermissionAndDoesNotRequireLegacyReviewStage() {
+        configured(); asset();
+        when(authorization.canViewMissionMedia("mission")).thenReturn(true);
+        when(authorization.canSelectCustomerEvidence("mission")).thenReturn(true);
+        when(tx.execute(any())).thenAnswer(call -> ((org.springframework.transaction.support.TransactionCallback<?>) call.getArgument(0))
+                .doInTransaction(mock(org.springframework.transaction.TransactionStatus.class)));
+        when(db.queryForList(contains("select status from image_quality_check"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("status", "PROCESSING")));
+        assertEquals("PROCESSING", service.ensureSuggestionCheck("mission", "media").get("status"));
+        verify(db, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test void suggestionDoesNotQueueAnotherCheckWhenWorkerCompletesBeforeLockAcquisition() {
+        configured(); asset();
+        when(authorization.canViewMissionMedia("mission")).thenReturn(true);
+        when(authorization.canSelectCustomerEvidence("mission")).thenReturn(true);
+        when(tx.execute(any())).thenAnswer(call -> ((org.springframework.transaction.support.TransactionCallback<?>) call.getArgument(0))
+                .doInTransaction(mock(org.springframework.transaction.TransactionStatus.class)));
+        var signals = mock(DeliveryImageQualityReader.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "suggestionSignals", signals);
+        when(signals.read(eq("mission"), anyList())).thenReturn(Map.of("media",
+                new DeliveryImageQualityReader.Signal("check", null, "PASS", 1L)));
+        assertEquals("COMPLETED", service.ensureSuggestionCheck("mission", "media").get("status"));
+        verify(db, never()).update(anyString(), any(Object[].class));
+    }
+
 }

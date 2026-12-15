@@ -23,7 +23,7 @@ class ManagerMediaApprovalServiceTest {
     private final ManagerMediaApprovalServiceImpl service =
             new ManagerMediaApprovalServiceImpl(media,
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 mapper,
                 mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class));
 

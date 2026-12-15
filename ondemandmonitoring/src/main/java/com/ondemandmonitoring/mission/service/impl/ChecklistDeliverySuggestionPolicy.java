@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class ChecklistDeliverySuggestionPolicy {
-    private static final String POLICY_VERSION = "image-delivery-suggestion-v1";
+    private static final String POLICY_VERSION = "image-delivery-suggestion-v2";
     private final DeliveryImageQualityReader quality;
 
     public ChecklistDeliverySuggestionResponse suggest(MissionChecklistExecution execution,
@@ -56,6 +56,20 @@ public class ChecklistDeliverySuggestionPolicy {
                 if (hash != null) suggestedHashes.add(hash);
                 candidates.add(new Candidate(evidenceId, Recommendation.SUGGESTED, List.of(passReason), checkId));
             }
+        }
+        // Perceptual similarity is a diversity preference, not a delivery veto.
+        // Fill a shortfall only from quality-approved, distinct content; exact
+        // duplicates and human-vetoed/unreviewed images remain excluded.
+        for (int index = 0; index < ranked.size() && suggestedIds.size() < requiredImageCount; index++) {
+            RankedImage image = ranked.get(index);
+            Candidate candidate = candidates.get(index);
+            if (candidate.recommendation() != Recommendation.RESERVE) continue;
+            String contentKey = ChecklistEvidencePolicy.contentKey(image.link().getMediaAsset());
+            if (!suggestedContent.add(contentKey)) continue;
+            suggestedIds.add(candidate.evidenceId());
+            String passReason = image.rank() == 0 ? "HUMAN_QUALITY_PASS" : "TECHNICAL_CHECKS_PASS";
+            candidates.set(index, new Candidate(candidate.evidenceId(), Recommendation.SUGGESTED,
+                    List.of(passReason, "SIMILAR_IMAGE_TO_MEET_MINIMUM"), candidate.qualityCheckId()));
         }
         var warnings = suggestedIds.size() < requiredImageCount
                 ? List.of("INSUFFICIENT_RECOMMENDABLE_IMAGES") : List.<String>of();

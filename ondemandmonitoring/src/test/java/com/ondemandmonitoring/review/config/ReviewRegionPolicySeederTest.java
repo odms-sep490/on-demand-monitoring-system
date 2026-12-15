@@ -41,7 +41,7 @@ class ReviewRegionPolicySeederTest {
     }
 
     @Test
-    void updatesTheExistingSeedRecordInsteadOfCreatingADuplicate() {
+    void preservesTheExistingRegionWithoutOverwritingAdminChanges() {
         ReviewRegionPolicyRepository policies = mock(ReviewRegionPolicyRepository.class);
         ReviewRegionPolicy existing = new ReviewRegionPolicy();
         when(policies.findByCode(ReviewRegionPolicySeeder.HCMC_POLICY_CODE))
@@ -50,7 +50,7 @@ class ReviewRegionPolicySeederTest {
 
         seeder.run();
 
-        verify(policies).save(existing);
+        verify(policies, org.mockito.Mockito.never()).save(any());
         verify(policies).findByCode(ReviewRegionPolicySeeder.HCMC_POLICY_CODE);
     }
 }

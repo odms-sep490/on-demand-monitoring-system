@@ -18,6 +18,11 @@ public record ChecklistDeliverySuggestionResponse(
                 suggestedImageCount, suggestedImageEvidenceIds, warnings, candidates, available);
     }
 
+    public ChecklistDeliverySuggestionResponse withWarnings(List<String> nextWarnings) {
+        return new ChecklistDeliverySuggestionResponse(executionVersion, policyVersion, requiredImageCount,
+                suggestedImageCount, suggestedImageEvidenceIds, List.copyOf(nextWarnings), candidates, contentAssessmentAvailable);
+    }
+
     public record Candidate(String evidenceId, Recommendation recommendation, List<String> reasonCodes,
             String qualityCheckId) {}
 

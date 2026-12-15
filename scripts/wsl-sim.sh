@@ -35,6 +35,7 @@ SIM_WORLD="${1:-${SIM_WORLD:-compact}}"
 requested_home_lat="${PX4_HOME_LAT:-}"
 requested_home_lon="${PX4_HOME_LON:-}"
 requested_home_alt="${PX4_HOME_ALT:-}"
+use_compact_profile="${ODMS_COMPACT_DEMO_PROFILE:-0}"
 if [ "$SIM_WORLD" != "light" ]; then
     FOREST3D_PATH="$(resolve_forest3d_path)"
 fi
@@ -55,6 +56,9 @@ if [ -f "$ENV_FILE" ]; then
 fi
 
 SIM_WORLD="${1:-${SIM_WORLD:-compact}}"
+if [ "$use_compact_profile" = "1" ]; then
+    source "$PROJECT_PATH/scripts/wsl-compact-demo-profile.sh"
+fi
 if [ -n "$requested_home_lat" ] && [ -n "$requested_home_lon" ]; then
     export PX4_HOME_LAT="$requested_home_lat"
     export PX4_HOME_LON="$requested_home_lon"
@@ -105,6 +109,9 @@ if [ "$SIM_WORLD" = "compact" ] && [ "${FAST_DEMO_MODE:-0}" = "1" ]; then
     fast_demo_world="$FOREST3D_PATH/worlds/forest_monitoring_compact_fast_demo.sdf"
     if [ -f "$fast_demo_world" ]; then
         FOREST3D_WORLD_FILE="$fast_demo_world"
+    elif [ "$use_compact_profile" = "1" ]; then
+        echo "[SIM] Missing compact demo world: $fast_demo_world" >&2
+        exit 1
     fi
 fi
 

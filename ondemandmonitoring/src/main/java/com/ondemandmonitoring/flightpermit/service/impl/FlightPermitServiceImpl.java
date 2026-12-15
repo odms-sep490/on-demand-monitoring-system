@@ -213,6 +213,18 @@ public class FlightPermitServiceImpl implements IFlightPermitService {
         // Approval is exclusively an explicit Manager action for each Mission.
     }
 
+    @Override
+    @Transactional
+    public void invalidateForScheduleChange(Mission mission) {
+        FlightPermit permit = mission.getFlightPermit();
+        if (permit == null || permit.getStatus() != FlightPermitStatus.APPROVED) return;
+        permit.setStatus(FlightPermitStatus.PENDING);
+        permit.setReplacementRequired(true);
+        flightPermitRepository.save(permit);
+        persistedPreDeviceCheckService.refreshFlightPermitCheck(mission.getId());
+        synchronizeOrderLegalReview(mission);
+    }
+
     private List<MissionStaffAssignment> currentCrew(String missionId) {
         return missionStaffAssignmentRepository.findAllByMissionIdAndIsCurrentTrue(missionId).stream()
             .filter(a -> a.getReleasedAt() == null).toList();

@@ -19,5 +19,13 @@ public interface ResultReviewRoundRepository extends JpaRepository<ResultReviewR
             String orderId, String missionId, org.springframework.data.domain.Pageable pageable);
     org.springframework.data.domain.Page<ResultReviewRound> findByOrderIdOrderByRoundNumberDesc(
             String orderId, org.springframework.data.domain.Pageable pageable);
+    @Query("""
+            select r from ResultReviewRound r join fetch r.order o
+            where o.customer.id = :customerId and r.status = :status
+            order by r.publishedAt desc
+            """)
+    List<ResultReviewRound> findCustomerRounds(@Param("customerId") String customerId,
+            @Param("status") com.ondemandmonitoring.delivery.enums.ResultReviewRoundStatus status,
+            org.springframework.data.domain.Pageable pageable);
 
 }

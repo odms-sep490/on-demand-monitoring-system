@@ -33,7 +33,8 @@ class MissionChecklistAssignmentServiceTest {
         mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING);
         item=new OrderChecklistItem(); item.setId("i"); item.setOrder(order); item.setContent("Snapshot");
         when(missions.findById("m")).thenReturn(Optional.of(mission));
-        when(orders.findById("o")).thenReturn(Optional.of(order)); when(items.findById("i")).thenReturn(Optional.of(item));
+        when(missions.findOrderIdByMissionId("m")).thenReturn(Optional.of("o"));
+        when(orders.findByIdForUpdate("o")).thenReturn(Optional.of(order)); when(items.findById("i")).thenReturn(Optional.of(item));
         when(actor.getCurrentUserId()).thenReturn("manager");
     }
     ChecklistAssignmentSelectionRequest request(String... ids) {
@@ -42,7 +43,7 @@ class MissionChecklistAssignmentServiceTest {
     void error(ErrorCode code,Runnable action) { assertEquals(code,assertThrows(ApiException.class,action::run).getErrorCode()); verify(assignments,never()).saveAllAndFlush(any()); }
     @Test void loadsOrderAndMissionAndIncrementsPublicRevisionWithoutExecutions() {
         var result=service.replace("m",request("i")); var sequence=inOrder(orders,missions);
-        sequence.verify(missions).findById("m"); sequence.verify(orders).findById("o"); sequence.verify(missions).findById("m");
+        sequence.verify(missions).findOrderIdByMissionId("m"); sequence.verify(orders).findByIdForUpdate("o"); sequence.verify(missions).findById("m");
         assertEquals(3,result.revision()); verify(executions,never()).saveAllAndFlush(any());
         verify(assignments).saveAllAndFlush(argThat(rows->rows.iterator().hasNext() && rows.iterator().next().getDisplayOrder()==0));
     }

@@ -25,7 +25,7 @@ class CustomerMissionReportPostgresTest extends OrderAggregateCompletionPostgres
     @Autowired ICustomerMissionReportQueryService customerReports;
 
     @Test void publishedReadPreservesSnapshotSplitAndDatabaseState() {
-        fixture(5); choose(first,0,2,4); choose(second,1,3,4); finalizePlan();
+        fixture(6); choose(first,0,2,4); choose(second,1,3,5); finalizePlan();
         jdbc.update("update missions set status='COMPLETED',completed_at=now() where order_id=?",orderId);
         jdbc.update("update mission_checklist_executions set execution_status='UNABLE_TO_VERIFY',unable_to_verify_reason='Cloud cover',started_at=now(),completed_at=now() where order_id=?",orderId);
         result(first,MissionResultApprovalStatus.APPROVED); String otherResult=result(second,MissionResultApprovalStatus.DRAFT);
@@ -52,10 +52,13 @@ class CustomerMissionReportPostgresTest extends OrderAggregateCompletionPostgres
         var gallery=new com.ondemandmonitoring.media.service.impl.CustomerMediaServiceImpl(access,
                 mediaRepository,
                 org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.IMediaObjectStorage.class),
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 Mappers.getMapper(com.ondemandmonitoring.media.mapper.MediaWorkflowMapper.class),
                 org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.IResultRetentionAccessService.class));
         assertFalse(customerReports.report(orderId,second).reportAvailable());
+        var delivery = org.mockito.Mockito.mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(gallery, "deliveryWorkflow", delivery);
+        when(delivery.publishedMediaAssetIds(List.of(second))).thenReturn(java.util.Set.of(available));
         transaction.executeWithoutResult(tx -> {
             var media=gallery.listAvailablePage(second,0,12);
             assertEquals(List.of(available),media.getItems().stream().map(m -> m.getMediaId()).toList());
@@ -64,7 +67,7 @@ class CustomerMissionReportPostgresTest extends OrderAggregateCompletionPostgres
         });
         // Publication depends only on actual approval, never Order aggregate completion.
         jdbc.update("update mission_results set approval_status='APPROVED' where id=?",otherResult);
-        assertEquals(List.of("Requirement 1","Requirement 3","Requirement 4"),customerReports.report(orderId,second).checklistItems().stream().map(i -> i.content()).toList());
+        assertEquals(List.of("Requirement 1","Requirement 3","Requirement 5"),customerReports.report(orderId,second).checklistItems().stream().map(i -> i.content()).toList());
         assertEquals(before,jdbc.queryForList("select * from orders where id=?",orderId));
     }
     @Configuration @Import(OrderAggregateCompletionPostgresTest.Beans.class)

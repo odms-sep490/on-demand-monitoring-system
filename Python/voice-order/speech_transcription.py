@@ -116,7 +116,7 @@ def transcribe(data: bytes, content_type: str, context_hint: dict | None = None)
             output=Path(folder)/'transcript.json'
             # Release the local chat model's VRAM before loading speech weights.
             # This does not delete its downloaded files or conversation history.
-            for model in {os.getenv('ORDER_AGENT_MODEL','qwen2.5:3b'),os.getenv('DESCRIPTION_LLM_MODEL','qwen3:1.7b')}:
+            for model in {os.getenv('ORDER_AGENT_MODEL','qwen2.5:3b')}:
                 try:
                     payload=json.dumps({'model':model,'keep_alive':0,'stream':False}).encode()
                     request=urllib.request.Request('http://localhost:11434/api/generate',payload,{'Content-Type':'application/json'})

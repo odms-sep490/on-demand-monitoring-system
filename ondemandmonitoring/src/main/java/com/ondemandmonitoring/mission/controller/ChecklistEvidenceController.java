@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 public class ChecklistEvidenceController {
     private final IChecklistEvidenceService service;
     private final ChecklistImageContentAssessmentService contentAssessment;
+    private final com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService deliverySuggestion;
     @GetMapping("/checklist-evidence/candidates")
     public ApiResponse<List<ChecklistEvidenceCandidate>> candidates(@PathVariable String missionId,
             @RequestParam(defaultValue="0") @Min(0) int page, @RequestParam(defaultValue="50") @Min(1) @Max(100) int size) {
@@ -48,7 +49,14 @@ public class ChecklistEvidenceController {
     @GetMapping("/checklist-executions/{executionId}/delivery-suggestion")
     public ApiResponse<ChecklistDeliverySuggestionResponse> getDeliverySuggestion(@PathVariable String missionId,
             @PathVariable String executionId) {
-        var suggestion = service.getDeliverySuggestion(missionId, executionId);
+        return suggestionResponse(deliverySuggestion.suggest(missionId, executionId, false));
+    }
+    @PostMapping("/checklist-executions/{executionId}/delivery-suggestion")
+    public ApiResponse<ChecklistDeliverySuggestionResponse> startDeliverySuggestion(@PathVariable String missionId,
+            @PathVariable String executionId) {
+        return suggestionResponse(deliverySuggestion.suggest(missionId, executionId, true));
+    }
+    private ApiResponse<ChecklistDeliverySuggestionResponse> suggestionResponse(ChecklistDeliverySuggestionResponse suggestion) {
         if (suggestion.contentAssessmentAvailable() && !contentAssessment.available())
             suggestion = suggestion.withContentAssessmentAvailable(false);
         return ApiResponse.ok(suggestion);

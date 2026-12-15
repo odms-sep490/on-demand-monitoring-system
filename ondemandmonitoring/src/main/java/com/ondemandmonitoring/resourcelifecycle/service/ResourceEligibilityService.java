@@ -104,7 +104,6 @@ public class ResourceEligibilityService {
         facts.put("dailyEstimatedSeconds", workload.dailyEstimatedSeconds());
         facts.put("weeklyActualSeconds", workload.weeklyActualSeconds());
         facts.put("weeklyEstimatedSeconds", workload.weeklyEstimatedSeconds());
-        facts.put("restSecondsBeforeNextMission", workload.restSecondsBeforeNextMission());
         facts.put("maxUtilizationPercent", workload.maxUtilizationPercent());
 
         return new EligibilityResponse(

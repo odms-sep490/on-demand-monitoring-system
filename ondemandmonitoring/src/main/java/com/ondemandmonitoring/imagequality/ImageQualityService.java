@@ -27,6 +27,8 @@ public class ImageQualityService {
     private org.springframework.beans.factory.ObjectProvider<com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents> workspaceEvents;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<ImageQualityRealtime> qualityRealtime;
+    @org.springframework.beans.factory.annotation.Autowired
+    private DeliveryImageQualityReader suggestionSignals;
     static final Set<String> PROFILES = Set.of("PANORAMA","DETAIL","INFRASTRUCTURE","MAPPING","CHANGE_COMPARISON");
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
@@ -85,7 +87,11 @@ public class ImageQualityService {
         if (key == null || profile == null || !PROFILES.contains(profile)) throw fail(HttpStatus.BAD_REQUEST,"INVALID_QUALITY_REQUEST");
         MediaAsset asset = authorize(mediaId,customerRequest);
         if (!customerRequest) requireReviewer(asset.getMissionId());
+        return enqueue(asset, key, profile, customerRequest);
+    }
+    private Map<String,Object> enqueue(MediaAsset asset, UUID key, String profile, boolean customerRequest) {
         String actor = actor();
+        String mediaId = asset.getId();
         return tx.execute(status -> {
             db.query("select pg_advisory_xact_lock(hashtext(?))", rs -> null, actor);
             var existing = db.queryForList("select id,profile from image_quality_check where requested_by=? and request_key=? and media_id=?",actor,key,mediaId);
@@ -104,6 +110,44 @@ public class ImageQualityService {
             return read(id);
         });
     }
+    /** Reuse an in-flight internal check across inspectors and repeated suggestion clicks. */
+    public Map<String,Object> ensureSuggestionCheck(String missionId, String mediaId) {
+        available();
+        MediaAsset asset = authorize(mediaId, false);
+        if (!missionId.equals(asset.getMissionId())) throw fail(HttpStatus.NOT_FOUND, "MEDIA_NOT_FOUND");
+        // Checklist selection also supports a confirmed result before publication. The removed
+        // standalone quality-review permission intentionally has a narrower lifecycle.
+        if (!authorization.canSelectCustomerEvidence(missionId))
+            throw fail(HttpStatus.FORBIDDEN, "QUALITY_REVIEW_FORBIDDEN");
+        return tx.execute(status -> {
+            db.query("select pg_advisory_xact_lock(hashtext(?))", rs -> null, "suggestion-quality:" + mediaId);
+            // A worker can finish between the caller's first read and this lock.
+            var signal = suggestionSignals == null ? null
+                    : suggestionSignals.read(missionId, List.of(asset)).get(mediaId);
+            if (signal != null && (signal.humanDecision() != null || signal.technicalDecision() != null))
+                return Map.of("status", "COMPLETED");
+            var pending = db.queryForList("""
+                    select status from image_quality_check
+                     where media_id=? and mission_id=? and not customer_request and profile='PANORAMA'
+                       and profile_version='1-provisional' and created_at>=?
+                       and status in ('PENDING','PROCESSING') order by created_at desc limit 1
+                    """, mediaId, missionId, java.sql.Timestamp.from(asset.getValidatedAt()));
+            return pending.isEmpty() ? enqueue(asset, UUID.randomUUID(), "PANORAMA", false) : pending.getFirst();
+        });
+    }
+
+    /** Progress is read-only; failed jobs restart only on an explicit suggestion request. */
+    public String suggestionStatus(String missionId, MediaAsset asset) {
+        available();
+        var rows = db.queryForList("""
+                select status from image_quality_check
+                 where media_id=? and mission_id=? and not customer_request and profile='PANORAMA'
+                   and profile_version='1-provisional' and created_at>=?
+                 order by created_at desc, id desc limit 1
+                """, asset.getId(), missionId, java.sql.Timestamp.from(asset.getValidatedAt()));
+        return rows.isEmpty() ? "MISSING" : (String) rows.getFirst().get("status");
+    }
+
     public List<Map<String,Object>> history(String mediaId, boolean customerRequest) {
         available(); authorize(mediaId,customerRequest);
         var rows = db.queryForList("select "+FIELDS+" from image_quality_check where media_id=?"+

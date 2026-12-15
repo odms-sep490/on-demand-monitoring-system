@@ -25,7 +25,7 @@ import com.ondemandmonitoring.finance.service.impl.MissionPaymentMilestoneServic
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.media.service.IResultRetentionAccessService;
 import com.ondemandmonitoring.mission.domain.MissionChecklistEvidence;
 import com.ondemandmonitoring.mission.repository.MissionChecklistEvidenceRepository;
@@ -72,7 +72,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     private final InvoiceRepository invoices;
     private final MissionPaymentMilestoneService paymentMilestones;
     private final MediaAssetRepository media;
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
     private final IResultRetentionAccessService retentionAccess;
     private final AuthenticatedUserResolver currentUser;
     private final com.ondemandmonitoring.order.service.IOrderExecutionCompletionPolicy completionPolicy;

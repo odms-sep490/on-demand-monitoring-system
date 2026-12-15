@@ -88,6 +88,7 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, String> 
                         String missionId, MediaStatus status, Pageable pageable);
 
         @EntityGraph(attributePaths = {"captureMetadata", "derivative", "deviceAssignment"})
+        @Query("select m from MediaAsset m where m.mission.id = :missionId and m.id in :ids and m.mediaStatus = :status")
         Page<MediaAsset> findByMissionIdAndIdInAndMediaStatus(
                         String missionId, java.util.Collection<String> ids, MediaStatus status, Pageable pageable);
 

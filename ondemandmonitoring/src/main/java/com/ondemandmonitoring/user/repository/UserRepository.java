@@ -24,6 +24,21 @@ public interface UserRepository extends JpaRepository<User, String>, JpaSpecific
 
     boolean existsByEmailIgnoreCase(String email);
 
+    interface AccountCount {
+        RoleCode getRoleCode();
+        boolean getActive();
+        long getAccountCount();
+    }
+
+    @Query("""
+            select u.role.code as roleCode, u.isActive as active, count(u) as accountCount
+            from User u group by u.role.code, u.isActive
+            """)
+    List<AccountCount> countAccountsByRoleAndStatus();
+
+    @EntityGraph(attributePaths = "role")
+    List<User> findTop5ByOrderByCreatedAtDescIdDesc();
+
     @EntityGraph(attributePaths = "role")
     List<User> findAllByRole_CodeAndIsActiveTrueOrderByFullNameAsc(RoleCode roleCode);
 

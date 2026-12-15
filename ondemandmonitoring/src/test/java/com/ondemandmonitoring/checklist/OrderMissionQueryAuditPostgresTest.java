@@ -70,30 +70,34 @@ class OrderMissionQueryAuditPostgresTest {
     void data(int missionCount, int itemCount) {
         fixture.fixture(itemCount); ids.add(fixture.first); ids.add(fixture.second);
         while (ids.size() < missionCount) ids.add(fixture.create());
-        int perMission = itemCount == 5 ? 2 : 4;
+        int perMission = itemCount / missionCount;
         for (int i = 0; i < ids.size(); i++) {
             int[] selected = new int[perMission];
-            for (int j = 0; j < perMission; j++) selected[j] = (i * perMission + j) % itemCount;
+            for (int j = 0; j < perMission; j++) selected[j] = i * perMission + j;
             fixture.choose(ids.get(i), selected);
         }
         fixture.finalizePlan();
         for (String id : ids) {
-            String mediaId = fixture.asset(id);
+            String initialMedia = fixture.asset(id);
             var resources = new HashMap<String, Boolean>();
-            resources.put(fixture.jdbc.queryForObject("select device_id from mission_device_assignments where mission_id=? and is_current", String.class, id), false);
+            resources.put(fixture.jdbc.queryForObject("select device_id from mission_device_assignments where mission_id=? and is_current and device_role='MAIN'", String.class, id), false);
             devices.put(id, resources.keySet().iterator().next());
+            var mediaIds = java.util.stream.IntStream.range(0, perMission)
+                    .mapToObj(i -> i == 0 ? initialMedia : fixture.asset(id, devices.get(id))).toList().iterator();
             fixture.transaction.executeWithoutResult(tx -> {
                 var m = fixture.missions.findById(id).orElseThrow();
                 m.setStatus(MissionStatus.COMPLETED); m.setCompletedAt(Instant.now());
                 var plan = new MissionPlan(); plan.setMission(m);
                 plan.setPlanningAlgorithm(PlanningAlgorithm.DIRECT); plan.setFeasibilityStatus(FeasibilityStatus.FEASIBLE);
                 repository(fixture.entityManagerFactory, MissionPlanRepository.class).saveAndFlush(plan);
-                var media = repository(fixture.entityManagerFactory, MediaAssetRepository.class).findById(mediaId).orElseThrow();
-                media.setMediaStatus(MediaStatus.AVAILABLE);
                 for (var e : fixture.executions.findOrderedByMissionId(id)) {
+                    var media = repository(fixture.entityManagerFactory, MediaAssetRepository.class).findById(mediaIds.next()).orElseThrow();
+                    media.setMediaStatus(MediaStatus.AVAILABLE);
                     e.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);
+                    e.setAssessmentStatus(com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.COMPLIANT);
                     e.setStartedAt(Instant.now()); e.setCompletedAt(Instant.now());
-                    var link = new MissionChecklistEvidence(); link.setMissionId(id);
+                    var link = new MissionChecklistEvidence();
+                    link.setSelectedForCustomer(true); link.setSelectedAt(Instant.now()); link.setSelectedBy(fixture.resolver.getCurrentUserId()); link.setMissionId(id);
                     link.setMissionChecklistExecution(e); link.setMediaAsset(media);
                     link.setAttachedAt(Instant.now()); link.setAttachedBy(fixture.resolver.getCurrentUserId());
                     repository(fixture.entityManagerFactory, MissionChecklistEvidenceRepository.class).saveAndFlush(link);
@@ -123,31 +127,47 @@ class OrderMissionQueryAuditPostgresTest {
                 + " statements=" + stats.getPrepareStatementCount() + " wallMs=" + (System.nanoTime()-start)/1_000_000);
         grouped.forEach((sql, count) -> System.out.println("QUERY_PATTERN " + name + " count=" + count + " " + sql));
         long maximum = switch (name) {
-            case "aggregate" -> 6L * missionCount + 6;
-            case "mission-detail" -> 15;
-            case "customer-list" -> 3;
-            case "customer-report" -> 4;
-            case "manager-workspace" -> 6L * missionCount + 18;
-            case "checklist-response", "final-readiness" -> 7;
+            // Three fixed reads for the saved checklist, flight-area review and flight compliance.
+            case "aggregate" -> 6L * missionCount + 9;
+            // Fixed permit, compliance and area-review records are loaded once per detail page.
+            case "mission-detail" -> 18;
+            // Loading the order also resolves its plan, area review and flight compliance.
+            case "customer-list" -> 6;
+            case "customer-report" -> 8; // The report also loads the mission permit.
+            case "manager-workspace" -> 6L * missionCount + 21; // Same per-mission bound plus order metadata.
+            case "checklist-response", "final-readiness" -> 10;
             case "result-approve-replay" -> 6L * missionCount + 9;
-            // Separate media review and the Order deliverable-quantity guard each add a bulk read,
-            // independent of sibling/item count; preserve the existing linear bound.
-            case "result-approve" -> 6L * missionCount + 19;
+            // Each selected asset now gets a distinct result link.
+            case "result-approve" -> 6L * missionCount + 22 + itemCount / missionCount;
             case "crew-gate" -> 1;
-            case "staff-availability" -> 4;
-            case "device-availability" -> 2;
+            // Both availability lookups resolve the mission permit once.
+            case "staff-availability" -> 5;
+            case "device-availability" -> 3;
             default -> throw new AssertionError(name);
         };
-        if (name.equals("result-approve")) {
-            assertEquals(1, SQL.stream().filter(sql -> sql.contains(".order_deliverables ")).count(),
-                    "Order quantity validation must load deliverables once, not per Mission/item");
+        if (name.equals("manager-workspace")) {
+            assertEquals(0, SQL.stream().filter(sql ->
+                    sql.matches("(?is).*\\bfrom\\s+\\w+\\.(devices|device_models)\\s+.*")).count(),
+                    "Device and model details should be fetched with the assignment");
         }
-        assertTrue(stats.getPrepareStatementCount() <= maximum,
-                name + " exceeded measured statement budget: " + stats.getPrepareStatementCount() + " > " + maximum);
+        if (name.equals("result-approve")) {
+            assertEquals(1, SQL.stream().filter(sql ->
+                    sql.matches("(?is).*\\bfrom\\s+\\w+\\.order_checklist_items\\s+.*")).count(),
+                    "Quantity requirements must come from a single checklist snapshot read");
+            assertEquals(itemCount / missionCount, SQL.stream()
+                    .filter(sql -> sql.startsWith("insert into ") && sql.contains(".mission_result_media ")).count(),
+                    "Each selected asset must be linked exactly once");
+        }
+        long count = stats.getPrepareStatementCount();
+        budgets.add(() -> assertTrue(count <= maximum,
+                name + " exceeded measured statement budget: " + count + " > " + maximum));
     }
+
+    private final java.util.List<org.junit.jupiter.api.function.Executable> budgets = new java.util.ArrayList<>();
 
     @ParameterizedTest @CsvSource({"5,5", "10,20"})
     void representativeColdQueryMeasurements(int missionCount, int itemCount) {
+        budgets.clear();
         data(missionCount, itemCount);
         String first = ids.getFirst();
         measure("aggregate", missionCount, itemCount, () -> assertTrue(fixture.evaluate()));
@@ -156,7 +176,7 @@ class OrderMissionQueryAuditPostgresTest {
             assertEquals(first, response.getId()); assertEquals(devices.get(first), response.getDeviceId());
             assertEquals(operators.get(first), response.getStaffId()); assertEquals(response.getStaffId(), response.getOperatorId());
             assertEquals("Test camera", response.getDeviceName()); assertNotNull(response.getDeviceModelName());
-            assertEquals(4, response.getStaffAssignments().size()); assertNotNull(response.getPlan());
+            assertEquals(MissionStaffRole.values().length, response.getStaffAssignments().size()); assertNotNull(response.getPlan());
             return response;
         }));
         measure("customer-list", missionCount, itemCount, () -> fixture.transaction.execute(tx -> reports.list(fixture.orderId)));
@@ -171,16 +191,19 @@ class OrderMissionQueryAuditPostgresTest {
             fixture.runtime.requireReadyForFinalApproval(fixture.missions.findById(first).orElseThrow()); return null;
         }));
         String result = fixture.resultRepository.findByMissionId(first).orElseThrow().getId();
-        measure("result-approve-replay", missionCount, itemCount, () -> fixture.resultService.approve(result,null));
+        org.mockito.Mockito.when(fixture.auth.canSubmitMissionResult(first)).thenReturn(true);
+        measure("result-approve-replay", missionCount, itemCount, () -> fixture.resultService.upsert(first, new com.ondemandmonitoring.mission.dto.request.MissionResultRequest()));
         fixture.transaction.executeWithoutResult(tx -> fixture.resultRepository.findById(result).orElseThrow()
                 .setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL));
-        measure("result-approve", missionCount, itemCount, () -> fixture.resultService.approve(result,null));
+        fixture.jdbc.update("update missions set status='IN_PROGRESS',actual_end_at=now() where id=?", first);
+        measure("result-approve", missionCount, itemCount, () -> fixture.resultService.upsert(first, new com.ondemandmonitoring.mission.dto.request.MissionResultRequest()));
         measure("crew-gate", missionCount, itemCount, () -> fixture.transaction.execute(tx -> {
-            assertTrue((Boolean) ReflectionTestUtils.invokeMethod(fixture.operational,"isRequiredCrewAccepted",first)); return null;
+            assertTrue((Boolean) ReflectionTestUtils.invokeMethod(fixture.operational, "hasRequiredCrewAssigned", first)); return null;
         }));
         measure("staff-availability", missionCount, itemCount, () -> fixture.availableStaff(first));
         measure("device-availability", missionCount, itemCount, () -> fixture.availableDevices(first));
         if (missionCount == 10) explain(first);
+        assertAll(budgets);
     }
 
     void explain(String id) {
@@ -224,6 +247,8 @@ class OrderMissionQueryAuditPostgresTest {
             }
         });
         var deviceMapper = Mappers.getMapper(com.ondemandmonitoring.device.mapper.DeviceMapper.class);
+        ReflectionTestUtils.setField(deviceMapper, "deviceImageUrlMapper",
+                org.mockito.Mockito.mock(com.ondemandmonitoring.device.mapper.DeviceImageUrlMapper.class));
         var modelMapper = Mappers.getMapper(com.ondemandmonitoring.device.mapper.DeviceModelMapper.class);
         ReflectionTestUtils.setField(modelMapper, "deviceTypeMapper",
                 Mappers.getMapper(com.ondemandmonitoring.device.mapper.DeviceTypeMapper.class));
@@ -243,7 +268,9 @@ class OrderMissionQueryAuditPostgresTest {
         assertTrue(available.size() >= 11);
         assertEquals(expectedIds, available.stream().map(d -> d.getId()).collect(java.util.stream.Collectors.toSet()));
         System.out.println("DEVICE_DTO_AUDIT available=" + available.size() + " statements=" + stats.getPrepareStatementCount());
-        assertEquals(2, stats.getPrepareStatementCount());
+        // One mission, its permit and the available-device projection, independent of fleet size.
+        assertEquals(3, stats.getPrepareStatementCount());
+        assertEquals(1, SQL.stream().filter(sql -> sql.contains(".flight_permits ")).count());
         assertTrue(available.stream().allMatch(d -> d.getDeviceModel() != null));
         assertEquals(available.size(), available.stream().map(d -> d.getId()).distinct().count());
         assertTrue(available.stream().anyMatch(d -> d.getDeviceModel().getDeviceTypes().size() == 2));

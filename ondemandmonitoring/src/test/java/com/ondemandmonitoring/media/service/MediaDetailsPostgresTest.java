@@ -32,7 +32,8 @@ class MediaDetailsPostgresTest {
     @BeforeAll void setup() throws Exception {
         String url=System.getenv("ODMS_MEDIA_REFACTOR_JDBC_URL");
         if (url==null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:(?!5433/)[0-9]+/odms_media_refactor_verification")) throw new IllegalStateException("Disposable database required");
-        var ds=new DriverManagerDataSource(url,"postgres","media_refactor_test_only"); jdbc=new JdbcTemplate(ds);
+        var ds=new DriverManagerDataSource(url,"postgres",
+                System.getenv().getOrDefault("ODMS_MEDIA_REFACTOR_PASSWORD", "media_refactor_test_only")); jdbc=new JdbcTemplate(ds);
         jdbc.execute("CREATE EXTENSION IF NOT EXISTS postgis"); jdbc.execute("CREATE EXTENSION IF NOT EXISTS vector");
         factory=new LocalContainerEntityManagerFactoryBean(); factory.setDataSource(ds);
         factory.setPackagesToScan("com.ondemandmonitoring"); factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
@@ -58,8 +59,7 @@ class MediaDetailsPostgresTest {
         var role=new com.ondemandmonitoring.role.domain.Role(); role.setCode(com.ondemandmonitoring.role.enumeration.RoleCode.values()[0]); role.setName("QA role"); em.persist(role);
         var user=new com.ondemandmonitoring.user.domain.User(); user.setFullName("QA"); user.setEmail("media-qa@example.test"); user.setRole(role); persist(user);
         var service=new com.ondemandmonitoring.service.domain.Service(); service.setName("QA service"); persist(service);
-        var time=new com.ondemandmonitoring.warehouse.domain.PreferredTime(); time.setCode(com.ondemandmonitoring.warehouse.enums.PreferredTimeCode.values()[0]); time.setName("QA"); time.setStartTime(LocalTime.of(8,0)); time.setEndTime(LocalTime.of(9,0)); persist(time);
-        var order=new com.ondemandmonitoring.order.domain.Order(); order.setTitle("QA"); order.setCustomer(user); order.setService(service); order.setPreferredTime(time); order.setDataRetentionDays(7); order.setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.values()[0]); order.setExecutionPlan(null); order.setFlightCompliance(null); order.setFlightAreaReview(null); persist(order);
+        var order=new com.ondemandmonitoring.order.domain.Order(); order.setCustomer(user); order.setService(service); order.setStartTime(java.time.LocalTime.of(8, 0)); order.setEndTime(java.time.LocalTime.of(9, 0)); order.setDataRetentionDays(7); order.setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.values()[0]); order.setExecutionPlan(null); order.setFlightCompliance(null); order.setFlightAreaReview(null); persist(order);
         var mission=new Mission(); mission.setMissionCode("QA-MEDIA"); mission.setOrder(order); mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.PENDING_REVIEW); mission.setScheduledStartAt(Instant.now()); mission.setScheduledEndAt(Instant.now().plusSeconds(3600)); persist(mission); missionId=mission.getId();
         var model=new com.ondemandmonitoring.device.domain.DeviceModel(); model.setCode("QA-MODEL"); model.setModelName("QA"); persist(model);
         var device=new com.ondemandmonitoring.device.domain.Device(); device.setSerialNumber("QA-SERIAL"); device.setName("QA"); device.setDeviceModel(model); device.setStatus(com.ondemandmonitoring.device.enums.DeviceStatus.values()[0]); persist(device);
@@ -75,12 +75,7 @@ class MediaDetailsPostgresTest {
     }
     @Test void currentSchemaVerifierAcceptsMediaDetailContract() throws Exception {
         String verifier = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/seeddata/migrations/verify_current_schema.sql"));
-        int start = verifier.indexOf("    FOR meta IN SELECT * FROM (VALUES\n        ('media_capture_metadata'");
-        // Resource files may retain Windows line endings.
-        if (start < 0) { verifier = verifier.replace("\r\n", "\n"); start = verifier.indexOf("    FOR meta IN SELECT * FROM (VALUES\n        ('media_capture_metadata'"); }
-        int end = verifier.indexOf("    RAISE NOTICE 'Current Order/Mission schema verification PASS'", start);
-        assertThat(start).isNotNegative(); assertThat(end).isGreaterThan(start);
-        jdbc.execute("DO $$ DECLARE meta record; actual text; BEGIN\n" + verifier.substring(start, end) + "END $$;");
+        jdbc.execute(verifier);
     }
     @Test void ownsSharedIdentityAndWritesOnlyNewTables() {
         String id=tx.execute(status -> create(true).getId());
@@ -261,7 +256,7 @@ class MediaDetailsPostgresTest {
                 repositories.getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
         var storage=mock(com.ondemandmonitoring.media.service.IMediaObjectStorage.class);
         var outbox=new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(jdbc,new JpaTransactionManager(emf),new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties());
-        var objectCleanup=new com.ondemandmonitoring.media.service.impl.MediaObjectCleanup(outbox);
+        var objectCleanup=new com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl(outbox);
         var cleanup=new com.ondemandmonitoring.media.service.impl.MediaOrphanCleanupServiceImpl(media,attemptRepository,guard,storage,new JpaTransactionManager(emf),objectCleanup);
         var worker=new com.ondemandmonitoring.media.cleanup.ObjectCleanupWorker(outbox,storage,new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties(),List.of(new com.ondemandmonitoring.media.service.impl.MediaObjectCleanupGuard(jdbc)));
         org.springframework.test.util.ReflectionTestUtils.setField(cleanup,"delaySeconds",0L);

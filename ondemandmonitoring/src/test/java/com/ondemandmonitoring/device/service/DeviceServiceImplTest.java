@@ -207,4 +207,19 @@ class DeviceServiceImplTest {
 
         verify(deviceRepository).delete(entity);
     }
+
+    @Test
+    void delete_deviceWithHistory_returnsConflictInsteadOfServerError() {
+        Device entity = new Device();
+        entity.setId("device-123");
+
+        when(deviceRepository.findById("device-123")).thenReturn(Optional.of(entity));
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException("fk"))
+                .when(deviceRepository).flush();
+
+        assertThatThrownBy(() -> deviceService.delete("device-123"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(error -> assertThat(((ApiException) error).getErrorCode())
+                        .isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.DEVICE_IN_USE));
+    }
 }

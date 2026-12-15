@@ -52,6 +52,8 @@ public enum ReviewCriterionCode {
             "Phạm vi và kết quả khách yêu cầu có khả năng thực hiện bằng hệ thống hiện tại"),
     PURPOSE(ReviewCriterionType.MANUAL, false, "Mục đích sử dụng",
             "Mục đích sử dụng dữ liệu của khách chấp nhận được"),
+    /** Kept only so existing database rows can still be read; it is no longer part of review. */
+    @Deprecated
     RISK_LEVEL(ReviewCriterionType.MANUAL, false, "Mức rủi ro vận hành",
             "Đánh giá mức rủi ro tổng thể sau khi xem khu vực, yêu cầu và nguồn lực"),
     /** Kept only so existing database rows can still be read; it is no longer part of review. */
@@ -69,8 +71,9 @@ public enum ReviewCriterionCode {
     private final String description;
 
     public boolean isActive() {
-        return this != CHECKLIST_REVIEWED && this != FLIGHT_SCALE
+        return type == ReviewCriterionType.MANUAL
                 && this != SENSITIVE_AREA && this != AIRSPACE_PERMIT
-                && this != REQUESTED_SCOPE_FEASIBLE && this != CAPABILITY && this != PRICE_REASONABLE && this != SURVEY_NEEDED;
+                && this != REQUESTED_SCOPE_FEASIBLE && this != CAPABILITY && this != PRICE_REASONABLE && this != SURVEY_NEEDED
+                && this != RISK_LEVEL;
     }
 }

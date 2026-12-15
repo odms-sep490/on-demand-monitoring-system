@@ -41,6 +41,25 @@ class ReservationWindowPolicyTest {
         leave.setStatus(UserScheduleStatus.CANCELLED);
         assertFalse(ReservationWindowPolicy.staffHasConflict(List.of(leave),"m",at(9),at(10)));
     }
+    @Test void reservationKeysAreLockedInOrderBeforeCheckingOverlap() {
+        var locks = mock(ResourceTimeLockRepository.class);
+        var service = new ResourceReservationServiceImpl(mock(org.springframework.jdbc.core.JdbcTemplate.class),
+                locks, mock(UserScheduleRepository.class), mock(AuthenticatedUserResolver.class));
+        var mission = new Mission();
+        mission.setId("m");
+        mission.setScheduledStartAt(at(9));
+        mission.setScheduledEndAt(at(10));
+        var requested = new java.util.LinkedHashMap<String, Boolean>();
+        requested.put("z", false);
+        requested.put("a", false);
+        service.reserveAll(mission, requested);
+        var calls = org.mockito.Mockito.inOrder(locks);
+        calls.verify(locks).lockReservationKey("mission:reservation:a");
+        calls.verify(locks).lockReservationKey("mission:reservation:z");
+        calls.verify(locks).existsActiveOverlap("a", "m", at(9), at(10));
+        calls.verify(locks).existsActiveOverlap("z", "m", at(9), at(10));
+    }
+
     @Test void reservationWritesDoNotAcquireMutexRows() {
         var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
         var locks = mock(ResourceTimeLockRepository.class);

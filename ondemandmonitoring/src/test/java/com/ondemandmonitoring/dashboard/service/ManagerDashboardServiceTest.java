@@ -59,6 +59,8 @@ class ManagerDashboardServiceTest {
                 .thenReturn(new com.ondemandmonitoring.dashboard.dto.ManagerDashboardResponse.PriceAdjustmentSummary(0, 0));
         when(analytics.missionStatuses()).thenReturn(List.of());
         when(analytics.missionTrend(any(), any(), any())).thenReturn(List.of());
+        when(missions.findByStatusInAndUpdatedAtGreaterThanEqualAndUpdatedAtLessThanOrderByUpdatedAtDesc(
+                anyCollection(), any(), any(), any(Pageable.class))).thenReturn(Page.empty());
         when(currentUser.getCurrentUser()).thenReturn(new User());
         when(orders.findAllByOrderByCreatedAtDesc(any(Pageable.class))).thenReturn(Page.empty());
         when(orders.findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByCreatedAtDesc(
@@ -86,8 +88,8 @@ class ManagerDashboardServiceTest {
         when(orders.countByOrderStatus(OrderStatus.PENDING)).thenReturn(12L);
         when(checklistItems.countByPricingStatusAndSourceTypeIn(
                 eq(ChecklistPricingStatus.NEEDS_MANAGER_REVIEW), anyCollection())).thenReturn(5L);
-        when(quotes.countByStatus(com.ondemandmonitoring.finance.enums.QuoteStatus.APPROVED)).thenReturn(7L);
-        when(invoices.countWaitingDeposit(anyCollection())).thenReturn(4L);
+        when(quotes.countCurrentDashboardQuotes(eq(com.ondemandmonitoring.finance.enums.QuoteStatus.APPROVED), any())).thenReturn(7L);
+        when(invoices.countWaitingDeposit(anyCollection(), any())).thenReturn(4L);
         when(missions.countByStatusIn(anyCollection())).thenReturn(8L, 2L);
         when(checklistItems.countByPricingStatus(ChecklistPricingStatus.BLOCKED_BY_POLICY)).thenReturn(1L);
         when(invoices.countDepositPaymentIssues()).thenReturn(1L);
@@ -106,8 +108,8 @@ class ManagerDashboardServiceTest {
                         sourceTypes.size() == 2
                                 && sourceTypes.contains(OrderChecklistSourceType.CUSTOMER_SELECTED)
                                 && sourceTypes.contains(OrderChecklistSourceType.CUSTOMER_CUSTOM)));
-        verify(invoices).countWaitingDeposit(eq(List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID)));
-        verify(payments).countByPaymentTypeAndStatus(PaymentType.DEPOSIT, PaymentStatus.SUCCESS);
+        verify(invoices).countWaitingDeposit(eq(List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID)), any());
+        verify(invoices).countOrdersWithDepositPaid();
     }
 
     @Test
@@ -133,5 +135,86 @@ class ManagerDashboardServiceTest {
     void ninetyDayRangeUsesWeeklyAggregation() {
         service.getDashboard("90D", null, null);
         verify(analytics).missionTrend(any(), any(), eq("week"));
+        verify(analytics).finance(any(), any(), eq("day"));
+    }
+    @Test
+    void pendingOrderAndItsAdditionalPricingAppearAsOneReviewTask() {
+        var order = new com.ondemandmonitoring.order.domain.Order();
+        order.setId("order-1");
+        order.setOrderCode("ORD-1");
+        order.setOrderStatus(OrderStatus.UNDER_REVIEW);
+        var first = new com.ondemandmonitoring.order.domain.OrderChecklistItem();
+        first.setId("item-1");
+        first.setOrder(order);
+        first.setPricingStatus(ChecklistPricingStatus.NEEDS_MANAGER_REVIEW);
+        var second = new com.ondemandmonitoring.order.domain.OrderChecklistItem();
+        second.setId("item-2");
+        second.setOrder(order);
+        second.setPricingStatus(ChecklistPricingStatus.NEEDS_MANAGER_REVIEW);
+        when(checklistItems.findByPricingStatusAndSourceTypeInOrderByCreatedAtAsc(
+                any(), anyCollection(), any(Pageable.class))).thenReturn(List.of(first, second));
+        when(orders.findByOrderStatusInOrderByCreatedAtAsc(anyCollection(), any(Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(order)));
+
+        var dashboard = service.getDashboard();
+
+        assertThat(dashboard.actionItems()).singleElement().satisfies(action -> {
+            assertThat(action.type()).isEqualTo("ORDER_PENDING");
+            assertThat(action.orderId()).isEqualTo("order-1");
+            assertThat(action.title()).contains("giá bổ sung");
+            assertThat(action.actionType()).isEqualTo("VIEW_ORDER");
+        });
+    }
+
+    @Test
+    void approvedOrderPricingRemainsASeparatePricingAction() {
+        var order = new com.ondemandmonitoring.order.domain.Order();
+        order.setId("approved-order");
+        order.setOrderStatus(OrderStatus.APPROVED);
+        var item = new com.ondemandmonitoring.order.domain.OrderChecklistItem();
+        item.setId("item");
+        item.setOrder(order);
+        item.setPricingStatus(ChecklistPricingStatus.NEEDS_MANAGER_REVIEW);
+        when(checklistItems.findByPricingStatusAndSourceTypeInOrderByCreatedAtAsc(
+                any(), anyCollection(), any(Pageable.class))).thenReturn(List.of(item));
+
+        assertThat(service.getDashboard().actionItems()).singleElement().satisfies(action -> {
+            assertThat(action.type()).isEqualTo("ADDITIONAL_CHECKLIST_PRICING");
+            assertThat(action.actionType()).isEqualTo("REVIEW_PRICING");
+        });
+    }
+    @Test
+    void draftMissionsArePlanningTasksInsteadOfMissingResourceIncidents() {
+        service.getDashboard();
+        verify(missions).countMissingResources(org.mockito.ArgumentMatchers.argThat(statuses ->
+                !statuses.contains(com.ondemandmonitoring.mission.enums.MissionStatus.PLANNING)));
+        verify(devices).countCurrentMainMissionsByStatus(
+                com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.IN_PROGRESS);
+    }
+
+    @Test
+    void activeMissionUsesTheUnreleasedMainDeviceOperationStatus() {
+        var order = new com.ondemandmonitoring.order.domain.Order();
+        order.setId("order");
+        var mission = new com.ondemandmonitoring.mission.domain.Mission();
+        mission.setId("mission");
+        mission.setOrder(order);
+        mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS);
+        var drone = new com.ondemandmonitoring.device.domain.Device();
+        drone.setDeviceCode("DRN-001");
+        var stale = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        stale.setMission(mission); stale.setDevice(drone);
+        stale.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
+        stale.setReleasedAt(java.time.Instant.now());
+        stale.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.IN_PROGRESS);
+        var current = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
+        current.setMission(mission); current.setDevice(drone);
+        current.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
+        current.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.COMPLETED);
+        when(missions.findByStatusInOrderByScheduledStartAtAsc(anyCollection(), any(Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(mission)));
+        when(devices.findAllByMissionIdInAndIsCurrentTrue(org.mockito.ArgumentMatchers.anyList())).thenReturn(List.of(stale, current));
+        assertThat(service.getDashboard().activeMissions()).singleElement()
+                .satisfies(item -> assertThat(item.operationStatus()).isEqualTo("COMPLETED"));
     }
 }

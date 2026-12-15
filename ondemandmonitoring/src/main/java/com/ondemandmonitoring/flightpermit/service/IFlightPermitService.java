@@ -9,5 +9,7 @@ public interface IFlightPermitService {
 
     void synchronizeForCrew(Mission mission);
 
+    void invalidateForScheduleChange(Mission mission);
+
     void requireApprovedForExecution(Mission mission);
 }

@@ -62,7 +62,7 @@ class ChecklistCustomerSelectionServiceTest {
                 new ChecklistEvidencePolicy(),
                 org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class),
                 mock(IMediaObjectStorage.class),
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 orders,
                 publishedEvidence,
                 new ChecklistDeliverySuggestionPolicy(quality));
@@ -207,7 +207,7 @@ class ChecklistCustomerSelectionServiceTest {
             when(settings.isEnabled()).thenReturn(true);
             var assessment = new ChecklistImageContentAssessmentService(service, storage, vision, actor,
                     java.time.Clock.systemUTC(), settings);
-            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(service, assessment)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(service, assessment, new com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService(service, mock(com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.class), mock(com.ondemandmonitoring.imagequality.ImageQualityService.class)))).build();
             mvc.perform(post("/api/missions/m/checklist-executions/e/evidence/target/content-assessment")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("""

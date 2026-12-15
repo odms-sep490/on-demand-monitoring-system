@@ -61,7 +61,7 @@ class ObjectCleanupPostgresTest {
         assertTrue(start >= 0);
         db.execute(
                 bootstrap
-                        .substring(start, bootstrap.indexOf("COMMIT;", start))
+                        .substring(start, bootstrap.indexOf(";", bootstrap.indexOf("CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention", start)) + 1)
                         .replace("public.", ""));
         manager = new DataSourceTransactionManager(source);
         tx = new TransactionTemplate(manager);

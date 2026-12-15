@@ -86,8 +86,11 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleApiException(
             ApiException exception
     ) {
+        // Preset JSON so the error still reaches clients that asked for audio
+        // (Accept: application/octet-stream) instead of failing content negotiation.
         return ResponseEntity
                 .status(exception.getStatus())
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .body(ApiResponse.error(
                         exception.getErrorCode().name(),
                         exception.getMessage()

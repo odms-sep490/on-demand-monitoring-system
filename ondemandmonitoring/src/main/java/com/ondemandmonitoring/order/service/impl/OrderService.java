@@ -20,11 +20,7 @@ import com.ondemandmonitoring.order.dto.request.LegalReviewResolutionRequest;
 import com.ondemandmonitoring.order.dto.request.PermitCancellationProposalRequest;
 import com.ondemandmonitoring.order.dto.OrderAuthorizationDocument;
 import com.ondemandmonitoring.order.dto.response.OrderCreateResponse;
-import com.ondemandmonitoring.order.enums.OrderDeliveryMethod;
 import com.ondemandmonitoring.order.enums.OrderPermitStatus;
-import com.ondemandmonitoring.order.enums.OrderRecurrenceType;
-import com.ondemandmonitoring.order.enums.OrderResultFormat;
-import com.ondemandmonitoring.order.enums.OrderWeatherFallback;
 import com.ondemandmonitoring.order.enums.OrderStatus;
 import com.ondemandmonitoring.order.enums.DocumentVerificationStatus;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
@@ -43,8 +39,6 @@ import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.user.domain.User;
 import com.ondemandmonitoring.user.repository.CustomerProfileRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.domain.PreferredTime;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import java.util.ArrayList;
 import java.util.List;
 import java.time.Instant;
@@ -67,13 +61,11 @@ public class OrderService implements IOrderService {
 
 
     private static final DateTimeFormatter ORDER_CODE_DATE_FORMATTER = DateTimeFormatter.BASIC_ISO_DATE;
-    private static final int MINIMUM_FLIGHT_NOTICE_DAYS = 7;
 
     OrderRepository orderRepository;
     ServiceRepository serviceRepository;
     DeliverableTypeRepository deliverableTypeRepository;
     ServiceDeliverableRepository serviceDeliverableRepository;
-    PreferredTimeRepository preferredTimeRepository;
     AuthenticatedUserResolver authenticatedUserResolver;
     CustomerProfileRepository customerProfileRepository;
     OrderMapper orderMapper;
@@ -81,6 +73,11 @@ public class OrderService implements IOrderService {
     OrderReviewRecordInitializer reviewRecords;
     QuoteRepository quoteRepository;
     InvoiceRepository invoiceRepository;
+    com.ondemandmonitoring.order.policy.OrderPolicyService orderPolicies;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    FlightScheduleSettingsService flightScheduleSettings;
 
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
@@ -89,6 +86,25 @@ public class OrderService implements IOrderService {
     @lombok.experimental.NonFinal
     @org.springframework.beans.factory.annotation.Autowired
     com.ondemandmonitoring.mission.service.IMissionService missionService;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.mission.repository.MissionRepository missionRepository;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository serviceRegions;
+
+    private void validateServiceArea(org.locationtech.jts.geom.Point point, org.locationtech.jts.geom.Geometry area) {
+        if (serviceRegions == null) {
+            ServiceAreaPolicy.assertSupported(point, area);
+            return;
+        }
+        ServiceAreaPolicy.assertSupported(point, area,
+                serviceRegions.findAllByActiveTrueOrderByPriorityDescCodeAsc().stream()
+                        .map(com.ondemandmonitoring.review.domain.ReviewRegionPolicy::getServiceArea)
+                        .toList());
+    }
 
     @Override
     @Transactional
@@ -122,8 +138,8 @@ public class OrderService implements IOrderService {
         var authentication = org.springframework.security.core.context.SecurityContextHolder
                 .getContext().getAuthentication();
         boolean manager = authentication != null && authentication.getAuthorities().stream()
-                .anyMatch(authority -> authority.getAuthority().equals("ROLE_MANAGER")
-                        || authority.getAuthority().equals("ROLE_ADMIN"));
+                .anyMatch(authority -> "ROLE_MANAGER".equals(authority.getAuthority())
+                        || "ROLE_ADMIN".equals(authority.getAuthority()));
         String cancellationNote = trimToNull(reason);
         if (manager && cancellationNote == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "A cancellation reason is required");
@@ -304,34 +320,19 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.SERVICE_INACTIVE);
         }
 
-        // 3. Validate & fetch Preferred Time
-        PreferredTime preferredTime = preferredTimeRepository.findById(request.getPreferredTimeId())
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
-                        "Preferred time not found with id: " + request.getPreferredTimeId()));
+        // 3. Validate the requested time window
+        validateTimeWindow(request.getStartTime(), request.getEndTime());
 
         // 4. Validate Date Range
-        LocalDate earliestFlightDate = LocalDate.now().plusDays(MINIMUM_FLIGHT_NOTICE_DAYS);
+        int noticeDays = flightScheduleSettings == null ? 7 : flightScheduleSettings.minimumNoticeDays();
+        LocalDate earliestFlightDate = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(noticeDays);
         if (request.getPreferredDateFrom().isBefore(earliestFlightDate)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "preferredDateFrom must be at least 7 days after the request date");
+                    "preferredDateFrom must be at least " + noticeDays + " days after the request date");
         }
         if (request.getPreferredDateFrom().isAfter(request.getPreferredDateTo())) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "preferredDateFrom must be before or equal to preferredDateTo");
-        }
-
-        // 4b. Validate result deadline and recurrence
-        if (request.getResultDeadline() != null
-                && request.getResultDeadline().isBefore(request.getPreferredDateTo())) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "resultDeadline must not be before preferredDateTo");
-        }
-        OrderRecurrenceType recurrenceType = request.getRecurrenceType() == null
-                ? OrderRecurrenceType.NONE
-                : request.getRecurrenceType();
-        if (recurrenceType != OrderRecurrenceType.NONE && request.getRecurrenceOccurrences() == null) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "recurrenceOccurrences is required when the order repeats");
         }
 
         // 4c. Delivery options and terms
@@ -339,13 +340,14 @@ public class OrderService implements IOrderService {
             throw new OrderFieldValidationException("termsAccepted",
                     "Terms and data-security commitment must be accepted");
         }
+        var acceptance = orderPolicies.accept(request.getPolicyConsent(), customer.getId());
         if (!Boolean.TRUE.equals(request.getMonitoringAuthorizationConfirmed())) {
             throw new OrderFieldValidationException("monitoringAuthorizationConfirmed",
                     "Monitoring authorization must be confirmed");
         }
         List<OrderAuthorizationDocument> authorizationDocuments =
                 validateAuthorizationDocuments(request.getMonitoringAuthorizationDocuments());
-        int retentionDays = request.getDataRetentionDays();
+        int retentionDays = request.getDataRetentionDays() == null ? 30 : request.getDataRetentionDays();
         if (!ALLOWED_RETENTION_DAYS.contains(retentionDays)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "dataRetentionDays must be one of " + ALLOWED_RETENTION_DAYS);
@@ -364,7 +366,7 @@ public class OrderService implements IOrderService {
         if (targetArea == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid coverageArea GeoJSON");
         }
-        ServiceAreaPolicy.assertSupported(location, targetArea);
+        validateServiceArea(location, targetArea);
 
         // 5b. The customer self-checks the official portal and declares the result.
         OrderPermitStatus permitStatus = request.getPermitStatus() == null
@@ -407,10 +409,8 @@ public class OrderService implements IOrderService {
 
         // 7. Map and persist order
         Order order = orderMapper.toEntity(request);
-        order.setTitle("");
         order.setCustomer(customer);
         order.setService(service);
-        order.setPreferredTime(preferredTime);
         order.setPoint(location);
         order.setTargetArea(targetArea);
         order.setOrderStatus(OrderStatus.PENDING);
@@ -432,20 +432,13 @@ public class OrderService implements IOrderService {
             order.getFlightCompliance().setPermitExpiresOn(null);
             order.getFlightCompliance().setPermitDocuments(null);
         }
-        order.setRecurrenceType(recurrenceType);
-        if (recurrenceType == OrderRecurrenceType.NONE) {
-            order.setRecurrenceOccurrences(null);
-        }
-        if (order.getWeatherFallback() == null) {
-            order.setWeatherFallback(OrderWeatherFallback.CONTACT_CUSTOMER);
-        }
         if (order.getFlightPurpose() == null) {
-            order.setFlightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.DEFAULT);
+            order.setFlightPurpose(com.ondemandmonitoring.order.enums.OrderFlightPurpose.DEFAULT.name());
         }
-        order.setResultFormats(distinctOrDefault(request.getResultFormats(), OrderResultFormat.PHOTO));
-        order.setDeliveryMethods(distinctOrDefault(request.getDeliveryMethods(), OrderDeliveryMethod.DOWNLOAD));
+        order.setFlightPurpose(validateFlightPurpose(order.getFlightPurpose()));
         order.setDataRetentionDays(retentionDays);
-        order.setTermsAcceptedAt(java.time.Instant.now());
+        order.setPolicyAcceptance(acceptance);
+        order.setTermsAcceptedAt(acceptance.getAcceptedAt());
         order.setOrderCode(generateUniqueOrderCode());
         order.setReviewBy(null);
         order.setReviewAt(null);
@@ -475,7 +468,7 @@ public class OrderService implements IOrderService {
         }
         // Review readiness includes the existing customer's six-step form gates.
         // Submission's legacy defaults remain available to existing API clients.
-        if(request.getFlightPurpose()==null) errors.put("flightPurpose","Vui lòng chọn mục đích chuyến bay.");
+        if(request.getFlightPurpose()==null || request.getFlightPurpose().isBlank()) errors.put("flightPurpose","Vui lòng chọn mục đích chuyến bay.");
         if(request.getSiteContactName()==null || request.getSiteContactName().isBlank()) errors.put("siteContactName","Vui lòng nhập người liên hệ tại hiện trường.");
         if(request.getSiteContactPhone()==null || request.getSiteContactPhone().isBlank()) errors.put("siteContactPhone","Vui lòng nhập số điện thoại liên hệ.");
         if(request.getAccessNotes()==null || request.getAccessNotes().isBlank()) errors.put("accessNotes","Vui lòng bổ sung điều kiện ra vào.");
@@ -490,14 +483,36 @@ public class OrderService implements IOrderService {
                 String message=exception.getMessage();
                 String code=exception.getErrorCode().name();
                 String field=exception instanceof OrderFieldValidationException fieldError?fieldError.field:
-                    code.startsWith("ORDER_CHECKLIST")?"checklistItems":code.startsWith("SERVICE_")?"serviceId":code.startsWith("DELIVERABLE")?"deliverables":validationField;
-                for(String candidate:List.of("preferredDateFrom","preferredDateTo","resultDeadline","recurrenceOccurrences","permitNumber","permitExpiresOn","permitDocuments"))
+                    code.equals("ORDER_POLICY_CHANGED")?"termsAccepted":code.startsWith("ORDER_CHECKLIST")?"checklistItems":code.startsWith("SERVICE_")?"serviceId":code.startsWith("DELIVERABLE")?"deliverables":validationField;
+                for(String candidate:List.of("preferredDateFrom","preferredDateTo","permitNumber","permitExpiresOn","permitDocuments"))
                     if(message!=null && message.contains(candidate)){field=candidate;break;}
                 errors.put(field, message);
             }
         }
         return new com.ondemandmonitoring.order.dto.response.OrderDraftValidationResponse(errors.isEmpty(),
                 errors.isEmpty() ? request : null, errors);
+    }
+
+    private static void appendCustomerFiles(Order order, String key, List<Map<String, Object>> files) {
+        var deliverable = order.getDeliverables().stream().findFirst().orElseThrow(
+                () -> new ApiException(ErrorCode.INVALID_REQUEST, "Order has no deliverable for attachments"));
+        var requirement = new java.util.LinkedHashMap<String, Object>();
+        if (deliverable.getRequirement() != null) requirement.putAll(deliverable.getRequirement());
+        var attachments = new java.util.ArrayList<Object>();
+        if (requirement.get(key) instanceof List<?> existing) attachments.addAll(existing);
+        for (var attachment : files) {
+            if (!(attachment.get("fileName") instanceof String name) || name.isBlank() || name.length() > 255
+                    || !(attachment.get("contentType") instanceof String type) || !(type.startsWith("image/") || ("areaFiles".equals(key)
+                    && name.matches("(?i).+\\.(kml|geojson|json|pdf|dxf)")))
+                    || !(attachment.get("dataUrl") instanceof String data)
+                    || !(data.startsWith("data:" + type + ";base64,")
+                        || ("areaFiles".equals(key) && data.startsWith("data:application/octet-stream;base64,"))) || data.length() > 7_000_000) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid attachment");
+            }
+            attachments.add(attachment);
+        }
+        requirement.put(key, attachments);
+        deliverable.setRequirement(requirement);
     }
 
     private static List<OrderAuthorizationDocument> validateAuthorizationDocuments(
@@ -511,6 +526,7 @@ public class OrderService implements IOrderService {
             if (document == null || document.documentType() == null
                     || document.documentName() == null || document.documentName().isBlank()
                     || document.documentName().length() > 160
+                    || (document.otherDocumentType() != null && document.otherDocumentType().length() > 120)
                     || document.fileName() == null || document.fileName().isBlank()
                     || document.contentType() == null
                     || !(document.contentType().equals("application/pdf")
@@ -527,7 +543,10 @@ public class OrderService implements IOrderService {
                     document.dataUrl(),
                     document.notes() == null || document.notes().isBlank()
                             ? null : document.notes().trim(),
-                    DocumentVerificationStatus.PENDING, null, null, null);
+                    DocumentVerificationStatus.PENDING, null, null, null,
+                    document.documentType() == com.ondemandmonitoring.order.enums.CustomerAuthorizationDocumentType.OTHER
+                            && document.otherDocumentType() != null && !document.otherDocumentType().isBlank()
+                            ? document.otherDocumentType().strip() : null);
         }).toList();
     }
 
@@ -619,7 +638,7 @@ public class OrderService implements IOrderService {
         }
         order.setDescription((order.getDescription() == null ? "" : order.getDescription().strip())
                 + "\n\nThông tin khách bổ sung: " + request.information().strip());
-        order.setOrderStatus(OrderStatus.PENDING);
+        order.setOrderStatus(OrderStatus.UNDER_REVIEW);
         order.setRejectReason(null);
         order.setRequestedUpdateScope(null);
         order.setReviewAt(null);
@@ -655,9 +674,8 @@ public class OrderService implements IOrderService {
         }
 
         boolean pricingInputsChanged = request.coverageArea() != null
-                || request.altitudeM() != null || request.estimatedLengthM() != null
-                || request.recurrenceType() != null || request.recurrenceOccurrences() != null
-                || request.resultFormats() != null || request.permitStatus() != null;
+                || request.altitudeM() != null
+                || request.permitStatus() != null;
 
         boolean submittingRequestedInformation = order.getOrderStatus() == OrderStatus.NEEDS_INFO;
         boolean submittingLocationCorrection = order.getOrderStatus() == OrderStatus.NEEDS_INFO
@@ -666,18 +684,22 @@ public class OrderService implements IOrderService {
             boolean hasLocation = request.address() != null || request.longitude() != null
                     || request.latitude() != null || request.radiusM() != null
                     || request.coverageArea() != null;
-            boolean hasUnrequestedChanges = request.title() != null || request.description() != null
-                    || request.usagePurpose() != null || request.flightPurpose() != null
-                    || request.altitudeM() != null || request.estimatedLengthM() != null
+            boolean hasUnrequestedChanges = request.description() != null
+                    || request.flightPurpose() != null
+                    || request.altitudeM() != null
                     || request.siteContactName() != null || request.siteContactPhone() != null
                     || request.accessNotes() != null || request.monitoringRelationship() != null
                     || request.monitoringAuthorizationConfirmed() != null || request.permitStatus() != null
                     || request.permitNumber() != null || request.permitExpiresOn() != null
                     || request.preferredDateFrom() != null || request.preferredDateTo() != null
-                    || request.recurrenceType() != null || request.recurrenceOccurrences() != null
-                    || request.weatherFallback() != null || request.resultDeadline() != null
-                    || request.resultFormats() != null || request.deliveryMethods() != null
-                    || request.dataRetentionDays() != null;
+                    || request.startTime() != null || request.endTime() != null
+                    || request.dataRetentionDays() != null
+                    || request.customerAttachments() != null
+                    || request.areaFiles() != null
+                    || request.removedAreaFileNames() != null
+                    || request.removedAuthorizationDocumentIds() != null
+                    || (request.monitoringAuthorizationDocuments() != null
+                        && !request.monitoringAuthorizationDocuments().isEmpty());
             if (!hasLocation || hasUnrequestedChanges) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
                         "Only the requested monitoring location can be updated");
@@ -692,6 +714,26 @@ public class OrderService implements IOrderService {
             }
             order.setDescription(request.description().strip());
         }
+        if (request.customerAttachments() != null && !request.customerAttachments().isEmpty()) {
+            appendCustomerFiles(order, "customerAttachments", request.customerAttachments());
+        }
+        if (request.removedAreaFileNames() != null && !request.removedAreaFileNames().isEmpty()) {
+            for (var deliverable : order.getDeliverables()) {
+                var requirement = deliverable.getRequirement();
+                if (requirement == null || !(requirement.get("areaFiles") instanceof List<?> existing)) continue;
+                var remaining = existing.stream().filter(file -> !(file instanceof Map<?, ?> entry
+                        && entry.get("fileName") instanceof String name
+                        && request.removedAreaFileNames().contains(name))).toList();
+                if (remaining.size() != existing.size()) {
+                    var updated = new java.util.LinkedHashMap<>(requirement);
+                    updated.put("areaFiles", remaining);
+                    deliverable.setRequirement(updated);
+                }
+            }
+        }
+        if (request.areaFiles() != null && !request.areaFiles().isEmpty()) {
+            appendCustomerFiles(order, "areaFiles", request.areaFiles());
+        }
         if (request.address() != null) order.setAddress(request.address().strip());
         boolean monitoringAreaChanged = false;
         if (request.longitude() != null || request.latitude() != null || request.coverageArea() != null) {
@@ -701,7 +743,7 @@ public class OrderService implements IOrderService {
             }
             var point = orderMapper.toPoint(request.longitude(), request.latitude());
             var targetArea = orderMapper.toPolygon(request.coverageArea());
-            com.ondemandmonitoring.order.util.ServiceAreaPolicy.assertSupported(point, targetArea);
+            validateServiceArea(point, targetArea);
             monitoringAreaChanged = !java.util.Objects.equals(point, order.getPoint())
                     || !java.util.Objects.equals(targetArea, order.getTargetArea());
             order.setPoint(point);
@@ -715,35 +757,45 @@ public class OrderService implements IOrderService {
                 deliverable.setRequirement(requirement);
             });
         }
-        if (request.usagePurpose() != null) order.setUsagePurpose(request.usagePurpose());
-        if (request.flightPurpose() != null) order.setFlightPurpose(request.flightPurpose());
+        if (request.flightPurpose() != null) order.setFlightPurpose(validateFlightPurpose(request.flightPurpose()));
         if (request.altitudeM() != null) order.setAltitudeM(request.altitudeM());
-        if (request.estimatedLengthM() != null) order.setEstimatedLengthM(request.estimatedLengthM());
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName().strip());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone().strip());
         if (request.accessNotes() != null) order.setAccessNotes(request.accessNotes().strip());
         if (request.monitoringRelationship() != null) order.getFlightCompliance().setMonitoringRelationship(request.monitoringRelationship());
         if (request.monitoringAuthorizationConfirmed() != null) order.getFlightCompliance().setMonitoringAuthorizationConfirmed(request.monitoringAuthorizationConfirmed());
+        if (request.removedAuthorizationDocumentIds() != null || request.monitoringAuthorizationDocuments() != null) {
+            List<OrderAuthorizationDocument> combined = new ArrayList<>(
+                    order.getFlightCompliance().getMonitoringAuthorizationDocuments() == null
+                            ? List.of() : order.getFlightCompliance().getMonitoringAuthorizationDocuments());
+            if (request.removedAuthorizationDocumentIds() != null) {
+                combined.removeIf(document -> request.removedAuthorizationDocumentIds().contains(document.id()));
+            }
+            if (request.monitoringAuthorizationDocuments() != null) {
+                combined.addAll(validateAuthorizationDocuments(request.monitoringAuthorizationDocuments()));
+            }
+            if (combined.size() > 10) {
+                throw new ApiException(ErrorCode.INVALID_REQUEST,
+                        "At most 10 authorization documents are allowed");
+            }
+            order.getFlightCompliance().setMonitoringAuthorizationDocuments(combined);
+        }
         if (request.permitStatus() != null) order.getFlightCompliance().setPermitStatus(request.permitStatus());
         if (request.permitNumber() != null) order.getFlightCompliance().setPermitNumber(request.permitNumber().strip());
         if (request.permitExpiresOn() != null) order.getFlightCompliance().setPermitExpiresOn(request.permitExpiresOn());
         if (request.preferredDateFrom() != null) order.setPreferredDateFrom(request.preferredDateFrom());
+        if (request.startTime() != null || request.endTime() != null) {
+            validateTimeWindow(request.startTime(), request.endTime());
+            order.setStartTime(request.startTime());
+            order.setEndTime(request.endTime());
+        }
         if (request.preferredDateTo() != null) order.setPreferredDateTo(request.preferredDateTo());
         if (order.getPreferredDateFrom() != null && order.getPreferredDateTo() != null
                 && order.getPreferredDateTo().isBefore(order.getPreferredDateFrom()))
             throw new ApiException(ErrorCode.INVALID_REQUEST, "End date cannot be before start date");
-        if (request.recurrenceType() != null) order.setRecurrenceType(request.recurrenceType());
-        if (request.recurrenceOccurrences() != null) order.setRecurrenceOccurrences(request.recurrenceOccurrences());
-        if (request.weatherFallback() != null) order.setWeatherFallback(request.weatherFallback());
-        if (request.resultDeadline() != null) order.setResultDeadline(request.resultDeadline());
-        if (order.getResultDeadline() != null && order.getPreferredDateTo() != null
-                && order.getResultDeadline().isBefore(order.getPreferredDateTo()))
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Result deadline cannot be before the requested end date");
-        if (request.resultFormats() != null && !request.resultFormats().isEmpty()) order.setResultFormats(request.resultFormats());
-        if (request.deliveryMethods() != null && !request.deliveryMethods().isEmpty()) order.setDeliveryMethods(request.deliveryMethods());
         if (request.dataRetentionDays() != null) {
-            if (!java.util.Set.of(30, 90, 180, 365).contains(request.dataRetentionDays()))
-                throw new ApiException(ErrorCode.INVALID_REQUEST, "Data retention must be 30, 90, 180 or 365 days");
+            if (!ALLOWED_RETENTION_DAYS.contains(request.dataRetentionDays()))
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "Data retention must be 30 days");
             order.setDataRetentionDays(request.dataRetentionDays());
         }
         if (order.getOrderStatus() == OrderStatus.APPROVED || pricingInputsChanged) {
@@ -761,7 +813,7 @@ public class OrderService implements IOrderService {
         }
         if (submittingRequestedInformation) {
             order.setInformationSubmittedAt(Instant.now());
-            order.setOrderStatus(OrderStatus.PENDING);
+            order.setOrderStatus(OrderStatus.UNDER_REVIEW);
             order.setRejectReason(null);
             order.setRequestedUpdateScope(null);
             order.setReviewAt(null);
@@ -955,13 +1007,9 @@ public class OrderService implements IOrderService {
     }
 
     /** Version recorded with the customer's acceptance of the terms and security commitment. */
-    static final java.util.List<Integer> ALLOWED_RETENTION_DAYS = java.util.List.of(30, 90, 180, 365);
+    static final java.util.List<Integer> ALLOWED_RETENTION_DAYS = java.util.List.of(30);
 
     /** Keeps the customer's order of choice, drops duplicates, falls back to one default. */
-    private static <T> java.util.List<T> distinctOrDefault(java.util.List<T> values, T fallback) {
-        if (values == null || values.isEmpty()) return new java.util.ArrayList<>(java.util.List.of(fallback));
-        return new java.util.ArrayList<>(new java.util.LinkedHashSet<>(values));
-    }
     private String generateUniqueOrderCode() {
         for (int attempt = 0; attempt < 10; attempt++) {
             String orderCode = generateOrderCode();
@@ -984,5 +1032,62 @@ public class OrderService implements IOrderService {
     private static String trimToNull(String value) {
         if (value == null || value.isBlank()) return null;
         return value.strip();
+    }
+
+    private static void validateTimeWindow(java.time.LocalTime start, java.time.LocalTime end) {
+        if (start == null || end == null || !end.isAfter(start)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "End time must be after start time");
+        }
+    }
+
+    private static String validateFlightPurpose(String value) {
+        String purpose = value == null ? "" : value.strip();
+        if (purpose.isEmpty() || "OTHER".equals(purpose) || purpose.length() > 200) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Vui lòng nhập mục đích chuyến bay (tối đa 200 ký tự).");
+        }
+        return purpose;
+    }
+
+    @Override
+    @Transactional
+    @PreAuthorize("hasAnyRole('MANAGER','ADMIN')")
+    public OrderCreateResponse updatePreferredSchedule(String orderId, java.time.LocalDate dateFrom,
+            java.time.LocalDate dateTo, java.time.LocalTime startTime,
+            java.time.LocalTime endTime) {
+        if (dateFrom == null || dateTo == null || dateTo.isBefore(dateFrom)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "End date must be on or after start date");
+        }
+        validateTimeWindow(startTime, endTime);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        if (order.getOrderStatus() != OrderStatus.APPROVED) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Only approved orders can be rescheduled");
+        }
+        var businessZone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
+        var newStart = dateFrom.atStartOfDay(businessZone).toInstant();
+        var newEndExclusive = dateTo.plusDays(1).atStartOfDay(businessZone).toInstant();
+        var conflicts = missionRepository.findAllByOrderIdForUpdateOrderById(orderId).stream()
+                .filter(mission -> switch (mission.getStatus()) {
+                    case CANCELLED, COMPLETED, FAILED -> false;
+                    default -> true;
+                })
+                .filter(mission -> (mission.getScheduledStartAt() != null
+                        && (mission.getScheduledStartAt().isBefore(newStart)
+                                || !mission.getScheduledStartAt().isBefore(newEndExclusive)))
+                        || (mission.getScheduledEndAt() != null
+                                && (mission.getScheduledEndAt().isAfter(newEndExclusive)
+                                        || !mission.getScheduledEndAt().isAfter(newStart))))
+                .map(mission -> mission.getMissionCode() == null ? mission.getId() : mission.getMissionCode())
+                .toList();
+        if (!conflicts.isEmpty()) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST,
+                    "Các nhiệm vụ sau nằm ngoài khoảng ngày mới: " + String.join(", ", conflicts)
+                            + ". Hãy hủy các nhiệm vụ này trước khi dời lịch đơn hàng.");
+        }
+        order.setPreferredDateFrom(dateFrom);
+        order.setPreferredDateTo(dateTo);
+        order.setStartTime(startTime);
+        order.setEndTime(endTime);
+        return toResponse(orderRepository.save(order));
     }
 }

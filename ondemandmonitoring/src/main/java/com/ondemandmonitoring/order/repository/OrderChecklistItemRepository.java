@@ -17,6 +17,8 @@ import org.springframework.data.repository.query.Param;
 public interface OrderChecklistItemRepository extends JpaRepository<OrderChecklistItem, String> {
     @Query("""
             select i from OrderChecklistItem i
+            left join fetch i.sourceChecklist
+            left join fetch i.duplicateOfItem
             where i.order.id in :orderIds and i.checklistRevision = i.order.checklistRevision
             order by i.displayOrder asc, i.id asc
             """)
@@ -49,6 +51,7 @@ public interface OrderChecklistItemRepository extends JpaRepository<OrderCheckli
     @Query("""
             select count(i) from OrderChecklistItem i
             where i.pricingStatus = :pricingStatus
+              and i.order.orderStatus not in ('COMPLETED', 'REJECTED', 'CANCELLED')
               and i.sourceType in :sourceTypes
               and i.checklistRevision = i.order.checklistRevision
             """)
@@ -59,6 +62,7 @@ public interface OrderChecklistItemRepository extends JpaRepository<OrderCheckli
     @Query("""
             select count(i) from OrderChecklistItem i
             where i.pricingStatus = :pricingStatus
+              and i.order.orderStatus not in ('COMPLETED', 'REJECTED', 'CANCELLED')
               and i.checklistRevision = i.order.checklistRevision
             """)
     long countByPricingStatus(@Param("pricingStatus") ChecklistPricingStatus pricingStatus);
@@ -67,6 +71,7 @@ public interface OrderChecklistItemRepository extends JpaRepository<OrderCheckli
     @Query("""
             select i from OrderChecklistItem i
             where i.pricingStatus = :pricingStatus
+              and i.order.orderStatus not in ('COMPLETED', 'REJECTED', 'CANCELLED')
               and i.sourceType in :sourceTypes
               and i.checklistRevision = i.order.checklistRevision
             order by i.createdAt asc
@@ -80,6 +85,7 @@ public interface OrderChecklistItemRepository extends JpaRepository<OrderCheckli
     @Query("""
             select i from OrderChecklistItem i
             where i.pricingStatus = :pricingStatus
+              and i.order.orderStatus not in ('COMPLETED', 'REJECTED', 'CANCELLED')
               and i.checklistRevision = i.order.checklistRevision
             order by i.createdAt asc
             """)
@@ -90,7 +96,7 @@ public interface OrderChecklistItemRepository extends JpaRepository<OrderCheckli
     @Query("""
             select i.order.id as orderId,
                    count(i) as additionalCount,
-                   sum(case when i.pricingStatus = com.ondemandmonitoring.order.enums.ChecklistPricingStatus.NEEDS_MANAGER_REVIEW then 1 else 0 end) as pendingCount
+                   sum(case when i.pricingStatus in ('NEEDS_MANAGER_REVIEW','BLOCKED_BY_POLICY') and i.order.orderStatus not in ('COMPLETED','REJECTED','CANCELLED') then 1 else 0 end) as pendingCount
             from OrderChecklistItem i
             where i.order.id in :orderIds
               and i.sourceType in :sourceTypes

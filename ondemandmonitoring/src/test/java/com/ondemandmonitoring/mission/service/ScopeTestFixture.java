@@ -6,6 +6,11 @@ import static org.mockito.Mockito.*;
 /** Only role/lifecycle unit tests use this stub; domain/PostgreSQL tests use the real checker. */
 public final class ScopeTestFixture {
     private ScopeTestFixture() {}
+    public static void finalizePlan(com.ondemandmonitoring.order.domain.Order order) {
+        order.getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
+        order.getExecutionPlan().setRevision(1L);
+    }
+
     public static IMissionChecklistScopeService validScope() {
         var scope = mock(IMissionChecklistScopeService.class);
         lenient().when(scope.isMaterialized(any())).thenReturn(true);

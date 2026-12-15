@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.devicecheck.service.impl;
 
+import com.ondemandmonitoring.devicecheck.service.PreflightDeviceAvailability;
 import com.ondemandmonitoring.devicecheck.service.IPersistedPreDeviceCheckService;
 
 import com.ondemandmonitoring.common.exception.ApiException;
@@ -47,6 +48,10 @@ import static com.ondemandmonitoring.mission.service.impl.MissionRuntimeGate.req
 @Service
 @RequiredArgsConstructor
 public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckService {
+    @org.springframework.beans.factory.annotation.Autowired
+    @lombok.experimental.NonFinal
+    private com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService batteryCheckSettings;
+
 
     private static final long START_IDEMPOTENCY_WINDOW_SECONDS = 30;
     private static final double DEFAULT_MIN_PREFLIGHT_BATTERY_PERCENT = 30.0;
@@ -98,7 +103,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             "aircraft_connection", "command_link", "flight_controller",
             "aircraft_readiness", "monitoring_connection");
 
-    static boolean isActiveCheckType(String checkType) {
+    public static boolean isActiveCheckType(String checkType) {
         return !IGNORED_CHECK_TYPES.contains(checkType);
     }
 
@@ -151,6 +156,7 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                 .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND,
                         "No current assigned drone matches this preflight request."));
+        PreflightDeviceAvailability.requireReady(assignment.getDevice());
         if (assignment.getStatus() != MissionDeviceAssignmentStatus.CONNECTED
                 && assignment.getStatus() != MissionDeviceAssignmentStatus.ASSIGNED
                 && assignment.getStatus() != MissionDeviceAssignmentStatus.CONNECTION_LOST
@@ -302,6 +308,8 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                         ErrorCode.RESOURCE_NOT_FOUND,
                         "Preflight check not found: " + id));
 
+        PreflightDeviceAvailability.requireReady(run.getMissionDeviceAssignment() == null
+                ? null : run.getMissionDeviceAssignment().getDevice());
         PersistedPreDeviceCheckItem item = run.getItems().stream()
                 .filter(candidate -> type.equals(candidate.getCheckType()))
                 .findFirst()
@@ -309,6 +317,10 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
                         ErrorCode.RESOURCE_NOT_FOUND,
                         "Unknown check type: " + type));
 
+        // Checked while holding the Mission/run locks, including concurrent tabs.
+        if (Boolean.TRUE.equals(request.getOnlyIfPending()) && item.getStatus() != PreDeviceItemStatus.PENDING) {
+            return PersistedPreDeviceCheckResponse.from(run);
+        }
         if (isTerminal(item.getStatus()) && !isTerminal(request.getStatus())) {
             return PersistedPreDeviceCheckResponse.from(run);
         }
@@ -370,26 +382,11 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             run.setCompletedAt(Instant.now());
         }
 
-        if (request.getStatus() == PreDeviceItemStatus.FAILED) {
-            openMaintenanceTicketForFailedItem(run, item);
-        } else if (previousStatus == PreDeviceItemStatus.FAILED) {
+        if (request.getStatus() != PreDeviceItemStatus.FAILED && previousStatus == PreDeviceItemStatus.FAILED) {
             cancelMaintenanceTicketIfCorrected(run);
         }
 
         return PersistedPreDeviceCheckResponse.from(run);
-    }
-
-    /**
-     * A drone that fails a manual preflight inspection goes straight to the shared Technical queue.
-     * Idempotent per drone: an already open ticket is reused.
-     */
-    private void openMaintenanceTicketForFailedItem(PersistedPreDeviceCheck run, PersistedPreDeviceCheckItem item) {
-        Device device = run.getMissionDeviceAssignment() == null ? null : run.getMissionDeviceAssignment().getDevice();
-        if (maintenanceWorkflowService == null || device == null) return;
-        String label = item.getCheckName() == null || item.getCheckName().isBlank() ? item.getCheckType() : item.getCheckName();
-        String summary = item.getMessage() == null || item.getMessage().isBlank()
-                ? label : label + ": " + item.getMessage().trim();
-        maintenanceWorkflowService.openPreflightFailureTicket(device, authenticatedUserResolver.getCurrentUser(), summary);
     }
 
     /**
@@ -415,6 +412,8 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
             String id, String type, PreDeviceItemStatus status, String message) {
         PersistedPreDeviceCheck run = runRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Preflight check not found: " + id));
+        PreflightDeviceAvailability.requireReady(run.getMissionDeviceAssignment() == null
+                ? null : run.getMissionDeviceAssignment().getDevice());
         PersistedPreDeviceCheckItem item = run.getItems().stream()
                 .filter(candidate -> type.equals(candidate.getCheckType())).findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Unknown check type: " + type));
@@ -434,6 +433,8 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
     public PersistedPreDeviceCheckResponse recheck(String id, String type) {
         PersistedPreDeviceCheck run = runRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Preflight check not found: " + id));
+        PreflightDeviceAvailability.requireReady(run.getMissionDeviceAssignment() == null
+                ? null : run.getMissionDeviceAssignment().getDevice());
         PersistedPreDeviceCheckItem item = run.getItems().stream()
                 .filter(candidate -> type.equals(candidate.getCheckType())).findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Unknown check type: " + type));
@@ -598,10 +599,11 @@ public class PersistedPreDeviceCheckService implements IPersistedPreDeviceCheckS
     private void evaluateManualBattery(PersistedPreDeviceCheckItem item, Device device, double percent) {
         item.setMeasuredValue(percent + "%");
         double threshold = batteryThreshold(device);
-        if (percent > 90 && percent >= threshold) {
-            pass(item, "Mức pin trên 90% và đáp ứng ngưỡng của thiết bị", item.getMeasuredValue());
+        int minimum = batteryCheckSettings == null ? 90 : batteryCheckSettings.current().getPreflightPercent();
+        if (percent > minimum && percent >= threshold) {
+            pass(item, "Pin đáp ứng ngưỡng kiểm tra và ngưỡng của thiết bị", item.getMeasuredValue());
         } else {
-            fail(item, "Mức pin phải trên 90% và đáp ứng ngưỡng của thiết bị", "BATTERY_BELOW_LIMIT");
+            fail(item, "Mức pin phải trên " + minimum + "% và đáp ứng ngưỡng của thiết bị", "BATTERY_BELOW_LIMIT");
         }
     }
 

@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Public text-to-speech endpoint for the landing page AI voice guide,
- * reusing the same ZeroTTS (Mai Chi) voice pipeline as the Order assistant.
+ * reusing the same ElevenLabs / Edge TTS voice pipeline as the Order assistant.
  */
 @RestController
 @RequestMapping("/api/public/assistant")

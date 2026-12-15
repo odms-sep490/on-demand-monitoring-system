@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 
 public record MissionScheduleUpdateRequest(
         @NotNull Instant scheduledStartAt,
@@ -14,7 +15,8 @@ public record MissionScheduleUpdateRequest(
         @NotNull MissionRescheduleScope scope,
         LocalDate orderPreferredDateFrom,
         LocalDate orderPreferredDateTo,
-        String orderPreferredTimeId,
+        LocalTime orderStartTime,
+        LocalTime orderEndTime,
         @Size(max = 1000) String note,
         boolean customerConfirmed) {
 }

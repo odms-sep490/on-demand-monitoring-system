@@ -9,7 +9,6 @@ public record RefundResponse(
         String id,
         String orderId,
         String orderCode,
-        String orderTitle,
         String customerId,
         String customerName,
         String customerEmail,

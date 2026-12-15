@@ -22,5 +22,12 @@ public class OrderChecklistUpdateRequest {
     @NotEmpty(message = "Select at least one checklist item")
     @Size(max = 100)
     private List<OrderChecklistUpdateItemRequest> items;
+
+    /**
+     * Optional new service for the Order. When it differs from the current service, the checklist is
+     * rebuilt from catalog/custom items of the new service and the deliverables are remapped to it.
+     */
+    @Size(max = 64)
+    private String serviceId;
 }
 

@@ -32,7 +32,7 @@ class MediaAssetServiceTest {
                 mock(Environment.class),
                 mock(IDeviceService.class),
                 mock(MediaAssetRepository.class),
-                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
+                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class));
 
         assertThatThrownBy(() -> service.upload("MISSION_001", "DEVICE-01", null, null))
                 .isInstanceOf(ApiException.class)
@@ -47,7 +47,7 @@ class MediaAssetServiceTest {
                 mock(Environment.class),
                 mock(IDeviceService.class),
                 mock(MediaAssetRepository.class),
-                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
+                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class));
         MultipartFile file = new org.springframework.mock.web.MockMultipartFile(
                 "file", "capture.txt", "text/plain", "not-an-image".getBytes());
 
@@ -64,7 +64,7 @@ class MediaAssetServiceTest {
                 mock(Environment.class),
                 mock(IDeviceService.class),
                 mock(MediaAssetRepository.class),
-                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
+                mock(IMissionMediaAccessService.class), mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class));
         MultipartFile file = new org.springframework.mock.web.MockMultipartFile(
                 "file", "clip.mp4", "video/mp4", "fake-mp4".getBytes());
 
@@ -95,7 +95,7 @@ class MediaAssetServiceTest {
                 environment,
                 deviceService,
                 mediaAssetRepository,
-                assignmentRepository, mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
+                assignmentRepository, mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class));
         MultipartFile file = new org.springframework.mock.web.MockMultipartFile(
                 "file", "clip.mp4", "video/mp4", "fake-mp4".getBytes());
 
@@ -135,7 +135,7 @@ class MediaAssetServiceTest {
                 environment,
                 deviceService,
                 mediaAssetRepository,
-                assignmentRepository, mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class));
+                assignmentRepository, mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class), org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class));
         MultipartFile imageFile = new org.springframework.mock.web.MockMultipartFile(
                 "file", "capture.jpg", "image/jpeg", "fake-jpg".getBytes());
         MultipartFile videoFile = new org.springframework.mock.web.MockMultipartFile(
@@ -156,7 +156,7 @@ class MediaAssetServiceTest {
     void deleteEnqueuesAllS3ObjectsAfterEvidenceAndForeignKeyChecks() {
         var repository = mock(MediaAssetRepository.class);
         var storage = mock(IMediaObjectStorage.class);
-        var cleanup = mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class);
+        var cleanup = mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class);
         var guard = mock(com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard.class);
         var asset = new MediaAsset(); asset.setId("media"); asset.setDeviceId("device");
         asset.setStorageProvider("S3"); asset.setS3Bucket("bucket"); asset.setS3Key("original");
@@ -177,7 +177,7 @@ class MediaAssetServiceTest {
     @Test
     void foreignKeyFailureDoesNotEnqueueStorageDeletion() {
         var repository = mock(MediaAssetRepository.class);
-        var cleanup = mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanup.class);
+        var cleanup = mock(com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl.class);
         var asset = new MediaAsset(); asset.setId("media"); asset.setDeviceId("device"); asset.setStorageProvider("S3");
         when(repository.findById("media")).thenReturn(java.util.Optional.of(asset));
         org.mockito.Mockito.doThrow(new org.springframework.dao.DataIntegrityViolationException("reference"))

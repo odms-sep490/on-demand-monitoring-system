@@ -22,7 +22,18 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class UserSeedDataInitializer implements ApplicationRunner {
 
+    private static final String TECHNICIAN_SEED_ID = "00000000-0000-0000-0000-000000000004";
+    private static final String TECHNICIAN_SEED_EMAIL = "seed.system.operator@odms.local";
+
     private static final List<SeedUser> SEED_USERS = List.of(
+            new SeedUser(
+                    TECHNICIAN_SEED_ID,
+                    "Seed Staff Technician",
+                    RoleCode.STAFF,
+                    TECHNICIAN_SEED_EMAIL,
+                    "20000000-0000-0000-0000-000000000004",
+                    "792ab50c-9061-7069-6f70-b6729473926c"
+            ),
             new SeedUser(
                     "00000000-0000-0000-0000-000000000001",
                     "Seed Customer 1",
@@ -128,14 +139,6 @@ public class UserSeedDataInitializer implements ApplicationRunner {
                     "c9aa556c-e001-70e7-340a-df3b92f2a208"
             ),
             new SeedUser(
-                    "00000000-0000-0000-0000-000000000004",
-                    "Seed Staff Technician",
-                    RoleCode.STAFF,
-                    "seed.system.operator@odms.local",
-                    "20000000-0000-0000-0000-000000000004",
-                    "792ab50c-9061-7069-6f70-b6729473926c"
-            ),
-            new SeedUser(
                     "00000000-0000-0000-0000-000000000005",
                     "Seed Admin",
                     RoleCode.ADMIN,
@@ -166,6 +169,26 @@ public class UserSeedDataInitializer implements ApplicationRunner {
             insertIdentity(seed);
             provisionCustomerProfile(seed);
         }
+        initializeTechnicianMaintenance();
+    }
+
+    private void initializeTechnicianMaintenance() {
+        // Apply this default once so an explicit removal survives backend restarts.
+        jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS user_seed_applied_defaults (default_key varchar(100) PRIMARY KEY)");
+        jdbcTemplate.update("""
+                WITH first_run AS (
+                    INSERT INTO user_seed_applied_defaults (default_key)
+                    SELECT 'technician-office-maintenance' WHERE EXISTS (
+                        SELECT 1 FROM users WHERE id = ? AND email = ?
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING default_key
+                )
+                UPDATE users SET is_active = true, office_maintenance = true
+                WHERE id = ? AND email = ? AND EXISTS (SELECT 1 FROM first_run)
+                """,
+                TECHNICIAN_SEED_ID, TECHNICIAN_SEED_EMAIL,
+                TECHNICIAN_SEED_ID, TECHNICIAN_SEED_EMAIL);
     }
 
     private void seedStaffPhone(SeedUser seed) {
@@ -178,7 +201,6 @@ public class UserSeedDataInitializer implements ApplicationRunner {
             case "seed.drone.operator.2@odms.local" -> "0901000002";
             case "seed.drone.operator.3@odms.local" -> "0901000003";
             case "seed.drone.operator.4@odms.local" -> "0901000004";
-            case "seed.system.operator@odms.local" -> "0901000005";
             default -> null;
         };
         if (phoneNumber == null) {

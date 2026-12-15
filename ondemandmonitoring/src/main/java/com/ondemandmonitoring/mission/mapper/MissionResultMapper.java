@@ -4,7 +4,7 @@ import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.dto.response.MediaResponse;
 import com.ondemandmonitoring.media.mapper.MediaAssetMapper;
 import com.ondemandmonitoring.media.service.IMediaAssetService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.domain.MissionResult;
 import com.ondemandmonitoring.mission.dto.response.MissionResultResponse;
 import java.util.List;
@@ -21,7 +21,7 @@ public abstract class MissionResultMapper {
     protected MediaAssetMapper mediaAssetMapper;
 
     @Autowired
-    protected MediaDerivativeService derivatives;
+    protected MediaDerivativeServiceImpl derivatives;
 
     public MissionResultResponse toResponse(
             MissionResult result,

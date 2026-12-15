@@ -45,7 +45,7 @@ class BackendUrlResolver:
         for base_url in self.candidates():
             try:
                 with httpx.Client(timeout=timeout_s) as client:
-                    response = client.get(f"{base_url}/simulation-viewer/index.html")
+                    response = client.get(f"{base_url}/simulation-viewer/simulation-map.json")
                 if response.status_code < 500:
                     return True, base_url
             except httpx.HTTPError:

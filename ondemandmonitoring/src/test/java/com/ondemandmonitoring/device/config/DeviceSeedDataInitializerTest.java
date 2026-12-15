@@ -57,10 +57,12 @@ class DeviceSeedDataInitializerTest {
                 .containsExactly("IMGAGE", "VIDEO", "THERMAL");
 
         ArgumentCaptor<DeviceModel> modelCaptor = ArgumentCaptor.forClass(DeviceModel.class);
-        verify(deviceModelRepository, times(3)).save(modelCaptor.capture());
+        verify(deviceModelRepository, times(5)).save(modelCaptor.capture());
         assertThat(modelCaptor.getAllValues())
                 .extracting(DeviceModel::getCode)
-                .containsExactly("DJI-MAVIC-3E", "DJI-MAVIC-3T", "AUTEL-EVO-II-DUAL-640T");
+                .containsExactly(
+                        "DJI-MAVIC-3E", "DJI-MAVIC-3T", "AUTEL-EVO-II-DUAL-640T",
+                        "DJI-MAVIC-3T-IMAGE", "AUTEL-EVO-II-DUAL-640T-VIDEO");
 
         ArgumentCaptor<Device> deviceCaptor = ArgumentCaptor.forClass(Device.class);
         verify(deviceRepository, times(10)).save(deviceCaptor.capture());

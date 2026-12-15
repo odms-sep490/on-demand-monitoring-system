@@ -33,8 +33,10 @@ public class OrderConversationController {
     }
     @PostMapping(value="/{id}/speech/stream")
     public org.springframework.http.ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> speechStream(
-            @PathVariable String id, @Valid @RequestBody Speech input) {
-        var stream = service.speechStream(id, input.text());
+            @PathVariable String id, @Valid @RequestBody Speech input,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "Accept", defaultValue = "") String accept) {
+        var stream = "application/octet-stream".equals(accept)
+                ? service.speechPcm(id, input.text()) : service.speechStream(id, input.text());
         return org.springframework.http.ResponseEntity.ok()
                 .header("Cache-Control", "no-store")
                 .header("Content-Type", stream.contentType())
@@ -48,7 +50,6 @@ public class OrderConversationController {
     public ApiResponse<java.util.Map<String,Object>> transcribe(@RequestParam("audio") org.springframework.web.multipart.MultipartFile audio) {return ApiResponse.ok(service.transcribe(audio));}
     @PostMapping public ApiResponse<OrderConversationService.View> create() {return ApiResponse.ok(service.create());}
     @GetMapping("/{id}") public ApiResponse<OrderConversationService.View> read(@PathVariable String id) {return ApiResponse.ok(service.read(id));}
-    @PostMapping("/{id}/description-review") public ApiResponse<OrderConversationService.View> descriptionReview(@PathVariable String id,@Valid @RequestBody OrderConversationService.DescriptionReview input) {return ApiResponse.ok(service.reviewDescription(id,input));}
     @DeleteMapping("/{id}") public ApiResponse<Void> delete(@PathVariable String id) {service.delete(id);return ApiResponse.ok("Conversation deleted",null);}
     @PostMapping("/{id}/messages") public ApiResponse<OrderConversationService.View> message(@PathVariable String id,@Valid @RequestBody OrderConversationService.Message input) {return ApiResponse.ok(service.message(id,input));}
     @PostMapping("/{id}/confirm") public ApiResponse<OrderConversationService.View> confirm(@PathVariable String id,@Valid @RequestBody OrderConversationService.Revision input) {return ApiResponse.ok(service.confirm(id,input.revision()));}

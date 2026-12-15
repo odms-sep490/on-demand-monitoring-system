@@ -6,6 +6,9 @@ import com.ondemandmonitoring.flightarea.client.MinistryFlightBanClient;
 import com.ondemandmonitoring.flightarea.config.FlightAreaProperties;
 import com.ondemandmonitoring.flightarea.dto.FlightAreaAssessmentResponse;
 import com.ondemandmonitoring.flightarea.dto.FlightAreaAssessmentResponse.MinistryFlightBan;
+import java.util.Arrays;
+import java.util.Map;
+import com.ondemandmonitoring.order.util.GeoReader;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -29,6 +32,24 @@ public class FlightAreaAssessmentService {
         MinistryFlightBan result = client.check(latitude, longitude, radius);
         return new FlightAreaAssessmentResponse(
                 new FlightAreaAssessmentResponse.Location(latitude, longitude, radius), result);
+    }
+
+    public FlightAreaAssessmentResponse assessCoverage(String latitudeText, String longitudeText,
+            String radiusText, Map<String, Object> coverageArea) {
+        double latitude = parse(latitudeText, "latitude");
+        double longitude = parse(longitudeText, "longitude");
+        double radius = parse(radiusText, "radiusMeters");
+        var polygon = GeoReader.readPolygonFromCoverageArea(coverageArea);
+        if (polygon == null || polygon.isEmpty() || !polygon.isValid()
+                || Arrays.stream(polygon.getCoordinates()).anyMatch(c ->
+                        !Double.isFinite(c.x) || !Double.isFinite(c.y)
+                                || Math.abs(c.x) > 180 || Math.abs(c.y) > 90)
+                || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || radius < 0) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid flight-area polygon or location");
+        }
+        return new FlightAreaAssessmentResponse(
+                new FlightAreaAssessmentResponse.Location(latitude, longitude, radius),
+                client.checkPolygon(GeoReader.toCoverageArea(polygon)));
     }
 
     private static double parse(String value, String name) {

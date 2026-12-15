@@ -8,7 +8,6 @@ import com.ondemandmonitoring.order.service.IOrderService;
 import com.ondemandmonitoring.service.repository.*;
 import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
-import com.ondemandmonitoring.warehouse.repository.PreferredTimeRepository;
 import org.junit.jupiter.api.*;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Instant;
@@ -23,7 +22,7 @@ class OrderConversationServiceTest {
     ServiceRepository services=mock(ServiceRepository.class);
     ServiceChecklistRepository checklists=mock(ServiceChecklistRepository.class);
     OrderConversationService useCase=new OrderConversationService(sessions,users,services,checklists,
-        mock(ServiceDeliverableRepository.class),mock(PreferredTimeRepository.class),orders,new ObjectMapper().findAndRegisterModules());
+        mock(ServiceDeliverableRepository.class),orders,new ObjectMapper().findAndRegisterModules());
     OrderConversationSession session;
     @BeforeEach void setup() {
         when(users.getCurrentUserId()).thenReturn("customer");
@@ -120,6 +119,12 @@ class OrderConversationServiceTest {
             var error=assertThrows(ApiException.class,()->useCase.transcribe(audio));
             assertTrue(error.getMessage().contains("quá lâu"));
         }finally{server.stop(0);}
+    }
+    @Test void proposedTimeWindowIsAcceptedAndAnInvalidOneRejected() {
+        assertDoesNotThrow(()->ReflectionTestUtils.invokeMethod(useCase,"checkCatalog",
+                Map.of("preferredTimeId","CUSTOM:13:00-17:00"),""));
+        assertThrows(ApiException.class,()->ReflectionTestUtils.invokeMethod(useCase,"checkCatalog",
+                Map.of("preferredTimeId","CUSTOM:17:00-13:00"),""));
     }
     @Test void inventedServiceCannotBeConfirmed() {
         session.getState().put("pendingChanges",Map.of("serviceId","invented"));

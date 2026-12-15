@@ -33,9 +33,8 @@ class MissionCreationServiceTest {
         when(fixture.invoiceRepository.findByOrderId("o")).thenReturn(Optional.of(invoice));
         when(fixture.missionPaymentEligibilityService.isDepositSatisfied(invoice)).thenReturn(true);
         order = Order.builder().orderStatus(OrderStatus.APPROVED).preferredDateFrom(LocalDate.of(2026,10,8))
-                .preferredDateTo(LocalDate.of(2026,10,8)).preferredTime(
-                    com.ondemandmonitoring.warehouse.domain.PreferredTime.builder()
-                        .startTime(LocalTime.of(9,0)).endTime(LocalTime.of(11,0)).build()).build(); order.setId("o");
+                .preferredDateTo(LocalDate.of(2026,10,8))
+                        .startTime(LocalTime.of(9,0)).endTime(LocalTime.of(11,0)).build(); order.setId("o");
         var assignmentService = (IMissionChecklistAssignmentService) org.springframework.test.util.ReflectionTestUtils.getField(fixture.missionService, "checklistAssignmentService");
         when(assignmentService.replace(anyString(), any())).thenAnswer(call -> {
             order.getExecutionPlan().setRevision(Math.incrementExact(order.getExecutionPlan().getRevision()));
@@ -99,7 +98,7 @@ class MissionCreationServiceTest {
         error(ErrorCode.CHECKLIST_ASSIGNMENT_NOT_FINALIZED,()->fixture.missionService.completeMission("m"));
         verifyNoInteractions(fixture.missionDeviceAssignmentRepository,fixture.missionStaffAssignmentRepository);
     }
-    @Test void crewMayReadTheirPlanningMissionButCannotGainOperationalPermissions() {
+    @Test void crewMayReadPublishedMissionButCannotGainOperationalPermissionsWithoutAcceptedRole() {
         var mission=new Mission();mission.setId("m");
         mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS);
         var caller=com.ondemandmonitoring.user.domain.User.builder().isActive(true).role(com.ondemandmonitoring.role.domain.Role.builder().code(RoleCode.STAFF).active(true).build()).build();caller.setId("crew");
@@ -107,6 +106,16 @@ class MissionCreationServiceTest {
         when(fixture.missionRepository.findById("m")).thenReturn(Optional.of(mission));
         when(fixture.missionStaffAssignmentRepository.existsByMissionIdAndStaffId("m","crew")).thenReturn(true);
         var auth=new com.ondemandmonitoring.mission.service.impl.MissionAuthorizationServiceImpl(fixture.missionStaffAssignmentRepository,fixture.missionRepository,fixture.authenticatedUserResolver,mock(com.ondemandmonitoring.mission.repository.MissionResultRepository.class), ScopeTestFixture.validScope(), mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
+        var handoff = mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
+        when(handoff.editable("m")).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(auth, "evidenceHandoff", handoff);
+        assertFalse(auth.canViewMission("m"));
+        mission.setOrder(new com.ondemandmonitoring.order.domain.Order());
+        mission.getOrder().setExecutionPlan(null);
+        assertFalse(auth.canViewMission("m"));
+        mission.getOrder().setExecutionPlan(new com.ondemandmonitoring.order.domain.OrderExecutionPlan());
+        assertFalse(auth.canViewMission("m"));
+        com.ondemandmonitoring.mission.service.ScopeTestFixture.finalizePlan(mission.getOrder());
         assertTrue(auth.canViewMission("m"));assertFalse(auth.canControlFlight("m"));assertFalse(auth.canOperatePayload("m"));
         assertFalse(auth.canExecuteMonitoringChecklist("m"));assertFalse(auth.canUploadMissionMedia("m"));
         assertFalse(auth.canInspectDevice("m"));assertFalse(auth.canMaintainDevice("m"));assertFalse(auth.canAttachChecklistEvidence("m"));

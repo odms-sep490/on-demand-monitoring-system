@@ -4,7 +4,7 @@ import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode;
 import com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus;
-import com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository;
+import com.ondemandmonitoring.mission.inspection.service.InspectionCorrectionLookup;
 import com.ondemandmonitoring.mission.service.IMissionAuthorizationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class MediaDossierUploadPolicy {
-    private final InspectionCorrectionRepository corrections;
+    private final InspectionCorrectionLookup corrections;
     private final IMissionAuthorizationService authorization;
 
     public void requireOpen(String missionId, String correctionId) {

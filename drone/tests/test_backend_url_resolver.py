@@ -9,6 +9,15 @@ from media_uploader import BackendUrlResolver
 
 
 class BackendUrlResolverTest(unittest.TestCase):
+    @patch("media_uploader.httpx.Client")
+    def test_reachability_uses_public_map_metadata_instead_of_removed_viewer(self, client):
+        transport = client.return_value.__enter__.return_value
+        transport.get.return_value.status_code = 200
+        self.assertEqual((True, "http://backend.internal:8080"),
+                         BackendUrlResolver("http://backend.internal:8080").reachable())
+        transport.get.assert_called_once_with(
+            "http://backend.internal:8080/simulation-viewer/simulation-map.json")
+
     @patch("media_uploader.subprocess.check_output")
     def test_localhost_adds_current_wsl_gateway(self, check_output):
         check_output.side_effect = [

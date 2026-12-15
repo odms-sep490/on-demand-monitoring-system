@@ -67,4 +67,7 @@ public interface MissionStaffAssignmentRepository extends JpaRepository<MissionS
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "staff")
     List<MissionStaffAssignment> findAllByMissionIdInAndIsCurrentTrue(List<String> missionIds);
 
+
+    @EntityGraph(attributePaths = {"mission", "staff"})
+    List<MissionStaffAssignment> findByResponseStatus(MissionStaffAssignmentStatus responseStatus);
 }

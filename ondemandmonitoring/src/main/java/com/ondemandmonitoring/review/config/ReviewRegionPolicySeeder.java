@@ -27,8 +27,8 @@ public class ReviewRegionPolicySeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        ReviewRegionPolicy policy = policies.findByCode(HCMC_POLICY_CODE)
-                .orElseGet(ReviewRegionPolicy::new);
+        if (policies.findByCode(HCMC_POLICY_CODE).isPresent()) return;
+        ReviewRegionPolicy policy = new ReviewRegionPolicy();
         policy.setCode(HCMC_POLICY_CODE);
         policy.setName("Khu vực phục vụ TP. Hồ Chí Minh");
         policy.setActive(true);

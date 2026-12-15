@@ -21,8 +21,8 @@ class MissionIdentityPostgresTest extends OrderMissionPostgresTest {
                     java.sql.Timestamp.from(Instant.parse("2026-10-08T10:00:00Z")), first.getId());
             for (String id : java.util.List.of("sibling-b", "sibling-a")) {
                 jdbc.update("""
-                        INSERT INTO missions(id,mission_code,order_id,status,scheduled_start_at,scheduled_end_at,created_at,version)
-                        VALUES (?, ?, ?, 'PLANNING', '2026-10-08T09:00:00Z', '2026-10-08T11:00:00Z', now(), 0)
+                        INSERT INTO missions(id,mission_code,order_id,status,schedule_revision,mission_purpose,scheduled_start_at,scheduled_end_at,created_at,version)
+                        VALUES (?, ?, ?, 'PLANNING', 0, 'ORIGINAL', '2026-10-08T09:00:00Z', '2026-10-08T11:00:00Z', now(), 0)
                         """, id, id, orderId);
             }
             assertEquals(java.util.List.of("sibling-a", "sibling-b", first.getId()),

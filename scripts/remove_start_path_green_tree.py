@@ -9,8 +9,8 @@ from mathutils import Vector
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.blend"
 BACKUP = ROOT / "uav-monitoring-compact-world-v6-roads-export-source_20260907_095003.before-start-tree-removal.blend"
-HOME_GLB = ROOT / "Forest3D" / "models" / "compact_home" / "meshes" / "compact_home.glb"
-REPORT = ROOT / "Forest3D" / "start_path_green_tree_removal_report.json"
+HOME_GLB = ROOT / "drone" / "Forest3D" / "models" / "compact_home" / "meshes" / "compact_home.glb"
+REPORT = ROOT / "drone" / "Forest3D" / "start_path_green_tree_removal_report.json"
 
 
 def bounds(obj):

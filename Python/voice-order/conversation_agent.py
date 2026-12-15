@@ -71,7 +71,6 @@ class Changes(Strict):
     siteContactPhone: str | None = Field(default=None,max_length=20)
     accessNotes: str | None = Field(default=None,max_length=1000)
     altitudeM: float | None = Field(default=None,ge=10,le=120)
-    estimatedLengthM: str | None = None
     monitoringRelationship: Literal['OWNER','AUTHORIZED_PERSON','CONTRACTOR','MANAGER_OR_SUPERVISOR','OTHER'] | None = None
     preferredDateFrom: str | None = None
     preferredDateTo: str | None = None
@@ -115,7 +114,7 @@ class CatalogTool(BaseTool):
             return json.dumps(self.draft,ensure_ascii=False)
         if self.name=='getAvailableScheduleConstraints':
             self.trace.append(self.name)
-            return json.dumps({k:self.snapshot[k] for k in ['earliestDate','preferredTimes']},ensure_ascii=False)
+            return json.dumps({k:self.snapshot[k] for k in ['earliestDate','preferredTimes','minimumNoticeDays'] if k in self.snapshot},ensure_ascii=False)
         if self.name=='getRequiredOrderFields':
             self.trace.append(self.name)
             return json.dumps(self.snapshot.get('requiredFields',[]),ensure_ascii=False)
@@ -430,7 +429,6 @@ def validate_turn(raw,request,guided_step=None):
         'preferredDateFrom':r'ngày|thứ|tuần|tháng|hôm|mai|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}',
         'preferredDateTo':r'ngày|thứ|tuần|tháng|hôm|mai|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}',
         'altitudeM':r'độ cao|cao.*\d|\d.*(?:mét|\bm\b)',
-        'estimatedLengthM':r'chiều dài|dài.*\d',
         'accessNotes':r'cổng|ra vào|đăng ký|dẫn đường|giờ làm việc|liên hệ bảo vệ',
     }
     for key,pattern in cues.items():
@@ -595,7 +593,6 @@ def converse(request:TurnInput):
         'siteContactPhone':r'(?:\+?\d[ ().-]*){8,20}',
         'accessNotes':r'cổng|ra vào|đăng ký|dẫn đường|giờ làm việc|liên hệ bảo vệ',
         'altitudeM':r'độ cao|cao.*\d|\d.*(?:mét|\bm\b)',
-        'estimatedLengthM':r'chiều dài|dài.*\d',
     }
     properties=schema['$defs']['Changes']['properties']
     # These options are no longer part of the customer schedule flow.
@@ -803,7 +800,7 @@ def converse(request:TurnInput):
         'Nếu khách đã chọn dịch vụ (trong confirmedFields hoặc customerContext.currentServiceId), TUYỆT ĐỐI KHÔNG giới thiệu lại dịch vụ đó, không hỏi "Bạn có quan tâm đến dịch vụ này không?", và luôn TRẢ LỜI TRỰC TIẾP đúng câu hỏi mới nhất của khách (ví dụ: cách quay video, thời lượng, độ rõ, chi phí, bàn giao) trước rồi mới giữ nguyên tiến trình hiện tại. '
         'customerContext là thông tin khách đã nhập trên biểu mẫu thật. Không hỏi lại ngày giờ, liên hệ hay khu vực nếu đã có ở đó. locationConfirmed=true nghĩa là khách đã xác nhận bản đồ. '
         'Không thêm thông tin không có căn cứ, không bịa giá, giảm giá, lịch trống hay tọa độ, không vẽ ranh giới bay, không xác nhận giấy phép hay an toàn bay chỉ dựa trên thời tiết. '
-        'NGHIỆP VỤ THỰC TẾ: ngày bay đề xuất phải cách hôm nay tối thiểu 7 ngày; độ cao bay hợp lệ 10–120m; khu vực phục vụ thuộc phạm vi TP. Hồ Chí Minh; phân biệt rõ giá tham khảo, giá dự kiến và báo giá chính thức do quản lý xác nhận; thời tiết chỉ mang tính tham khảo. '
+        'NGHIỆP VỤ THỰC TẾ: ngày bay đề xuất phải từ earliestDate trong catalog trở đi; độ cao bay hợp lệ 10–120m; khu vực phục vụ thuộc phạm vi TP. Hồ Chí Minh; phân biệt rõ giá tham khảo, giá dự kiến và báo giá chính thức do quản lý xác nhận; thời tiết chỉ mang tính tham khảo. '
         'Với yêu cầu có điều kiện ("nếu ... thì ..."), chỉ thực hiện khi điều kiện xác minh được từ dữ liệu thật; nếu không thể xác minh thì giải thích rõ hạn chế và không tự giả định thỏa mãn. '
         'Sau khi thực thi xong, chủ động nêu ngắn gọn 1–2 mục bắt buộc còn thiếu thay vì lặp lại toàn bộ bản nháp. '
         'Không có quyền tạo đơn hoặc tự chấp nhận điều khoản. requestedUiAction chỉ gợi ý mở công cụ cho khách. '

@@ -36,11 +36,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ChecklistEvidenceHttpTest {
     @Autowired WebApplicationContext context;
     @Autowired IChecklistEvidenceService evidence;
+    @Autowired com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService suggestions;
     @Autowired ChecklistImageContentAssessmentService assessments;
     @Autowired AuthenticatedUserResolver resolver;
     MockMvc mvc;
     @BeforeEach void prepare() {
-        reset(evidence,resolver,assessments);
+        reset(evidence,resolver,assessments,suggestions);
         var user=User.builder().isActive(true).role(Role.builder().code(RoleCode.STAFF).active(true).build()).build();user.setId("actor");
         when(resolver.getCurrentUser()).thenReturn(user);
         mvc=MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
@@ -122,7 +123,7 @@ class ChecklistEvidenceHttpTest {
         var candidate = new ChecklistDeliverySuggestionResponse.Candidate(
                 "image-link", ChecklistDeliverySuggestionResponse.Recommendation.SUGGESTED,
                 List.of("TECHNICAL_CHECKS_PASS"), "quality-check");
-        when(evidence.getDeliverySuggestion("m", "e")).thenReturn(new ChecklistDeliverySuggestionResponse(
+        when(suggestions.suggest("m", "e", false)).thenReturn(new ChecklistDeliverySuggestionResponse(
                 4L, "1", 2, 1, List.of("image-link"), List.of("INSUFFICIENT_RECOMMENDABLE_IMAGES"), List.of(candidate), true));
         when(assessments.available()).thenReturn(true);
 
@@ -135,7 +136,7 @@ class ChecklistEvidenceHttpTest {
                 .andExpect(jsonPath("$.data.suggestedImageEvidenceIds[0]").value("image-link"))
                 .andExpect(jsonPath("$.data.candidates[0].recommendation").value("SUGGESTED"))
                 .andExpect(jsonPath("$.data.warnings[0]").value("INSUFFICIENT_RECOMMENDABLE_IMAGES"));
-        verify(evidence).getDeliverySuggestion("m", "e");
+        verify(suggestions).suggest("m", "e", false);
     }
 
     @Test void contentAssessmentValidatesAccessAndVersionedRequest() throws Exception {
@@ -185,6 +186,7 @@ class ChecklistEvidenceHttpTest {
             var processor = new org.springframework.validation.beanvalidation.MethodValidationPostProcessor();
             processor.setProxyTargetClass(true); return processor;
         }
+        @Bean com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService suggestions() { return org.mockito.Mockito.mock(com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService.class); }
         @Bean IChecklistEvidenceService evidence() {return mock(IChecklistEvidenceService.class);}
         @Bean ChecklistImageContentAssessmentService assessments() {
             return mock(ChecklistImageContentAssessmentService.class);

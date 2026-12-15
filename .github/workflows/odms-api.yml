@@ -1,9 +1,9 @@
 name: ODMS API
 on:
   push:
-    branches: [main]
+    branches: [feat/ci-instrumentation-check]
 concurrency:
-  group: odms-api-main
+  group: odms-api-instrumentation-check
   cancel-in-progress: true
 
 jobs:
@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      packages: write
+      packages: read
     env:
       IMAGE: ghcr.io/odms-sep490/odms-api
     steps:
@@ -36,51 +36,3 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Verify and package with disposable PostgreSQL databases
         run: python3 deploy/odms/verify.py
-      - name: Check whether the deployed app changed
-        id: release
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # Only a test/CI-only commit can opt out of publishing an identical app.
-          if git log -1 --format=%s | grep -Fq "[verify-only]" &&
-             git cat-file -e "$BEFORE^{commit}" 2>/dev/null &&
-             git diff --quiet "$BEFORE" HEAD -- . ':!.github/workflows/odms-api.yml' ':!deploy/odms/verify.py' ':!ondemandmonitoring/src/test/**'; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Prepare isolated build context
-        if: steps.release.outputs.publish == 'true'
-        run: |
-          mkdir "$RUNNER_TEMP/odms-api"
-          cp deploy/odms/api/Dockerfile "$RUNNER_TEMP/odms-api/"
-          cp ondemandmonitoring/target/ondemandmonitoring-*.jar "$RUNNER_TEMP/odms-api/app.jar"
-      - name: Build ARM64 image
-        if: steps.release.outputs.publish == 'true'
-        run: |
-          docker build --platform linux/arm64 \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            -t "$IMAGE:$GITHUB_SHA" "$RUNNER_TEMP/odms-api"
-          docker run --rm --network none --entrypoint sh "$IMAGE:$GITHUB_SHA" -ec '
-            java -version
-            java -Djarmode=tools -jar /app/app.jar list-layers
-            ffmpeg -version >/dev/null
-          '
-      - name: Publish tested revision and promote current main head
-        if: steps.release.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          export DOCKER_CONFIG="$RUNNER_TEMP/ghcr"
-          mkdir -m 700 "$DOCKER_CONFIG"
-          trap 'docker logout ghcr.io >/dev/null' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$GITHUB_SHA"
-          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [[ "$head" == "$GITHUB_SHA" ]]; then
-            docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:main"
-            docker push "$IMAGE:main"
-          else
-            echo "Newer commit on main, skipping promotion"
-          fi

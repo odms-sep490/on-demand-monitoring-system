@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.auth.service.impl.AdminAccountServiceImpl;
 import com.ondemandmonitoring.checklist.service.impl.ChecklistServiceImpl;
 import com.ondemandmonitoring.finance.service.impl.PaymentService;
+import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
+import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.media.service.impl.MediaValidationServiceImpl;
 import com.ondemandmonitoring.mission.service.impl.ChecklistEvidencePolicy;
 import com.ondemandmonitoring.mission.service.impl.MissionChecklistAssignmentServiceImpl;
@@ -22,6 +24,22 @@ import org.junit.jupiter.api.Test;
 class AuditInvocationSnapshotTest {
 
     private final AuditInvocationSnapshot snapshots = new AuditInvocationSnapshot(new ObjectMapper());
+
+    @Test
+    void cyclicPermitAndMissionUseExistingFallbackBeforeJacksonTraversal() throws Exception {
+        var mapper = org.mockito.Mockito.mock(ObjectMapper.class);
+        var audit = new AuditInvocationSnapshot(mapper);
+        var mission = new Mission();
+        var permit = FlightPermit.pendingFor(mission);
+        var method = FlightPermit.class.getMethod("pendingFor", Mission.class);
+        for (Object entity : java.util.List.of(mission, permit)) {
+            var result = audit.result(FlightPermit.class, method, entity, java.util.List.of());
+            assertThat(result.get("output")).isEqualTo(java.util.Map.of(
+                    "type", entity.getClass().getSimpleName(), "snapshot", "unavailable"));
+            assertThat(audit.entityId(FlightPermit.class, method, new Object[0], entity)).isEqualTo("-");
+        }
+        org.mockito.Mockito.verifyNoInteractions(mapper);
+    }
 
     @Test
     void includesHighImpactBusinessChanges() {

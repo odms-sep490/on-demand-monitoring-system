@@ -3,6 +3,8 @@ package com.ondemandmonitoring.audit.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.audit.enums.AuditAction;
+import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
+import com.ondemandmonitoring.mission.domain.Mission;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -275,7 +277,7 @@ public class AuditInvocationSnapshot {
                 }
                 return result;
             }
-            JsonNode tree = objectMapper.valueToTree(value);
+            JsonNode tree = auditTree(value);
             return sanitizeJson(tree, depth + 1);
         } catch (RuntimeException serializationFailure) {
             Map<String, Object> fallback = new LinkedHashMap<>();
@@ -285,6 +287,18 @@ public class AuditInvocationSnapshot {
         } finally {
             seen.remove(value);
         }
+    }
+
+    private JsonNode auditTree(Object value) {
+        // Jackson traverses both sides before sanitizeJson can enforce its depth limit.
+        // Use the existing serialization fallback without walking a cyclic permit graph.
+        if ((value instanceof Mission mission && mission.getFlightPermit() != null
+                && mission.getFlightPermit().getMission() == mission)
+                || (value instanceof FlightPermit permit && permit.getMission() != null
+                && permit.getMission().getFlightPermit() == permit)) {
+            throw new IllegalArgumentException("Circular mission/permit audit snapshot");
+        }
+        return objectMapper.valueToTree(value);
     }
 
     private Object sanitizeJson(JsonNode node, int depth) {
@@ -358,7 +372,7 @@ public class AuditInvocationSnapshot {
         if (isScalar(value)) return null;
         if (seen.put(value, Boolean.TRUE) != null) return null;
         try {
-            JsonNode tree = objectMapper.valueToTree(value);
+            JsonNode tree = auditTree(value);
             return findIdentifier(tree, null, depth + 1, seen);
         } catch (RuntimeException ignored) {
             return null;
@@ -413,7 +427,7 @@ public class AuditInvocationSnapshot {
         if (value instanceof JsonNode node) return findNamedValue(node, name, depth);
         if (isScalar(value)) return null;
         try {
-            return findNamedValue(objectMapper.valueToTree(value), name, depth + 1);
+            return findNamedValue(auditTree(value), name, depth + 1);
         } catch (RuntimeException ignored) {
             return null;
         }

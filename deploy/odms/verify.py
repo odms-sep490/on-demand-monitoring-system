@@ -87,7 +87,9 @@ def check_reports():
     reports = MODULE / "target/surefire-reports"
     required = {"MediaVideoDerivativeTest", "OperatorAcceptAutoPlanningE2ETest"}
     required.update(p.stem for p in (MODULE / "src/test/java").rglob("*PostgresTest.java"))
-    required.discard("ChecklistVisionPostgresTest")  # Requires a live local vision model.
+    required.update({"ChecklistImageVisionClientTest", "ChecklistVisionLocalizationTest",
+                     "ChecklistCustomerSelectionServiceTest", "MissionResultAggregateApprovalTest",
+                     "MissionResultEvidencePolicyV2Test"})
     for report in reports.glob("TEST-*.xml"):
         suite = ElementTree.parse(report).getroot()
         name = suite.get("name").split(".")[-1]

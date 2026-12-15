@@ -12,7 +12,6 @@ import com.ondemandmonitoring.mission.domain.MissionChecklistEvidence;
 import com.ondemandmonitoring.mission.domain.MissionChecklistExecution;
 import com.ondemandmonitoring.mission.domain.MissionResult;
 import com.ondemandmonitoring.mission.dto.request.MissionResultRequest;
-import com.ondemandmonitoring.mission.dto.request.MissionResultReviewRequest;
 import com.ondemandmonitoring.mission.dto.response.MissionResultResponse;
 import com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus;
 import com.ondemandmonitoring.mission.enums.ChecklistExecutionStatus;
@@ -259,7 +258,7 @@ class MissionResultEvidencePolicyV2Test {
 
     @Test
     void upsert_SucceedsWithSufficientEligibleEvidence() {
-        // Item requires 2 IMAGEs, attach 2 valid PENDING_MANAGER_APPROVAL IMAGEs
+        // Item requires 2 IMAGEs, attach 2 valid AVAILABLE IMAGEs
         MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE);
         MediaAsset img2 = createAsset("img-2", "IMAGE", MediaStatus.AVAILABLE);
         attach(img1);
@@ -273,100 +272,49 @@ class MissionResultEvidencePolicyV2Test {
         assertEquals(MissionResultApprovalStatus.APPROVED, response.getApprovalStatus());
     }
 
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test
-    void approve_RejectsWhenEvidenceIsStillPendingManagerApproval() {
-        // For final approval, evidence media must be AVAILABLE (not just PENDING_MANAGER_APPROVAL)
-        MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL);
-        MediaAsset img2 = createAsset("img-2", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL);
-        attach(img1);
-        attach(img2);
-
-        MissionResult pendingResult = new MissionResult();
-        pendingResult.setId("res-1");
-        pendingResult.setMission(mission);
-        pendingResult.setStatus(MissionResultStatus.COMPLETED);
-        pendingResult.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-
-        when(results.findById("res-1")).thenReturn(Optional.of(pendingResult));
-        when(results.findOrderIdByResultId("res-1")).thenReturn(Optional.of("order-1"));
-
-        ApiException ex = assertThrows(ApiException.class, () ->
-                resultService.approve("res-1", new MissionResultReviewRequest()));
-        assertTrue(ex.getErrorCode() == ErrorCode.CHECKLIST_NOT_READY || ex.getErrorCode() == ErrorCode.DELIVERY_NOT_READY);
+    void pendingMediaCanBeSubmittedButCannotBePublished() {
+        attach(createAsset("img-1", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL));
+        attach(createAsset("img-2", "IMAGE", MediaStatus.PENDING_MANAGER_APPROVAL));
+        executionService.requireReadyForSubmission(mission);
+        assertBlocked(ErrorCode.CHECKLIST_NOT_READY);
     }
 
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test
-    void approve_RejectsWhenEvidenceHasWrongMediaTypeEvenIfAvailable() {
-        // Item requires VIDEO, but attached media are AVAILABLE IMAGEs
+    void availableImageCannotSatisfyVideoRequirement() {
         item.setRequiredEvidenceType(RequiredEvidenceType.VIDEO);
         item.setMinimumEvidenceCount(1);
-
-        MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE);
-        attach(img1);
-
-        MissionResult pendingResult = new MissionResult();
-        pendingResult.setId("res-1");
-        pendingResult.setMission(mission);
-        pendingResult.setStatus(MissionResultStatus.COMPLETED);
-        pendingResult.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-
-        when(results.findById("res-1")).thenReturn(Optional.of(pendingResult));
-        when(results.findOrderIdByResultId("res-1")).thenReturn(Optional.of("order-1"));
-
-        ApiException ex = assertThrows(ApiException.class, () ->
-                resultService.approve("res-1", new MissionResultReviewRequest()));
-        assertEquals(ErrorCode.CHECKLIST_NOT_READY, ex.getErrorCode());
-        assertTrue(ex.getMessage().contains("requires at least 1 VIDEO"), ex.getMessage());
+        attach(createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE));
+        assertBlocked(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET);
     }
 
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test
-    void approve_SucceedsWithSufficientAvailableEvidence() {
-        // Item requires 2 IMAGEs, attach 2 AVAILABLE IMAGEs
-        MediaAsset img1 = createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE);
-        MediaAsset img2 = createAsset("img-2", "IMAGE", MediaStatus.AVAILABLE);
-        attach(img1);
-        attach(img2);
-
-        MissionResult pendingResult = new MissionResult();
-        pendingResult.setId("res-1");
-        pendingResult.setMission(mission);
-        pendingResult.setStatus(MissionResultStatus.COMPLETED);
-        pendingResult.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-
-        when(results.findById("res-1")).thenReturn(Optional.of(pendingResult));
-        when(results.findOrderIdByResultId("res-1")).thenReturn(Optional.of("order-1"));
-
-        var approved = resultService.approve("res-1", new MissionResultReviewRequest());
-        assertNotNull(approved);
-        assertEquals(MissionResultApprovalStatus.APPROVED, approved.getApprovalStatus());
+    void availableReserveImageOnlyCountsAfterCustomerSelection() {
+        attach(createAsset("img-1", "IMAGE", MediaStatus.AVAILABLE));
+        var reserve = attach(createAsset("img-2", "IMAGE", MediaStatus.AVAILABLE));
+        reserve.setSelectedForCustomer(false);
+        assertBlocked(ErrorCode.CHECKLIST_NOT_READY);
+        reserve.setSelectedForCustomer(true);
+        var confirmed = resultService.upsert("mission-1", new MissionResultRequest());
+        assertEquals(MissionResultApprovalStatus.APPROVED, confirmed.getApprovalStatus());
+        assertEquals(MissionStatus.COMPLETED, mission.getStatus());
     }
 
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
     @Test
-    void upsertAndApprove_AllowUnableToVerifyWithValidReasonWithoutEvidence() {
-        // Item requires 2 IMAGEs, but execution is UNABLE_TO_VERIFY with reason
+    void inabilityReasonAllowsSubmissionButDoesNotConfirmInspectorCompliance() {
         execution.setExecutionStatus(ChecklistExecutionStatus.UNABLE_TO_VERIFY);
+        execution.setAssessmentStatus(ChecklistAssessmentStatus.NOT_ASSESSED);
         execution.setUnableToVerifyReason("Dense smoke prevented visibility");
+        executionService.requireReadyForSubmission(mission);
+        assertBlocked(ErrorCode.CHECKLIST_NOT_READY);
+    }
 
-        MissionResultRequest req = new MissionResultRequest();
-        req.setStatus(MissionResultStatus.COMPLETED);
-
-        var upsertResponse = resultService.upsert("mission-1", req);
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, upsertResponse.getApprovalStatus());
-
-        MissionResult pendingResult = new MissionResult();
-        pendingResult.setId("res-1");
-        pendingResult.setMission(mission);
-        pendingResult.setStatus(MissionResultStatus.COMPLETED);
-        pendingResult.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-
-        when(results.findById("res-1")).thenReturn(Optional.of(pendingResult));
-        when(results.findOrderIdByResultId("res-1")).thenReturn(Optional.of("order-1"));
-
-        var approveResponse = resultService.approve("res-1", new MissionResultReviewRequest());
-        assertEquals(MissionResultApprovalStatus.APPROVED, approveResponse.getApprovalStatus());
+    private void assertBlocked(ErrorCode expected) {
+        var error = assertThrows(ApiException.class,
+                () -> resultService.upsert("mission-1", new MissionResultRequest()));
+        assertEquals(expected, error.getErrorCode());
+        assertEquals(MissionStatus.IN_PROGRESS, mission.getStatus());
+        verify(results, never()).saveAndFlush(any());
+        verify(completionPolicy, never()).completeIfReady(any());
     }
 }

@@ -4,7 +4,11 @@ import com.ondemandmonitoring.common.exception.*;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.IMediaAssetService;
 import com.ondemandmonitoring.mission.domain.*;
-import com.ondemandmonitoring.mission.dto.request.MissionResultReviewRequest;
+import com.ondemandmonitoring.mission.dto.request.MissionResultRequest;
+import com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService;
+import com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy;
+import com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy;
+import static org.springframework.test.util.ReflectionTestUtils.setField;
 import com.ondemandmonitoring.mission.enums.*;
 import com.ondemandmonitoring.mission.mapper.MissionResultMapper;
 import com.ondemandmonitoring.mission.repository.*;
@@ -26,104 +30,134 @@ class MissionResultAggregateApprovalTest {
     IMissionChecklistExecutionService checklist = mock(IMissionChecklistExecutionService.class);
     IOrderExecutionCompletionPolicy completion = mock(IOrderExecutionCompletionPolicy.class);
     AuthenticatedUserResolver user = mock(AuthenticatedUserResolver.class);
+    IMissionAuthorizationService auth = mock(IMissionAuthorizationService.class);
+    EvidenceHandoffPolicy handoff = mock(EvidenceHandoffPolicy.class);
+    InspectionCorrectionPolicy corrections = mock(InspectionCorrectionPolicy.class);
+    IDeliveryWorkflowService delivery = mock(IDeliveryWorkflowService.class);
     MissionResultService service = new MissionResultService(results, missions, media, mock(IMediaAssetService.class),
-            mapper, completion, checklist, user, mock(IMissionAuthorizationService.class));
+            mapper, completion, checklist, user, auth);
     Order order; Mission mission; MissionResult result; IOrderExecutionCompletionPolicy.LockedExecution aggregate;
 
     @BeforeEach void setup() {
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"inspectionCorrections",mock(com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy.class));
+        setField(service, "inspectionCorrections", corrections);
+        setField(service, "evidenceHandoff", handoff);
+        setField(service, "deliveryWorkflow", delivery);
         order = new Order(); order.setId("o"); order.setOrderStatus(OrderStatus.APPROVED);
         order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED); order.getExecutionPlan().setRevision(4);
-        mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.COMPLETED);
+        mission = new Mission(); mission.setId("m"); mission.setOrder(order); mission.setStatus(MissionStatus.IN_PROGRESS);
+        mission.setActualEndAt(java.time.Instant.now());
+        mission.setCompletedAt(mission.getActualEndAt());
         result = new MissionResult(); result.setId("r"); result.setMission(mission); result.setStatus(MissionResultStatus.COMPLETED);
-        result.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        aggregate = new IOrderExecutionCompletionPolicy.LockedExecution(order, List.of(mission));
-        when(results.findOrderIdByResultId("r")).thenReturn(Optional.of("o"));
+        result.setApprovalStatus(MissionResultApprovalStatus.DRAFT);
+        var sibling = new Mission();
+        sibling.setId("second");
+        sibling.setOrder(order);
+        sibling.setStatus(MissionStatus.IN_PROGRESS);
+        aggregate = new IOrderExecutionCompletionPolicy.LockedExecution(order, List.of(sibling, mission));
+        when(missions.findOrderIdByMissionId("m")).thenReturn(Optional.of("o"));
         when(completion.lockAggregate("o")).thenReturn(aggregate);
-        when(results.findById("r")).thenReturn(Optional.of(result));
+        when(results.findByMissionId("m")).thenReturn(Optional.of(result));
         when(results.saveAndFlush(result)).thenReturn(result);
-        when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of());
-        when(user.getCurrentUserId()).thenReturn("manager");
-    }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void multiMissionApprovalUsesOrderFirstBoundaryThenReevaluatesAggregate() {
-        service.approve("r", null);
-        var sequence = inOrder(results, completion, checklist);
-        sequence.verify(results).findOrderIdByResultId("r");
-        sequence.verify(completion).lockAggregate("o"); sequence.verify(results).findById("r");
-        sequence.verify(checklist).requireMaterialized(mission); sequence.verify(checklist).requireReadyForFinalApproval(mission);
-        sequence.verify(results).saveAndFlush(result); sequence.verify(completion).completeIfReady(aggregate);
-        assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
-        assertEquals(OrderStatus.APPROVED, order.getOrderStatus());
-        verifyNoInteractions(missions);
-    }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void approvedReplayReevaluatesWithoutReplacingReviewAuditOrSavingResult() {
-        result.setApprovalStatus(MissionResultApprovalStatus.APPROVED); result.setReviewedBy("original-manager");
-        result.setReviewNote("Original review"); result.setApprovedAt(java.time.Instant.now());
-        var approvedAt = result.getApprovedAt(); var request = new MissionResultReviewRequest(); request.setNote("Changed");
-        service.approve("r", request);
-        assertEquals(approvedAt, result.getApprovedAt()); assertEquals("original-manager", result.getReviewedBy());
-        assertEquals("Original review", result.getReviewNote()); verify(results, never()).saveAndFlush(any());
-        verify(completion).completeIfReady(aggregate); verify(user, never()).getCurrentUserId();
-    }
-    @Test void rejectedResultCannotApprove() {
-        result.setApprovalStatus(MissionResultApprovalStatus.REJECTED);
-        assertThrows(ApiException.class, () -> service.approve("r", null));
-        verify(completion, never()).completeIfReady(any()); verify(results, never()).saveAndFlush(any());
-    }
-    @Test void readinessFailurePreventsApproval() {
-        doThrow(new ApiException(ErrorCode.CHECKLIST_NOT_READY)).when(checklist).requireReadyForFinalApproval(mission);
-        assertThrows(ApiException.class, () -> service.approve("r", null));
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, result.getApprovalStatus());
-        verify(completion, never()).completeIfReady(any()); verify(results, never()).saveAndFlush(any());
-    }
-    @Test void queryMappingDoesNotReplaceManagedResultMediaCollection() {
-        var original = result.getMediaFiles(); when(results.findByMissionId("m")).thenReturn(Optional.of(result));
-        service.getByMissionId("m"); assertSame(original, result.getMediaFiles());
-        verifyNoInteractions(completion); verify(results, never()).saveAndFlush(any());
+        when(auth.canSubmitMissionResult("m")).thenReturn(true);
+        when(user.getCurrentUserId()).thenReturn("inspector");
     }
 
-    private void ordered(int images, int videos) {
-        var deliverable = com.ondemandmonitoring.order.domain.OrderDeliverable.builder()
-                .requirement(Map.of("imageQuantity", images, "videoQuantity", videos)).build();
-        order.setDeliverables(new ArrayList<>(List.of(deliverable)));
-    }
-    private com.ondemandmonitoring.media.domain.MediaAsset asset(String id, String type, String checksum) {
-        var a = new com.ondemandmonitoring.media.domain.MediaAsset();
-        a.setId(id); a.setType(type); a.setChecksumSha256(checksum);
-        a.setMediaStatus(com.ondemandmonitoring.media.enums.MediaStatus.AVAILABLE);
-        return a;
-    }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void shortfallAgainstTheOrderedMediaNeedsAWrittenReason() {
-        ordered(10, 1);
-        when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of(
-                asset("a1", "IMAGE", "sha-1"), asset("a2", "IMAGE", "sha-1"), asset("a3", "IMAGE", "sha-2")));
-        var ex = assertThrows(ApiException.class, () -> service.approve("r", null));
-        assertEquals(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET, ex.getErrorCode());
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, result.getApprovalStatus());
-    }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void shortfallIsAllowedWithAReason() {
-        ordered(10, 1);
-        var review = new MissionResultReviewRequest(); review.setNote("Khach dong y giao thieu");
-        service.approve("r", review);
+    @Test void confirmationLocksOrderBeforeReviewAndPublishesAfterReevaluation() {
+        var request = new MissionResultRequest();
+        request.setReviewedBy("spoofed");
+        service.upsert("m", request);
+        var sequence = inOrder(missions, completion, checklist, handoff, corrections, results, delivery);
+        sequence.verify(missions).findOrderIdByMissionId("m");
+        sequence.verify(completion).lockAggregate("o");
+        sequence.verify(checklist).requireMaterialized(mission);
+        sequence.verify(results).findByMissionId("m");
+        sequence.verify(handoff).requireReviewable("m");
+        sequence.verify(corrections).requireResolved("m");
+        sequence.verify(checklist).requireReadyForInspectorApproval(mission);
+        sequence.verify(missions).saveAndFlush(mission);
+        sequence.verify(results).saveAndFlush(result);
+        sequence.verify(completion).completeIfReady(aggregate);
+        sequence.verify(delivery).publishInspectedResults("o");
         assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
+        assertEquals("inspector", result.getReviewedBy());
+        assertTrue(result.isInspectorConfirmed());
+        assertEquals(MissionStatus.COMPLETED, mission.getStatus());
+        assertEquals(MissionStatus.IN_PROGRESS, aggregate.missions().getFirst().getStatus());
     }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void enoughDistinctFilesNeedNoReason() {
-        ordered(2, 1);
-        when(media.findByMissionIdOrderByCapturedAtDesc("m")).thenReturn(List.of(
-                asset("a1", "IMAGE", "sha-1"), asset("a2", "IMAGE", "sha-2"), asset("v1", "VIDEO", "sha-3")));
-        service.approve("r", null);
-        assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
+
+    @Test void approvedReplayRetriesPublicationWithoutOverwritingAudit() {
+        mission.setStatus(MissionStatus.COMPLETED);
+        result.setApprovalStatus(MissionResultApprovalStatus.APPROVED);
+        result.setReviewedBy("original-inspector");
+        result.setNotes("Original report");
+        var approvedAt = java.time.Instant.now();
+        result.setApprovedAt(approvedAt);
+        var request = new MissionResultRequest();
+        request.setNotes("Changed");
+        service.upsert("m", request);
+        assertEquals(approvedAt, result.getApprovedAt());
+        assertEquals("original-inspector", result.getReviewedBy());
+        assertEquals("Original report", result.getNotes());
+        verify(results, never()).saveAndFlush(any());
+        verify(missions, never()).saveAndFlush(any());
+        verify(completion, never()).completeIfReady(any());
+        verify(delivery).publishInspectedResults("o");
     }
-    @org.junit.jupiter.api.Disabled("Manager approve route retired in c2fc0c2c2 (denyAll); inspection is confirmed through upsert")
-    @Test void ordersWithoutPerTypeQuantitiesAreNotChecked() {
-        order.setDeliverables(new ArrayList<>(List.of(com.ondemandmonitoring.order.domain.OrderDeliverable.builder()
-                .requirement(Map.of("mediaType", "IMAGE", "quantity", 10)).build())));
-        service.approve("r", null);
-        assertEquals(MissionResultApprovalStatus.APPROVED, result.getApprovalStatus());
+
+    @Test void retiredManagerRouteCannotApprove() {
+        assertEquals(ErrorCode.ACCESS_DENIED, assertThrows(ApiException.class,
+                () -> service.approve("r", null)).getErrorCode());
+        verifyNoInteractions(results, completion, delivery);
+    }
+
+    @Test void readinessFailurePreventsApproval() {
+        doThrow(new ApiException(ErrorCode.CHECKLIST_NOT_READY)).when(checklist).requireReadyForInspectorApproval(mission);
+        assertBlocked(ErrorCode.CHECKLIST_NOT_READY);
+    }
+
+    @Test void queryMappingDoesNotReplaceManagedResultMediaCollection() {
+        var original = result.getMediaFiles();
+        service.getByMissionId("m");
+        assertSame(original, result.getMediaFiles());
+        verifyNoInteractions(completion, delivery);
+        verify(results, never()).saveAndFlush(any());
+    }
+
+    @Test void notesCannotOverrideSelectedMediaShortfall() {
+        doThrow(new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET))
+                .when(checklist).requireReadyForInspectorApproval(mission);
+        assertBlocked(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
+    }
+
+    @Test void missingPostflightAcceptancePreventsConfirmation() {
+        mission.setCompletedAt(null);
+        assertBlocked(ErrorCode.MISSION_STATUS_INVALID);
+        verifyNoInteractions(handoff);
+    }
+
+    @Test void unresolvedCorrectionsPreventConfirmation() {
+        doThrow(new ApiException(ErrorCode.CHECKLIST_NOT_READY)).when(corrections).requireResolved("m");
+        assertBlocked(ErrorCode.CHECKLIST_NOT_READY);
+        verify(checklist, never()).requireReadyForInspectorApproval(any());
+    }
+
+    @Test void unauthorizedInspectorCannotEvenReplayAnApprovedResult() {
+        result.setApprovalStatus(MissionResultApprovalStatus.APPROVED);
+        when(auth.canSubmitMissionResult("m")).thenReturn(false);
+        assertEquals(ErrorCode.ACCESS_DENIED, assertThrows(ApiException.class,
+                () -> service.upsert("m", new MissionResultRequest())).getErrorCode());
+        verifyNoInteractions(results, delivery);
+    }
+
+    private void assertBlocked(ErrorCode expected) {
+        var request = new MissionResultRequest();
+        request.setNotes("Customer agrees to fewer files");
+        assertEquals(expected, assertThrows(ApiException.class, () -> service.upsert("m", request)).getErrorCode());
+        assertEquals(MissionResultApprovalStatus.DRAFT, result.getApprovalStatus());
+        assertEquals(MissionStatus.IN_PROGRESS, mission.getStatus());
+        verify(completion, never()).completeIfReady(any());
+        verify(results, never()).saveAndFlush(any());
+        verify(missions, never()).saveAndFlush(any());
+        verifyNoInteractions(delivery);
     }
 }

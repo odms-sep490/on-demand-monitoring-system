@@ -1,9 +1,8 @@
 package com.ondemandmonitoring.checklist;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ondemandmonitoring.ai.client.ChecklistImageVisionClient;
-import com.ondemandmonitoring.ai.config.ChecklistVisionProperties;
-import com.ondemandmonitoring.ai.config.OpenRouterProperties;
+import static com.ondemandmonitoring.checklist.ChecklistPostgresTest.SCHEMA;
+import com.ondemandmonitoring.ai.client.OpenRouterFixture;
 import com.ondemandmonitoring.aiops.config.AiModelSeedDataInitializer;
 import com.ondemandmonitoring.aiops.service.ChecklistVisionIncidentService;
 import com.ondemandmonitoring.aiops.service.ChecklistVisionRuntime;
@@ -57,20 +56,28 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Real PostgreSQL and Ollama. Authentication and object storage are controlled test fixtures. */
+/** Use the existing evidence fixture without inheriting its test cases. */
 @SpringJUnitConfig(ChecklistVisionPostgresTest.VisionConfig.class)
-@EnabledIfEnvironmentVariable(named = "ODMS_TEST_LOCAL_VISION", matches = "true")
-class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTest {
+@EnabledIfEnvironmentVariable(named = "ODMS_CHECKLIST_TEST_JDBC_URL",
+        matches = "jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/odms_checklist_verification")
+@org.springframework.test.annotation.DirtiesContext
+class ChecklistVisionPostgresTest {
+    @org.springframework.beans.factory.annotation.Autowired
+    ChecklistEvidenceIntegrationPostgresTest fixture;
+
+    @org.junit.jupiter.api.AfterEach void cleanup() { fixture.cleanup(); }
+
     @Test
     void seedsUniqueCatalogAndAssessesPersistedOrderSnapshotsThroughInspectorEndpoint() throws Exception {
-        service("Giám sát công trình");
-        transaction.executeWithoutResult(tx -> {
-            var seed = new ChecklistDefaultSeedInitializer(services, definitions, links);
+        fixture.prepare();
+        fixture.service("Giám sát công trình");
+        fixture.transaction.executeWithoutResult(tx -> {
+            var seed = new ChecklistDefaultSeedInitializer(fixture.services, fixture.definitions, fixture.links);
             seed.run(null);
             seed.run(null);
         });
-        var jdbc = new JdbcTemplate(dataSource);
-        assertEquals(21L, definitions.count());
+        var jdbc = new JdbcTemplate(fixture.dataSource);
+        assertEquals(21L, fixture.definitions.count());
         assertEquals(21L, jdbc.queryForObject(
                 "select count(distinct normalized_content) from checklist_definitions", Long.class));
         assertEquals(0, jdbc.queryForObject("""
@@ -79,23 +86,23 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
                     group by normalized_content having count(*) > 1
                 ) duplicates
                 """, Integer.class));
-        var seeded = definitions.findBySeedCode(ChecklistDefaults.code(20)).orElseThrow();
+        var seeded = fixture.definitions.findBySeedCode(ChecklistDefaults.code(20)).orElseThrow();
         assertEquals("Chụp ảnh các mặt ngoài công trình", seeded.getContent());
         assertFalse(seeded.getImageAssessmentCriteria().isEmpty());
-        transaction.executeWithoutResult(tx ->
-                new ChecklistPricingSeedInitializer(definitions, defaultPrices).run(null));
-        String seedService = service("Seed photo criteria QA");
+        fixture.transaction.executeWithoutResult(tx ->
+                new ChecklistPricingSeedInitializer(fixture.definitions, defaultPrices).run(null));
+        String seedService = fixture.service("Seed photo criteria QA");
         for (int number = 1; number <= ChecklistDefaults.CONTENTS.size(); number++) {
-            var definition = definitions.findBySeedCode(ChecklistDefaults.code(number)).orElseThrow();
+            var definition = fixture.definitions.findBySeedCode(ChecklistDefaults.code(number)).orElseThrow();
             if (ChecklistDefaultPricing.forNumber(number).includedImages() > 0) {
                 assertFalse(definition.getImageAssessmentCriteria().isEmpty(), definition.getSeedCode());
-                assignments.assign(seedService, assignment(definition.getId(), number));
+                fixture.assignments.assign(seedService, fixture.assignment(definition.getId(), number));
             } else {
                 assertNull(definition.getImageAssessmentCriteria());
             }
         }
 
-        String serviceId = service("AI snapshot QA");
+        String serviceId = fixture.service("AI snapshot QA");
         String originalCriterion = "A black rectangle is visible on a white background.";
         String updatedCriterion = "A large red triangle is visible on the white background.";
         var configuration = new ChecklistRequest();
@@ -104,17 +111,17 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
         configuration.setStandardAreaM2(BigDecimal.valueOf(500000));
         configuration.setIncludedImageCount(1);
         configuration.setImageAssessmentCriteria(List.of(originalCriterion));
-        String checklistId = catalog.create(configuration).getId();
-        assignments.assign(serviceId, assignment(checklistId, 0));
+        String checklistId = fixture.catalog.create(configuration).getId();
+        fixture.assignments.assign(serviceId, fixture.assignment(checklistId, 0));
 
-        var request = orderRequest(serviceId);
-        String originalOrder = orderService.createOrder(request).getId();
-        String originalItem = snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(originalOrder).getFirst().getId();
+        var request = fixture.orderRequest(serviceId);
+        String originalOrder = fixture.orderService.createOrder(request).getId();
+        String originalItem = fixture.snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(originalOrder).getFirst().getId();
         configuration.setImageAssessmentCriteria(List.of(updatedCriterion));
-        catalog.update(checklistId, configuration);
-        String updatedOrder = orderService.createOrder(request).getId();
-        var updatedItem = snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(updatedOrder).getFirst();
-        assertEquals(List.of(originalCriterion), snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot());
+        fixture.catalog.update(checklistId, configuration);
+        String updatedOrder = fixture.orderService.createOrder(request).getId();
+        var updatedItem = fixture.snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(updatedOrder).getFirst();
+        assertEquals(List.of(originalCriterion), fixture.snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot());
         assertEquals(List.of(updatedCriterion), updatedItem.getImageAssessmentCriteriaSnapshot());
         assertEquals(originalCriterion, jdbc.queryForObject(
                 "select image_assessment_criteria_snapshot ->> 0 from order_checklist_items where id=?",
@@ -123,13 +130,13 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
                 "select image_assessment_criteria ->> 0 from checklist_definitions where id=?",
                 String.class, checklistId));
         request.setServiceId(seedService);
-        when(serviceDeliverables.existsByServiceIdAndDeliverableTypeId(eq(seedService), anyString()))
+        when(fixture.serviceDeliverables.existsByServiceIdAndDeliverableTypeId(eq(seedService), anyString()))
                 .thenReturn(true);
-        String seedOrder = orderService.createOrder(request).getId();
-        var seedSnapshots = snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(seedOrder);
+        String seedOrder = fixture.orderService.createOrder(request).getId();
+        var seedSnapshots = fixture.snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(seedOrder);
         assertEquals(20, seedSnapshots.size());
-        transaction.executeWithoutResult(tx -> {
-            for (var snapshot : snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(seedOrder)) {
+        fixture.transaction.executeWithoutResult(tx -> {
+            for (var snapshot : fixture.snapshots.findAllByOrderIdOrderByDisplayOrderAscIdAsc(seedOrder)) {
                 assertFalse(snapshot.getImageAssessmentCriteriaSnapshot().isEmpty());
                 assertEquals(snapshot.getSourceChecklist().getImageAssessmentCriteria(),
                         snapshot.getImageAssessmentCriteriaSnapshot());
@@ -140,10 +147,6 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
         when(storage.open("test", "qa-preview.jpg")).thenAnswer(call ->
                 new IMediaObjectStorage.StoredObjectStream(new ByteArrayInputStream(jpeg),
                         (long) jpeg.length, "image/jpeg"));
-        var properties = new ChecklistVisionProperties();
-        properties.setEnabled(true);
-        properties.setProvider(ChecklistVisionProperties.Provider.OLLAMA);
-        properties.setModel("qwen3-vl:2b-instruct");
         var mapper = new ObjectMapper();
         var auditDb = isolatedAuditDatabase();
         new AiModelSeedDataInitializer(auditDb).run(null);
@@ -151,12 +154,13 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
         var incidentBeans = new org.springframework.beans.factory.support.StaticListableBeanFactory();
         incidentBeans.addBean("incidents", new ChecklistVisionIncidentService(auditDb));
         ReflectionTestUtils.setField(runtime, "incidents", incidentBeans.getBeanProvider(ChecklistVisionIncidentService.class));
-        var prompts = new PromptManagementService(auditDb, mapper, new PromptTemplateRenderer(), resolver,
+        var prompts = new PromptManagementService(auditDb, mapper, new PromptTemplateRenderer(), fixture.resolver,
                 mock(com.ondemandmonitoring.aiops.service.IAiOperationsService.class),
                 mock(com.ondemandmonitoring.prompt.PromptRuntimeModelResolver.class));
         prompts.ensureSchema();
         var activePrompt = prompts.resolve("checklist.image-vision.system", java.util.Map.of());
-        var vision = new ChecklistImageVisionClient(properties, new OpenRouterProperties(), mapper);
+        var router = new OpenRouterFixture();
+        var vision = router.client;
         ReflectionTestUtils.setField(vision, "runtime", runtime);
         ReflectionTestUtils.setField(vision, "promptManagement", prompts);
         org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
@@ -164,50 +168,50 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
                         List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_INSPECTOR"))));
         try {
             var settingsRepository = new JpaRepositoryFactory(
-                    SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
+                    SharedEntityManagerCreator.createSharedEntityManager(fixture.entityManagerFactory))
                     .getRepository(com.ondemandmonitoring.ai.repository.ChecklistImageAiSettingsRepository.class);
             var settings = new com.ondemandmonitoring.ai.service.ChecklistImageAiSettingsService(
                     settingsRepository, vision, Clock.systemUTC());
             var assessment = new ChecklistImageContentAssessmentService(
-                    evidenceService, storage, vision, resolver, Clock.systemUTC(), settings);
+                    fixture.evidenceService, storage, vision, fixture.resolver, Clock.systemUTC(), settings);
             ReflectionTestUtils.setField(assessment, "runtime", runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(evidenceService, assessment, new com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService(evidenceService, mock(com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.class), mock(com.ondemandmonitoring.imagequality.ImageQualityService.class))))
+            var mvc = MockMvcBuilders.standaloneSetup(new ChecklistEvidenceController(fixture.evidenceService, assessment, new com.ondemandmonitoring.mission.service.impl.ChecklistDeliverySuggestionService(fixture.evidenceService, mock(com.ondemandmonitoring.imagequality.DeliveryImageQualityReader.class), mock(com.ondemandmonitoring.imagequality.ImageQualityService.class))))
                     .setControllerAdvice(new com.ondemandmonitoring.common.exception.GlobalExceptionHandler()).build();
             for (String orderId : List.of(originalOrder, updatedOrder)) {
-                transaction.executeWithoutResult(tx -> {
-                    var order = orders.findById(orderId).orElseThrow();
+                fixture.transaction.executeWithoutResult(tx -> {
+                    var order = fixture.orders.findById(orderId).orElseThrow();
                     order.getExecutionPlan().setStatus(ExecutionPlanStatus.FINALIZED);
                     order.getExecutionPlan().setRevision(1);
                     order.getExecutionPlan().setFinalizedAt(java.time.Instant.now());
-                    order.getExecutionPlan().setFinalizedBy(resolver.getCurrentUser().getId());
+                    order.getExecutionPlan().setFinalizedBy(fixture.resolver.getCurrentUser().getId());
                 });
-                String missionId = legacyMission(orderId, request(orderId)).getId();
-                setStatus(missionId, MissionStatus.PENDING_REVIEW);
-                when(auth.canSelectCustomerEvidence(missionId)).thenReturn(true);
-                when(auth.canAssessMonitoringChecklist(missionId)).thenReturn(true);
-                String inspectorId = resolver.getCurrentUser().getId();
-                when(resolver.getCurrentUserId()).thenReturn(inspectorId);
-                String mediaId = asset(missionId, MediaStatus.AVAILABLE);
-                transaction.executeWithoutResult(tx -> {
-                    var media = mediaRepository.findById(mediaId).orElseThrow();
+                String missionId = fixture.legacyMission(orderId, fixture.request(orderId)).getId();
+                fixture.setStatus(missionId, MissionStatus.PENDING_REVIEW);
+                when(fixture.auth.canSelectCustomerEvidence(missionId)).thenReturn(true);
+                when(fixture.auth.canAssessMonitoringChecklist(missionId)).thenReturn(true);
+                String inspectorId = fixture.resolver.getCurrentUser().getId();
+                when(fixture.resolver.getCurrentUserId()).thenReturn(inspectorId);
+                String mediaId = fixture.asset(missionId, MediaStatus.AVAILABLE);
+                fixture.transaction.executeWithoutResult(tx -> {
+                    var media = fixture.mediaRepository.findById(mediaId).orElseThrow();
                     media.setDerivativeStatus(MediaDerivativeStatus.READY);
                     media.setPreviewKey("qa-preview.jpg");
                     media.setPreviewSizeBytes((long) jpeg.length);
                 });
-                String evidenceId = evidenceService.attach(missionId, attachRequest(missionId, mediaId)).getFirst().getEvidenceId();
-                var execution = row(missionId);
+                String evidenceId = fixture.evidenceService.attach(missionId, fixture.attachRequest(missionId, mediaId)).getFirst().getEvidenceId();
+                var execution = fixture.row(missionId);
                 var review = new ChecklistExecutionUpdateRequest();
                 review.setExpectedVersion(execution.getVersion());
                 review.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);
                 review.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
                 review.setAssessmentNote("QA Inspector reviewed the target.");
-                executionService.update(missionId, execution.getId(), review);
-                execution = row(missionId);
+                fixture.executionService.update(missionId, execution.getId(), review);
+                execution = fixture.row(missionId);
                 String executionId = execution.getId();
                 var assessmentRequest = new com.ondemandmonitoring.mission.dto.request.ChecklistImageContentAssessmentRequest(
                         execution.getVersion(), "en");
-                var savedCriteria = snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot();
-                transaction.executeWithoutResult(tx -> settings.update(
+                var savedCriteria = fixture.snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot();
+                fixture.transaction.executeWithoutResult(tx -> settings.update(
                         new com.ondemandmonitoring.ai.service.ChecklistImageAiSettingsService.UpdateRequest(
                                 false, settings.current().version()), inspectorId));
                 assertFalse(assessment.available());
@@ -229,24 +233,26 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
                 assertEquals("CHECKLIST_VISION_GUARDRAIL", security.get("event_type"));
                 assertEquals("CHECKLIST_IMAGE_ASSESSMENT_DISABLED", security.get("summary"));
                 assertEquals(0, auditDb.queryForObject("SELECT count(*) FROM ai_incidents", Integer.class));
-                transaction.executeWithoutResult(tx -> settings.update(
+                fixture.transaction.executeWithoutResult(tx -> settings.update(
                         new com.ondemandmonitoring.ai.service.ChecklistImageAiSettingsService.UpdateRequest(
                                 true, settings.current().version()), inspectorId));
                 var switchOff = new ChecklistRequest();
                 switchOff.setContent(configuration.getContent());
                 switchOff.setImageAssessmentEnabled(false);
-                catalog.update(checklistId, switchOff);
+                fixture.catalog.update(checklistId, switchOff);
                 auditsBefore = auditCount(auditDb);
                 assertEquals(com.ondemandmonitoring.common.exception.ErrorCode.CHECKLIST_IMAGE_ASSESSMENT_DISABLED,
                         assertThrows(com.ondemandmonitoring.common.exception.ApiException.class,
                                 () -> assessment.assess(missionId, executionId, evidenceId, assessmentRequest)).getErrorCode());
                 assertEquals(auditsBefore + 1, auditCount(auditDb), "One audit for the disabled catalog request");
-                assertEquals(savedCriteria, snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot());
+                assertEquals(savedCriteria, fixture.snapshots.findById(originalItem).orElseThrow().getImageAssessmentCriteriaSnapshot());
                 switchOff.setImageAssessmentEnabled(true);
-                catalog.update(checklistId, switchOff);
+                fixture.catalog.update(checklistId, switchOff);
                 String expectedCriterion = orderId.equals(originalOrder) ? originalCriterion : updatedCriterion;
                 auditsBefore = auditCount(auditDb);
                 String expectedVerdict = orderId.equals(originalOrder) ? "MATCH" : "MISMATCH";
+                router.respond(expectedCriterion, "PHOTO_1", expectedCriterion, expectedVerdict,
+                        "A black rectangle is visible on white.");
                 var result = mvc.perform(post("/api/missions/{mission}/checklist-executions/{execution}/evidence/{evidence}/content-assessment",
                                 missionId, execution.getId(), evidenceId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -290,14 +296,14 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
             }
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
-            ReflectionTestUtils.invokeMethod(vision, "close");
+            router.close();
         }
     }
 
     private JdbcTemplate isolatedAuditDatabase() {
         // PromptManagementService owns runtime DDL. Exclude the public fallback so IF NOT EXISTS
         // cannot reuse an application registry table outside this disposable schema.
-        var source = (org.springframework.jdbc.datasource.DriverManagerDataSource) dataSource;
+        var source = (org.springframework.jdbc.datasource.DriverManagerDataSource) fixture.dataSource;
         assertTrue(SCHEMA.matches("checklist_verify_[a-f0-9]{32}"));
         var isolated = new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 source.getUrl().replace(",public", ""), source.getUsername(), source.getPassword());
@@ -335,6 +341,10 @@ class ChecklistVisionPostgresTest extends ChecklistEvidenceIntegrationPostgresTe
     @Configuration
     @Import(ChecklistEvidenceIntegrationPostgresTest.EvidenceConfig.class)
     static class VisionConfig {
+        @Bean ChecklistEvidenceIntegrationPostgresTest fixture() {
+            return new ChecklistEvidenceIntegrationPostgresTest();
+        }
+
         @Bean @Primary
         IChecklistEvidenceService visionEvidence(EntityManagerFactory factory, OrderRepository orders,
                 MissionRepository missions, MissionChecklistExecutionRepository executions,

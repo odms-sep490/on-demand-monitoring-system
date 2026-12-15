@@ -53,16 +53,21 @@ class ContractTemplatePostgresTest {
   }
 
   @Test void lifecycleWithRealTransactionsAndIsolatedStorage() throws Exception {
-    var url = "jdbc:postgresql://localhost:5433/" + System.getenv("ODMS_TEMPLATE_TEST_DB");
-    var ds = new DriverManagerDataSource(url, System.getenv("SPRING_DATASOURCE_USERNAME"),
-        System.getenv("SPRING_DATASOURCE_PASSWORD"));
+    var url = System.getenv("ODMS_TEMPLATE_TEST_JDBC_URL");
+    assertTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:(?!5433/)[0-9]+/" + System.getenv("ODMS_TEMPLATE_TEST_DB")));
+    var ds = new DriverManagerDataSource(url, System.getenv("ODMS_TEMPLATE_TEST_DB_USER"),
+        System.getenv("ODMS_TEMPLATE_TEST_DB_PASSWORD"));
     var db = new JdbcTemplate(ds);
     assertEquals(System.getenv("ODMS_TEMPLATE_TEST_DB"), db.queryForObject("select current_database()",String.class));
     String schema = "ct_" + UUID.randomUUID().toString().replace("-","");
     db.execute("CREATE SCHEMA " + schema);
     try (var ctx = new AnnotationConfigApplicationContext()) {
-      db.execute("CREATE TABLE "+schema+".users AS SELECT id,full_name FROM public.users");
-      db.execute("CREATE TABLE "+schema+".object_cleanup_outbox (LIKE public.object_cleanup_outbox INCLUDING ALL)");
+      db.execute("CREATE TABLE "+schema+".users (id varchar(36) primary key, full_name varchar(100))");
+      db.execute("INSERT INTO "+schema+".users VALUES ('actor', 'Test Admin')");
+      String bootstrap = new org.springframework.core.io.ClassPathResource("seeddata/migrations/bootstrap_after_hibernate.sql")
+          .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+      int start = bootstrap.indexOf("CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox");
+      db.execute(bootstrap.substring(start, bootstrap.indexOf(";", start) + 1).replace("public.",schema+"."));
       var scoped = new DriverManagerDataSource(url+"?currentSchema="+schema, ds.getUsername(), ds.getPassword());
       ctx.registerBean(DriverManagerDataSource.class, () -> scoped);
       ctx.register(Config.class);
@@ -73,7 +78,7 @@ class ContractTemplatePostgresTest {
       var jdbc = ctx.getBean(JdbcTemplate.class);
       var orders = ctx.getBean(OrderRepository.class);
       var order = new Order();
-      order.setOrderCode(db.queryForObject("SELECT order_code FROM orders ORDER BY id LIMIT 1",String.class));
+      order.setOrderCode("ORD-20261215-ABC123");
       when(orders.findById("ord")).thenReturn(Optional.of(order));
       when(ctx.getBean(IOrderAuthorizationService.class).canViewOrder("ord")).thenReturn(true);
       when(ctx.getBean(AuthenticatedUserResolver.class).getCurrentUserId()).thenReturn("actor");

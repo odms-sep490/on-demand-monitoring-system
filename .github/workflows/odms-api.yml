@@ -1,18 +1,34 @@
 name: ODMS API
 on:
+  pull_request:
+    branches: [dev, main]
   push:
-    branches: [main]
+    branches: [dev, main]
+
 concurrency:
-  group: odms-api-main
+  group: odms-api-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  publish:
-    if: github.repository == 'odms-sep490/on-demand-monitoring-system'
+  verify:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-api
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'odms-sep490/on-demand-monitoring-system'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
       packages: write
     env:
       IMAGE: ghcr.io/odms-sep490/odms-api
@@ -21,48 +37,25 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Test deployment logic without server access
-        working-directory: deploy/odms
-        run: python3 -B test_update.py
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: ondemandmonitoring/pom.xml
-      - name: Install video test tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-      - name: Check report rules
-        run: python3 -B .github/scripts/test_ci_report.py
-      - name: Verify and package with disposable PostgreSQL databases
-        id: verify
-        run: python3 deploy/odms/verify.py
-
-      - name: Summarize tests and block incomplete runs
-        if: always() && !cancelled()
-        env:
-          RESULT: ${{ steps.verify.outcome }}
-        run: >-
-          python3 -B .github/scripts/ci_report.py Backend ondemandmonitoring/target/surefire-reports 'TEST-*.xml' "$RESULT"
-      - name: Store test report for seven days
-        if: always() && !cancelled()
-        uses: actions/upload-artifact@v4
-        with:
-          name: odms-backend-tests-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/odms-report/
-          retention-days: 7
-          if-no-files-found: error
-      - name: Check whether the deployed app changed
+      - uses: ./.github/actions/verify-api
+      - name: Require a merged main PR for the tested commit
         id: release
         env:
+          GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         run: |
+          # A direct push (including a locally created merge commit) is CI-only.
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls?per_page=100" --paginate \
+            --jq '.[] | select(.merged_at != null and .base.ref == "main") | .merge_commit_sha')
+          if ! grep -Fxq "$GITHUB_SHA" <<< "$merged"; then
+            echo "No merged main PR for this revision. Skipping image publication."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Only a test/CI-only commit can opt out of publishing an identical app.
           if git log -1 --format=%s | grep -Fq "[verify-only]" &&
              git cat-file -e "$BEFORE^{commit}" 2>/dev/null &&
-             git diff --quiet "$BEFORE" HEAD -- . ':!.github/workflows/odms-api.yml' ':!deploy/odms/verify.py' ':!.github/scripts/ci_report.py' ':!.github/scripts/test_ci_report.py' ':!ondemandmonitoring/src/test/**'; then
+             git diff --quiet "$BEFORE" HEAD -- . ':!.github/workflows/odms-api.yml' ':!.github/actions/verify-api/action.yml' ':!deploy/odms/verify.py' ':!.github/scripts/ci_report.py' ':!.github/scripts/test_ci_report.py' ':!ondemandmonitoring/src/test/**'; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"

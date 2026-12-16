@@ -29,7 +29,7 @@ def override(images):
     lines = [MARKER + "services:"]
     for service, image in sorted(images.items()):
         if service not in SOURCES or not re.fullmatch(
-                f"ghcr.io/odms-sep490/odms-{service}@sha256:[0-9a-f]{{64}}", image):
+                rf"ghcr[.]io/odms-sep490/odms-{service}@sha256:[0-9a-f]{{64}}", image):
             raise ValueError("Unexpected ODMS image")
         lines.extend([f"  {service}:", f"    image: {image}"])
         if service == "api":
@@ -49,10 +49,51 @@ def current():
     return images
 
 
+def validate(service, metadata):
+    labels = metadata["Config"]["Labels"] or {}
+    if (metadata["Architecture"] != "arm64" or metadata["Os"] != "linux"
+            or labels.get("org.opencontainers.image.source") != "https://github.com/odms-sep490/" + SOURCES[service]
+            or not re.fullmatch("[0-9a-f]{40}", labels.get("org.opencontainers.image.revision", ""))):
+        raise ValueError("Unexpected image architecture or source")
+
+
+def ensure_image(service, image):
+    """Validate a local digest or fetch that exact revision before changing Compose."""
+    override({service: image})
+    try:
+        raw = run("docker", "image", "inspect", image)
+    except subprocess.CalledProcessError:
+        run("docker", "--config", "../ghcr", "pull", "--platform", "linux/arm64", image)
+        raw = run("docker", "image", "inspect", image)
+    metadata = json.loads(raw)[0]
+    validate(service, metadata)
+    if image not in metadata["RepoDigests"]:
+        raise ValueError("Rollback digest mismatch")
+
+
+def ensure_static_web():
+    # The initial web deployment predates GHCR. Check its bind mount before switching.
+    index = Path("web/index.html").read_text()
+    asset = re.search(r"/assets/index-[a-zA-Z0-9_-]+[.]js", index)
+    if not asset or not (Path("web") / asset[0][1:]).is_file():
+        raise ValueError("Missing ODMS static web fallback")
+    image = run(*COMPOSE, "config", "--images", "web")
+    if not re.fullmatch(r"nginx@sha256:[0-9a-f]{64}", image):
+        raise ValueError("Static web fallback must pin the nginx digest")
+    try:
+        run("docker", "image", "inspect", image)
+    except subprocess.CalledProcessError:
+        run("docker", "pull", "--platform", "linux/arm64", image)
+
+
 def apply(service, images):
     if service not in SOURCES:
         raise ValueError("Invalid service")
     config = override(images)
+    if service in images:
+        ensure_image(service, images[service])
+    elif service == "web":
+        ensure_static_web()
     args = COMPOSE.copy()
     if config:
         write(OVERRIDE, config)
@@ -69,8 +110,40 @@ def recover():
     state = json.loads(PENDING.read_text())
     print("Restoring", state["service"], flush=True)
     apply(state["service"], state["previous"])
-    write(Path(".odms-rejected-" + state["service"]), state["candidate"])
+    service = state["service"]
+    if "backup" in state:
+        write(Path(".odms-previous-" + service), json.dumps(state["backup"]))
+    if state.get("manual"):
+        if not state["paused"]:
+            Path(".odms-paused").unlink(missing_ok=True)
+    else:
+        write(Path(".odms-rejected-" + service), state["candidate"])
     PENDING.unlink()
+
+
+def switch(service, old, new, manual=False):
+    backup = Path(".odms-previous-" + service)
+    paused = Path(".odms-paused")
+    state = dict(service=service, previous=old, candidate=new.get(service),
+                 manual=manual, paused=paused.exists())
+    if backup.exists():
+        state["backup"] = json.loads(backup.read_text())
+    if service in old:
+        ensure_image(service, old[service])
+    if manual and service in new:
+        ensure_image(service, new[service])
+    if service == "web" and service not in old:
+        ensure_static_web()
+    write(PENDING, json.dumps(state))
+    try:
+        if manual:
+            paused.touch()
+        apply(service, new)
+        write(backup, json.dumps(old.get(service)))
+        PENDING.unlink()
+    except Exception:
+        recover()
+        raise
 
 
 def update(service):
@@ -78,11 +151,7 @@ def update(service):
     tag = repo + ":main"
     run("docker", "--config", "../ghcr", "pull", "--platform", "linux/arm64", tag)
     metadata = json.loads(run("docker", "image", "inspect", tag))[0]
-    labels = metadata["Config"]["Labels"] or {}
-    if (metadata["Architecture"] != "arm64" or metadata["Os"] != "linux"
-            or labels.get("org.opencontainers.image.source") != "https://github.com/odms-sep490/" + SOURCES[service]
-            or not re.fullmatch("[0-9a-f]{40}", labels.get("org.opencontainers.image.revision", ""))):
-        raise ValueError("Unexpected image architecture or source")
+    validate(service, metadata)
     image = next(d for d in metadata["RepoDigests"] if d.startswith(repo + "@sha256:"))
     old = current()
     rejected = Path(".odms-rejected-" + service)
@@ -93,29 +162,23 @@ def update(service):
     for name in ("db", service):
         if not run(*COMPOSE, "ps", "--status", "running", "-q", name):
             raise RuntimeError(f"ODMS {name} is not running")
-    state = json.dumps(dict(service=service, previous=old, candidate=image))
-    write(PENDING, state)
-    try:
-        apply(service, new)
-        write(Path(".odms-previous-" + service), json.dumps(old.get(service)))
-        PENDING.unlink()
-    except Exception:
-        recover()
-        raise
+    switch(service, old, new)
     print("Updated", service, image, flush=True)
 
 
 def rollback(service):
     if service not in SOURCES:
         raise ValueError("Invalid service")
-    images = current()
+    old = current()
+    images = old.copy()
     previous = json.loads(Path(".odms-previous-" + service).read_text())
     if previous is None:
         images.pop(service, None)
     else:
         images[service] = previous
-    Path(".odms-paused").touch()
-    apply(service, images)
+    if images == old:
+        raise ValueError("No different rollback revision")
+    switch(service, old, images, manual=True)
 
 
 def main():

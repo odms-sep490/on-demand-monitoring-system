@@ -64,10 +64,10 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Only a test/CI-only commit can opt out of publishing an identical app.
+          # Only explicitly listed tooling and test changes may skip publishing.
           if git log -1 --format=%s | grep -Fq "[verify-only]" &&
              git cat-file -e "$BEFORE^{commit}" 2>/dev/null &&
-             git diff --quiet "$BEFORE" HEAD -- . ':!.github/workflows/odms-api.yml' ':!.github/actions/verify-api/action.yml' ':!deploy/odms/verify.py' ':!.github/scripts/ci_report.py' ':!.github/scripts/test_ci_report.py' ':!ondemandmonitoring/src/test/**'; then
+             git diff --quiet "$BEFORE" HEAD -- . ':!.github/workflows/odms-api.yml' ':!.github/actions/verify-api/action.yml' ':!deploy/odms/verify.py' ':!deploy/odms/update.py' ':!deploy/odms/test_update.py' ':!.github/scripts/ci_report.py' ':!.github/scripts/test_ci_report.py' ':!ondemandmonitoring/src/test/**'; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"

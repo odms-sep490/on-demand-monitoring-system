@@ -1,6 +1,7 @@
 name: ODMS API
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches: [dev, main]
   push:
     branches: [dev, main]
@@ -11,12 +12,23 @@ concurrency:
 
 jobs:
   verify:
+    name: ${{ github.base_ref == 'main' && 'Dev to main CI' || 'verify' }}
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
     steps:
+      - name: Require the repository's dev branch for main
+        if: github.base_ref == 'main'
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: |
+          if [[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" || "$HEAD_BRANCH" != dev ]]; then
+            echo "::error::Target dev first. Only this repository's dev branch can merge into main."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

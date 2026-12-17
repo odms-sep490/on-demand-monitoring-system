@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.auth.service.impl.AdminAccountServiceImpl;
+import com.ondemandmonitoring.auth.service.SocialAuthService;
+import com.ondemandmonitoring.auth.dto.request.SocialSyncRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import com.ondemandmonitoring.checklist.service.impl.ChecklistServiceImpl;
 import com.ondemandmonitoring.finance.service.impl.PaymentService;
 import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
@@ -24,6 +28,31 @@ import org.junit.jupiter.api.Test;
 class AuditInvocationSnapshotTest {
 
     private final AuditInvocationSnapshot snapshots = new AuditInvocationSnapshot(new ObjectMapper());
+
+    @Test
+    void googleSyncAuditLeavesResponseUntouchedForSpringJsonWriter() throws Exception {
+        var method = SocialAuthService.class.getMethod("sync", SocialSyncRequest.class, HttpServletResponse.class);
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        var request = new SocialSyncRequest();
+        request.setCode("one-time-google-code");
+        @com.fasterxml.jackson.annotation.JsonPropertyOrder("writer")
+        class ResponseWrapper extends HttpServletResponseWrapper {
+            boolean writerOpened;
+            ResponseWrapper(HttpServletResponse delegate) { super(delegate); }
+            @Override
+            public java.io.PrintWriter getWriter() throws java.io.IOException {
+                writerOpened = true;
+                return super.getWriter();
+            }
+        }
+        var wrapper = new ResponseWrapper(response);
+        Object[] args = {request, wrapper};
+        assertThat(snapshots.isCriticalBusinessMutation(SocialAuthService.class, method)).isTrue();
+        var snapshot = snapshots.request(SocialAuthService.class, method, args);
+        snapshots.entityId(SocialAuthService.class, method, args, null);
+        assertThat(wrapper.writerOpened).isFalse();
+        assertThat(snapshot.toString()).doesNotContain(request.getCode());
+    }
 
     @Test
     void cyclicPermitAndMissionUseExistingFallbackBeforeJacksonTraversal() throws Exception {

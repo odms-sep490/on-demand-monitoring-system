@@ -3,6 +3,7 @@ package com.ondemandmonitoring.audit.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.audit.enums.AuditAction;
+import com.ondemandmonitoring.auth.dto.request.SocialSyncRequest;
 import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
 import com.ondemandmonitoring.mission.domain.Mission;
 import java.lang.reflect.Array;
@@ -298,7 +299,11 @@ public class AuditInvocationSnapshot {
                 && permit.getMission().getFlightPermit() == permit)) {
             throw new IllegalArgumentException("Circular mission/permit audit snapshot");
         }
-        return objectMapper.valueToTree(value);
+        JsonNode tree = objectMapper.valueToTree(value);
+        if (value instanceof SocialSyncRequest && tree instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+            object.put("code", "[REDACTED]");
+        }
+        return tree;
     }
 
     private Object sanitizeJson(JsonNode node, int depth) {
@@ -336,7 +341,8 @@ public class AuditInvocationSnapshot {
 
     private String findIdentifier(Object value, String propertyName, int depth,
             IdentityHashMap<Object, Boolean> seen) {
-        if (value == null || depth >= MAX_DEPTH) return null;
+        // Serializing a servlet response can open its writer before Spring writes the JSON body.
+        if (value == null || depth >= MAX_DEPTH || isInfrastructureValue(value)) return null;
         if (propertyName != null && isIdentifierName(propertyName)) {
             String identifier = scalarIdentifier(value);
             if (hasText(identifier)) return identifier;
@@ -405,7 +411,7 @@ public class AuditInvocationSnapshot {
     }
 
     private String findNamedValue(Object value, String name, int depth) {
-        if (value == null || depth >= MAX_DEPTH) return null;
+        if (value == null || depth >= MAX_DEPTH || isInfrastructureValue(value)) return null;
         if (value instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 if (name.equalsIgnoreCase(String.valueOf(entry.getKey()))) {

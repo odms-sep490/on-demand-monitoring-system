@@ -43,7 +43,7 @@ class MediaDerivativeCleanupGuardPostgresTest {
         }
         int start=bootstrap.indexOf("CREATE TABLE IF NOT EXISTS public.object_cleanup_outbox");
         assertTrue(start>=0);
-        db.execute(bootstrap.substring(start,bootstrap.indexOf("COMMIT;",start)).replace("public.",""));
+        db.execute(bootstrap.substring(start,bootstrap.indexOf(";", bootstrap.indexOf("CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention", start)) + 1).replace("public.",""));
         manager=new DataSourceTransactionManager(source); tx=new TransactionTemplate(manager);
         properties=new ObjectCleanupProperties(); outbox=new ObjectCleanupOutbox(db,manager,properties);
         guard=new MediaDerivativeCleanupGuard(db);
@@ -177,7 +177,7 @@ class MediaDerivativeCleanupGuardPostgresTest {
             assertEquals(0,worker.poll());
             return null;
         }).when(storage).put(anyString(),anyString(),anyString(),anyLong(),any(),anyString());
-        var service=new com.ondemandmonitoring.media.service.impl.MediaDerivativeService(media,storage,manager,outbox);
+        var service=new com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl(media,storage,manager,outbox);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"batchSize",1);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"maxAttempts",5);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"staleMinutes",15);

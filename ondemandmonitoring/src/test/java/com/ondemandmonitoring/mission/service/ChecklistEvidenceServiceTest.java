@@ -35,7 +35,7 @@ class ChecklistEvidenceServiceTest {
     ChecklistEvidencePolicy policy = new ChecklistEvidencePolicy();
     ChecklistEvidenceServiceImpl service = new ChecklistEvidenceServiceImpl(missions, executions, links, media, results, auth, actor,
             policy, org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class), storage,
-            mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+            mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
             mock(com.ondemandmonitoring.order.repository.OrderRepository.class),
             mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class),
             mock(ChecklistDeliverySuggestionPolicy.class));

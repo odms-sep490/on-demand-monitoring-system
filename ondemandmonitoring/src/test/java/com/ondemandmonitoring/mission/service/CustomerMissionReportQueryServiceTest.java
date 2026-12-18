@@ -143,17 +143,20 @@ class CustomerMissionReportQueryServiceTest {
         var media = mock(com.ondemandmonitoring.media.repository.MediaAssetRepository.class);
         var asset = new com.ondemandmonitoring.media.domain.MediaAsset(); asset.setId("X"); asset.setMissionId("m1");
         asset.setMediaStatus(MediaStatus.AVAILABLE); asset.setFileSize(42L);
-        when(media.findByMissionIdAndMediaStatus(eq("m1"),eq(MediaStatus.AVAILABLE),any(org.springframework.data.domain.Pageable.class)))
-                .thenAnswer(i -> new org.springframework.data.domain.PageImpl<>(List.of(asset),i.getArgument(2),1));
+        when(media.findByMissionIdAndIdInAndMediaStatus(eq("m1"),eq(java.util.Set.of("X")),eq(MediaStatus.AVAILABLE),any(org.springframework.data.domain.Pageable.class)))
+                .thenAnswer(i -> new org.springframework.data.domain.PageImpl<>(List.of(asset),i.getArgument(3),1));
         var storage = mock(com.ondemandmonitoring.media.service.IMediaObjectStorage.class);
         var gallery = new com.ondemandmonitoring.media.service.impl.CustomerMediaServiceImpl(access,
                 media,
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 Mappers.getMapper(com.ondemandmonitoring.media.mapper.MediaWorkflowMapper.class),
                 mock(com.ondemandmonitoring.media.service.IResultRetentionAccessService.class));
+        var delivery = mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class);
+        when(delivery.publishedMediaAssetIds(List.of("m1"))).thenReturn(java.util.Set.of("X"));
+        org.springframework.test.util.ReflectionTestUtils.setField(gallery, "deliveryWorkflow", delivery);
         assertEquals("X",gallery.listAvailablePage("m1",0,12).getItems().getFirst().getMediaId());
-        verify(media).findByMissionIdAndMediaStatus(eq("m1"),eq(MediaStatus.AVAILABLE),any(org.springframework.data.domain.Pageable.class));
+        verify(media).findByMissionIdAndIdInAndMediaStatus(eq("m1"),eq(java.util.Set.of("X")),eq(MediaStatus.AVAILABLE),any(org.springframework.data.domain.Pageable.class));
         verifyNoInteractions(executions);
     }
 }

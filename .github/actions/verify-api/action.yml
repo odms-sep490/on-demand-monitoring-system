@@ -1,0 +1,43 @@
+name: Verify ODMS API
+description: Test deployment logic and package the API against disposable databases
+runs:
+  using: composite
+  steps:
+    - name: Test deployment logic without server access
+      working-directory: deploy/odms
+      shell: bash
+      run: python3 -B test_update.py
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: maven
+        cache-dependency-path: ondemandmonitoring/pom.xml
+    - name: Install video test tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends ffmpeg
+    - name: Check report rules
+      shell: bash
+      run: python3 -B .github/scripts/test_ci_report.py
+    - name: Verify and package with disposable PostgreSQL databases
+      id: verify
+      shell: bash
+      run: python3 deploy/odms/verify.py
+
+    - name: Summarize tests and block incomplete runs
+      if: always() && !cancelled()
+      env:
+        RESULT: ${{ steps.verify.outcome }}
+      shell: bash
+      run: >-
+        python3 -B .github/scripts/ci_report.py Backend ondemandmonitoring/target/surefire-reports 'TEST-*.xml' "$RESULT"
+    - name: Store test report for seven days
+      if: always() && !cancelled()
+      uses: actions/upload-artifact@v4
+      with:
+        name: odms-backend-tests-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/odms-report/
+        retention-days: 7
+        if-no-files-found: error

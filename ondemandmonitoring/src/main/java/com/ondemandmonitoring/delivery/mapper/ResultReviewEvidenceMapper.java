@@ -5,7 +5,7 @@ import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.delivery.domain.ResultReviewRoundEvidence;
 import com.ondemandmonitoring.delivery.dto.response.ResultReviewResponse;
 import com.ondemandmonitoring.media.service.IResultRetentionAccessService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class ResultReviewEvidenceMapper {
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
     private final IResultRetentionAccessService retentionAccess;
 
     public ResultReviewResponse.Evidence toResponse(ResultReviewRoundEvidence row) {

@@ -45,8 +45,11 @@ if ($model.Length -gt 128 -or $model -cnotmatch '^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]
 }
 
 $baseUrl = Get-VisionSetting 'AI_CHECKLIST_VISION_BASE_URL'
-if ($baseUrl -and $baseUrl.TrimEnd('/') -ne "$ollamaBaseUrl/v1") {
-    throw "To share Ollama with the order assistants, set AI_CHECKLIST_VISION_BASE_URL to $ollamaBaseUrl/v1 or leave it empty."
+if ($baseUrl -and $baseUrl.TrimEnd('/') -eq 'http://127.0.0.1:11439/v1') {
+    $ollamaBaseUrl = 'http://127.0.0.1:11439'
+    $ModelCatalog = & (Join-Path $PSScriptRoot 'ensure-ollama.ps1') -ChecklistVulkan -InstallIfMissing
+} elseif ($baseUrl -and $baseUrl.TrimEnd('/') -ne "$ollamaBaseUrl/v1") {
+    throw 'Set the checklist Ollama URL to the shared server on port 11434 or the Vulkan server on port 11439.'
 }
 if ($null -eq $ModelCatalog) {
     $ModelCatalog = & (Join-Path $PSScriptRoot 'ensure-ollama.ps1') -InstallIfMissing
@@ -72,4 +75,4 @@ if ($defaults.Count -gt 0) {
 }
 
 $action = if ($alreadyInstalled) { 'Reused' } else { 'Installed' }
-Write-Host "[Checklist Vision] $action $model on shared Ollama ($ollamaBaseUrl). The Java backend serves image assessments."
+Write-Host "[Checklist Vision] $action $model on Ollama ($ollamaBaseUrl). The Java backend serves image assessments."

@@ -36,7 +36,7 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
     @Autowired IManagerMediaApprovalService approvals;
     @Autowired MediaAssetRepository mediaRepository;
     @Autowired IMediaOrphanCleanupService orphanCleanup;
-    @Autowired MediaObjectCleanup objectCleanup;
+    @Autowired MediaObjectCleanupImpl objectCleanup;
     @Override @BeforeEach void prepare() {
         super.prepare(); reset(auth);
         when(auth.canViewMission(anyString())).thenReturn(true); when(auth.canExecuteMonitoringChecklist(anyString())).thenReturn(true);
@@ -77,7 +77,7 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
     }
     ChecklistExecutionResponse row(String mission) {return executionService.getByMissionId(mission).executions().getFirst();}
     void complete(String mission) {
-        var row=row(mission);var request=new ChecklistExecutionUpdateRequest();request.setExpectedVersion(row.getVersion());request.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);request.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+        var row=row(mission);var request=new ChecklistExecutionUpdateRequest();request.setExpectedVersion(row.getVersion());request.setExecutionStatus(ChecklistExecutionStatus.COMPLETED);request.setAssessmentStatus(row.getAssessmentStatus());
         executionService.update(mission,row.getId(),request);
     }
     BatchChecklistEvidenceRequest attachRequest(String mission,String asset) {var row=row(mission);return new BatchChecklistEvidenceRequest(asset,List.of(new BatchChecklistEvidenceRequest.Target(row.getId(),row.getVersion())),null);}
@@ -154,16 +154,30 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
     }
     @Autowired IMediaObjectStorage storageForCleanup;
 
-    @Test void newSnapshotSubmitsValidatedEvidenceButFinalResultRequiresMediaApproval() {
+    private void postflight(String mission) {
+        var jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("update missions set status='IN_PROGRESS',actual_start_at=now(),actual_end_at=now(),completed_at=now() where id=?", mission);
+        jdbc.update("update mission_checklist_executions set assessment_status='COMPLIANT' where mission_id=?", mission);
+    }
+
+    private void selectApproved(String mission) {
+        when(auth.canSelectCustomerEvidence(mission)).thenReturn(true);
+        var current = row(mission);
+        evidenceService.selectForCustomer(mission, current.getId(), new ChecklistCustomerSelectionRequest(
+                current.getVersion(), current.getEvidence().stream().map(e -> e.getEvidenceId()).toList(), false));
+    }
+
+    @Test void newSnapshotRequiresApprovedSelectedEvidenceBeforeConfirmation() {
         String mission=mission(1); assertEquals(2,row(mission).getEvidencePolicyVersion());
         assertEquals(1,row(mission).getMinimumEvidenceCount());
         assertEquals(com.ondemandmonitoring.order.enums.RequiredEvidenceType.IMAGE_OR_VIDEO,row(mission).getRequiredEvidenceType());
         assertFalse(executionService.getByMissionId(mission).checklistEvidenceReady());String media=asset(mission,MediaStatus.PENDING_MANAGER_APPROVAL);
-        evidenceService.attach(mission,attachRequest(mission,media));complete(mission);assertTrue(executionService.getByMissionId(mission).readyForMissionCompletion());
-        setStatus(mission,MissionStatus.COMPLETED);var result=resultService.upsert(mission,new MissionResultRequest());
-        assertThrows(ApiException.class, () -> resultService.approve(result.getId(),new MissionResultReviewRequest()));
+        evidenceService.attach(mission,attachRequest(mission,media));complete(mission);
+        postflight(mission);
+        assertThrows(ApiException.class, () -> resultService.upsert(mission, new MissionResultRequest()));
         approvals.approve(mission, media);
-        resultService.approve(result.getId(),new MissionResultReviewRequest());
+        selectApproved(mission);
+        assertEquals(MissionResultApprovalStatus.APPROVED, resultService.upsert(mission, new MissionResultRequest()).getApprovalStatus());
         assertThrows(ApiException.class,()->evidenceService.attach(mission,attachRequest(mission,media)));
         assertEquals(ErrorCode.CHECKLIST_EXECUTION_LOCKED, assertThrows(ApiException.class, () -> approvals.reject(mission, media)).getErrorCode());
     }
@@ -197,10 +211,12 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
                 new BatchChecklistEvidenceRequest.Target(row(first).getId(), row(first).getVersion())), null));
         complete(first);
         assertTrue(executionService.getByMissionId(first).readyForSubmission());
-        var submitted = resultService.upsert(first, new MissionResultRequest());
-        assertThrows(ApiException.class, () -> resultService.approve(submitted.getId(), new MissionResultReviewRequest()));
-        approvals.approve(first, image1); approvals.approve(first, image2);
-        assertEquals(MissionResultApprovalStatus.APPROVED, resultService.approve(submitted.getId(), new MissionResultReviewRequest()).getApprovalStatus());
+        postflight(first);
+        approvals.approve(first, image1);
+        assertThrows(ApiException.class, () -> resultService.upsert(first, new MissionResultRequest()));
+        approvals.approve(first, image2);
+        selectApproved(first);
+        assertEquals(MissionResultApprovalStatus.APPROVED, resultService.upsert(first, new MissionResultRequest()).getApprovalStatus());
         assertFalse(executionService.getByMissionId(second).readyForSubmission());
     }
 
@@ -364,11 +380,13 @@ String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROV
     }
     @Test void finalResultApprovalRequiresPerMediaApprovalAndDoesNotPromoteMediaImplicitly() {
         String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROVAL);evidenceService.attach(mission,attachRequest(mission,media));complete(mission);setStatus(mission,MissionStatus.COMPLETED);
-        var result=resultService.upsert(mission,new MissionResultRequest());
-        assertThrows(ApiException.class, () -> resultService.approve(result.getId(),new MissionResultReviewRequest()));
+        postflight(mission);
+        assertThrows(ApiException.class, () -> resultService.upsert(mission, new MissionResultRequest()));
         assertEquals(MediaStatus.PENDING_MANAGER_APPROVAL,mediaRepository.findById(media).orElseThrow().getMediaStatus());
         approvals.approve(mission, media);
-        assertEquals(MissionResultApprovalStatus.APPROVED,resultService.approve(result.getId(),new MissionResultReviewRequest()).getApprovalStatus());
+        assertThrows(ApiException.class, () -> resultService.upsert(mission, new MissionResultRequest()));
+        selectApproved(mission);
+        assertEquals(MissionResultApprovalStatus.APPROVED, resultService.upsert(mission, new MissionResultRequest()).getApprovalStatus());
     }
     @Configuration @Import(MissionChecklistPostgresTest.ExecutionConfig.class)
     static class EvidenceConfig {
@@ -397,18 +415,18 @@ String mission=mission(1),media=asset(mission,MediaStatus.PENDING_MANAGER_APPROV
         @Bean MediaUploadAttemptRepository uploadAttempts(EntityManagerFactory factory) {
             return new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(factory)).getRepository(MediaUploadAttemptRepository.class);
         }
-        @Bean MediaObjectCleanup objectCleanup(javax.sql.DataSource dataSource,org.springframework.transaction.PlatformTransactionManager tx) {
-            return new MediaObjectCleanup(new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(
+        @Bean MediaObjectCleanupImpl objectCleanup(javax.sql.DataSource dataSource,org.springframework.transaction.PlatformTransactionManager tx) {
+            return new MediaObjectCleanupImpl(new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(
                     new JdbcTemplate(dataSource),tx,new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties()));
         }
         @Bean IMediaOrphanCleanupService orphanCleanup(MediaAssetRepository media,MediaUploadAttemptRepository attempts,
-                IMissionMediaEvidenceGuard guard,IMediaObjectStorage storage,org.springframework.transaction.PlatformTransactionManager tx,MediaObjectCleanup cleanup) {
+                IMissionMediaEvidenceGuard guard,IMediaObjectStorage storage,org.springframework.transaction.PlatformTransactionManager tx,MediaObjectCleanupImpl cleanup) {
             return new MediaOrphanCleanupServiceImpl(media,attempts,guard,storage,tx,cleanup);
         }
         @Bean IManagerMediaApprovalService approvalService(MediaAssetRepository media,IMediaObjectStorage storage,com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard lock) {
             return new ManagerMediaApprovalServiceImpl(media,
                 storage,
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 org.mapstruct.factory.Mappers.getMapper(MediaWorkflowMapper.class),
                 lock);
         }

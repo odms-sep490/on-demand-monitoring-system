@@ -6,8 +6,16 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
+import com.ondemandmonitoring.media.domain.MediaAsset;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.MapsId;
+import jakarta.persistence.OneToOne;
+import jakarta.persistence.Version;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
@@ -54,7 +62,22 @@ class MediaModuleArchitectureTest {
                     .should().haveSimpleNameEndingWith("Impl");
 
     @ArchTest
-    static final ArchRule MEDIA_ENTITIES_EXTEND_BASE_ENTITY =
+    static final ArchRule MEDIA_ENTITIES_HAVE_BASE_OR_SHARED_MEDIA_ID =
             classes().that().resideInAPackage("..media.domain..")
-                    .and().areAnnotatedWith(Entity.class).should().beAssignableTo(BaseEntity.class);
+                    .and().areAnnotatedWith(Entity.class)
+                    .should().beAssignableTo(BaseEntity.class)
+                    .orShould(new ArchCondition<JavaClass>("be a versioned detail sharing MediaAsset's primary key") {
+                        @Override
+                        public void check(JavaClass type, ConditionEvents events) {
+                            var fields = type.getFields();
+                            boolean shared = fields.stream().anyMatch(field -> field.isAnnotatedWith(MapsId.class)
+                                    && field.isAnnotatedWith(OneToOne.class)
+                                    && field.getRawType().isEquivalentTo(MediaAsset.class));
+                            boolean id = fields.stream().anyMatch(field -> field.isAnnotatedWith(Id.class)
+                                    && !field.isAnnotatedWith(jakarta.persistence.GeneratedValue.class));
+                            boolean versioned = fields.stream().anyMatch(field -> field.isAnnotatedWith(Version.class));
+                            events.add(new SimpleConditionEvent(type, shared && id && versioned,
+                                    type.getName() + " must share the media ID and declare a version"));
+                        }
+                    });
 }

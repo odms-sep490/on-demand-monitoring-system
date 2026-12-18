@@ -33,13 +33,30 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
     @Autowired IOrderExecutionCompletionPolicy completion;
 
     void ready(int items) {
-        fixture(items);
-        if (items > 0) { choose(first, 0); choose(second, 0); }
+        fixture(2);
+        choose(first, 0); choose(second, 1);
         finalizePlan();
         jdbc.update("update missions set status='COMPLETED',completed_at=now() where order_id=?", orderId);
         jdbc.update("update mission_checklist_executions set execution_status='UNABLE_TO_VERIFY',unable_to_verify_reason='Cloud cover',started_at=now(),completed_at=now() where order_id=?", orderId);
     }
+    private com.ondemandmonitoring.mission.dto.response.MissionResultResponse confirm(
+            String resultId, com.ondemandmonitoring.mission.dto.request.MissionResultReviewRequest review) {
+        String missionId = jdbc.queryForObject("select mission_id from mission_results where id=?", String.class, resultId);
+        var request = new com.ondemandmonitoring.mission.dto.request.MissionResultRequest();
+        if (review != null) request.setNotes(review.getNote());
+        return resultService.upsert(missionId, request);
+    }
+
     String result(String mission, MissionResultApprovalStatus approval) {
+        if (approval == MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL) {
+            org.mockito.Mockito.when(auth.canSubmitMissionResult(mission)).thenReturn(true);
+            jdbc.update("update missions set status='IN_PROGRESS',actual_start_at=now(),actual_end_at=now(),completed_at=now() where id=?", mission);
+            // Only populate the untouched fixture. Explicitly incomplete evidence stays incomplete.
+            if (jdbc.queryForObject("select count(*) from mission_checklist_executions where mission_id=? and execution_status='UNABLE_TO_VERIFY' and assessment_status<>'NON_COMPLIANT'", Integer.class, mission) > 0) {
+                jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',assessment_status='COMPLIANT',unable_to_verify_reason=null where mission_id=?", mission);
+                addSelectedEvidence(mission);
+            }
+        }
         return transaction.execute(tx -> {
             var result = new MissionResult(); result.setMission(missions.findById(mission).orElseThrow());
             result.setStatus(MissionResultStatus.COMPLETED); result.setApprovalStatus(approval);
@@ -52,26 +69,27 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
     long orderVersion() { return jdbc.queryForObject("select version from orders where id=?", Long.class, orderId); }
     boolean evaluate() { return transaction.execute(tx -> completion.completeIfReady(completion.lockAggregate(orderId))); }
 
-    @Test void singleEffectiveApprovedMissionCompletes() {
+    @Test void cancelledSiblingLeavesItsChecklistUncovered() {
         ready(1); jdbc.update("update missions set status='CANCELLED',cancellation_at=now() where id=?", second);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        assertEquals(OrderStatus.COMPLETED, status());
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        assertFalse(evaluate());
+        assertEquals(OrderStatus.APPROVED, status());
     }
     @Test void firstApprovalDoesNotCompleteButSecondDoes() {
         ready(1); var a = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
         var b = result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        long version = orderVersion(); resultService.approve(a, null);
+        long version = orderVersion(); confirm(a, null);
         assertEquals(OrderStatus.APPROVED, status()); assertEquals(version, orderVersion());
-        resultService.approve(b, null); assertEquals(OrderStatus.COMPLETED, status()); assertEquals(version + 1, orderVersion());
+        confirm(b, null); assertEquals(OrderStatus.COMPLETED, status()); assertEquals(version + 1, orderVersion());
     }
     @Test void failedSiblingBlocksDespiteAnApprovedResult() {
         ready(0); result(second, MissionResultApprovalStatus.APPROVED);
         jdbc.update("update missions set status='FAILED' where id=?", second);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
     }
     @Test void missingSiblingResultBlocks() {
-        ready(0); resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        ready(0); confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
     }
 
@@ -98,22 +116,22 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
     }
     @Test void rejectedSiblingResultBlocks() {
         ready(0); result(second, MissionResultApprovalStatus.REJECTED);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
     }
     @Test void incompleteMissionBlocksEvenWhenResultIsApproved() {
         ready(0); result(second, MissionResultApprovalStatus.APPROVED);
         jdbc.update("update missions set status='PENDING_REVIEW' where id=?", second);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
     }
     @Test void previouslyApprovedSiblingChecklistIsRechecked() {
         ready(1); result(first, MissionResultApprovalStatus.APPROVED);
         jdbc.update("update mission_checklist_executions set execution_status='PENDING',unable_to_verify_reason=null,started_at=null,completed_at=null where mission_id=?", first);
-        resultService.approve(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
     }
-    @Test void pendingEvidenceOnPreviouslyApprovedSiblingBlocksCompletionThenReplayRetriggers() {
+    @Test void pendingEvidenceBlocksCompletionUntilApprovalAndReevaluation() {
         ready(1); String media = asset(first);
         jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',unable_to_verify_reason=null where mission_id=?", first);
         var execution = runtime.getByMissionId(first).executions().getFirst();
@@ -121,49 +139,46 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
                 java.util.List.of(new com.ondemandmonitoring.mission.dto.request.BatchChecklistEvidenceRequest.Target(execution.getId(), execution.getVersion())), null));
         result(first, MissionResultApprovalStatus.APPROVED);
         String b = result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        resultService.approve(b, null); assertEquals(OrderStatus.APPROVED, status());
+        confirm(b, null); assertEquals(OrderStatus.APPROVED, status());
         jdbc.update("update drone_media set media_status='AVAILABLE',available_at=now() where id=?", media);
-        resultService.approve(b, null); assertEquals(OrderStatus.COMPLETED, status());
+        assertTrue(evaluate()); assertEquals(OrderStatus.COMPLETED, status());
     }
     @Test void currentResultCannotApproveWithoutFinalEvidenceAndRollsBack() {
         ready(1); jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',unable_to_verify_reason=null where mission_id=?", first);
         String a = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.approve(a, null));
+        error(ErrorCode.EVIDENCE_MEDIA_QUANTITY_NOT_MET, () -> confirm(a, null));
         transaction.executeWithoutResult(tx -> assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, resultRepository.findById(a).orElseThrow().getApprovalStatus()));
         assertEquals(OrderStatus.APPROVED, status());
     }
-    @Test void repeatedChecklistAcrossSiblingsHasIndependentExecutionsAndCompletes() {
+    @Test void distinctChecklistsAcrossSiblingsHaveIndependentExecutionsAndComplete() {
         ready(1); assertEquals(2, rows("mission_checklist_executions"));
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.APPROVED, status());
-        resultService.approve(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.COMPLETED, status());
     }
-    @Test void emptyChecklistOrderCanCompleteAfterBothApprovals() {
-        ready(0); assertEquals(0, rows("mission_checklist_executions"));
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        resultService.approve(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        assertEquals(OrderStatus.COMPLETED, status());
+    @Test void noChecklistCoverageBlocksFinalization() {
+        fixture(2);
+        error(ErrorCode.CHECKLIST_COVERAGE_INCOMPLETE, this::finalizePlan);
+        assertEquals(0, rows("mission_checklist_executions"));
     }
-    @Test void nonCompliantAndUnableToVerifyDoNotBlockServiceCompletion() {
-        ready(1); jdbc.update("update mission_checklist_executions set assessment_status='NON_COMPLIANT' where order_id=?", orderId);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        resultService.approve(result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        assertEquals(OrderStatus.COMPLETED, status());
-    }
-    @Test void completedNonCompliantChecklistWithApprovedEvidenceCanComplete() {
+
+    @Test void unableToVerifyIsNotAnInspectorApproval() {
         ready(1);
-        for (String mission : java.util.List.of(first, second)) {
-            String media = asset(mission);
-            jdbc.update("update drone_media set media_status='AVAILABLE',available_at=now() where id=?", media);
-            jdbc.update("update mission_checklist_executions set execution_status='COMPLETED',unable_to_verify_reason=null,assessment_status='NON_COMPLIANT' where mission_id=?", mission);
-            var execution = runtime.getByMissionId(mission).executions().getFirst();
-            evidence.attach(mission, new com.ondemandmonitoring.mission.dto.request.BatchChecklistEvidenceRequest(media,
-                    java.util.List.of(new com.ondemandmonitoring.mission.dto.request.BatchChecklistEvidenceRequest.Target(execution.getId(), execution.getVersion())), null));
-            resultService.approve(result(mission, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
-        }
-        assertEquals(OrderStatus.COMPLETED, status());
+        jdbc.update("update mission_checklist_executions set assessment_status='NON_COMPLIANT' where order_id=?", orderId);
+        String id = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> confirm(id, null));
+        assertEquals(OrderStatus.APPROVED, status());
     }
+
+    @Test void nonCompliantAssessmentBlocksPublicationEvenWithSelectedEvidence() {
+        ready(1);
+        String id = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
+        jdbc.update("update mission_checklist_executions set assessment_status='NON_COMPLIANT' where mission_id=?", first);
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> confirm(id, null));
+        assertEquals(OrderStatus.APPROVED, status());
+    }
+
     @Test void getOrderAndCustomerListsNeverMutateEvenWithAllResultsApproved() {
         ready(0); result(first, MissionResultApprovalStatus.APPROVED); result(second, MissionResultApprovalStatus.APPROVED);
         long version = orderVersion();
@@ -177,8 +192,8 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
         String b = result(second, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
         long version = orderVersion(); var start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var one = pool.submit(() -> { start.await(); return resultService.approve(a, null); });
-            var two = pool.submit(() -> { start.await(); return resultService.approve(b, null); });
+            var one = pool.submit(() -> { start.await(); return confirm(a, null); });
+            var two = pool.submit(() -> { start.await(); return confirm(b, null); });
             start.countDown(); one.get(15, TimeUnit.SECONDS); two.get(15, TimeUnit.SECONDS);
         }
         assertEquals(OrderStatus.COMPLETED, status()); assertEquals(version + 1, orderVersion());
@@ -188,58 +203,59 @@ class OrderAggregateCompletionPostgresTest extends MissionChecklistCutoverPostgr
         ready(0); result(second, MissionResultApprovalStatus.APPROVED);
         String a = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
         var request = new MissionResultReviewRequest(); request.setNote("Original review");
-        resultService.approve(a, request);
+        confirm(a, request);
         var before = jdbc.queryForMap("select approved_at,reviewed_by,review_note,version from mission_results where id=?", a);
-        long version = orderVersion(); request.setNote("Do not overwrite"); resultService.approve(a, request);
+        long version = orderVersion(); request.setNote("Do not overwrite"); confirm(a, request);
         assertEquals(before, jdbc.queryForMap("select approved_at,reviewed_by,review_note,version from mission_results where id=?", a));
         assertEquals(version, orderVersion());
     }
-    @Test void cancelledFailedSiblingCanBeExcludedOnApprovalReplay() {
+    @Test void approvalReplayCannotBypassUncoveredCancelledScope() {
         ready(0); jdbc.update("update missions set status='FAILED' where id=?", second);
         String a = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        resultService.approve(a, null); assertEquals(OrderStatus.APPROVED, status());
+        confirm(a, null); assertEquals(OrderStatus.APPROVED, status());
         // Fixture only: cancellation/replacement commands are intentionally not part of Phase 6A.
         jdbc.update("update missions set status='CANCELLED',cancellation_at=now() where id=?", second);
-        resultService.approve(a, null); assertEquals(OrderStatus.COMPLETED, status());
+        confirm(a, null); assertFalse(evaluate()); assertEquals(OrderStatus.APPROVED, status());
     }
     @Test void legacySingleMissionStillRequiresOperationalResultAndChecklistReadiness() {
-        ready(1); jdbc.update("delete from mission_checklist_executions where mission_id=?", second);
-        jdbc.update("delete from mission_checklist_assignments where mission_id=?", second);
+        fixture(1);
         jdbc.update("delete from missions where id=?", second);
-        jdbc.update("update missions set finalized_plan_revision=null where id=?", first);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        choose(first, 0);
+        finalizePlan();
+        jdbc.update("update mission_checklist_executions set execution_status='UNABLE_TO_VERIFY',unable_to_verify_reason='Cloud cover',started_at=now(),completed_at=now() where mission_id=?", first);
+        jdbc.update("update missions set planning_finalized_at=null where id=?", first);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.COMPLETED, status());
     }
     @Test void inProgressOrderRemainsInProgressUntilAggregateReady() {
         ready(0); jdbc.update("update orders set order_status='IN_PROGRESS' where id=?", orderId);
-        resultService.approve(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
+        confirm(result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL), null);
         assertEquals(OrderStatus.IN_PROGRESS, status());
     }
     void legacyDraftPlan() {
-        jdbc.update("update missions set finalized_plan_revision=null where order_id=?", orderId);
-        jdbc.update("update orders set execution_plan_status='DRAFT',execution_plan_finalized_at=null,execution_plan_finalized_by=null where id=?", orderId);
+        jdbc.update("update missions set planning_finalized_at=null where order_id=?", orderId);
+        jdbc.update("update order_execution_plans set status='DRAFT',finalized_at=null,finalized_by=null where order_id=?", orderId);
     }
-    @Test void draftLegacyAggregateCannotCompleteDespiteApprovedResultsAndRealFinalReadiness() {
+    @Test void draftPlanBlocksFinalReadinessDespiteApprovedResults() {
         ready(1); legacyDraftPlan();
         result(first, MissionResultApprovalStatus.APPROVED); result(second, MissionResultApprovalStatus.APPROVED);
         transaction.executeWithoutResult(tx -> {
-            assertTrue(runtime.isReadyForFinalApproval(missions.findById(first).orElseThrow()));
-            assertTrue(runtime.isReadyForFinalApproval(missions.findById(second).orElseThrow()));
+            assertFalse(runtime.isReadyForFinalApproval(missions.findById(first).orElseThrow()));
+            assertFalse(runtime.isReadyForFinalApproval(missions.findById(second).orElseThrow()));
         });
         long version = orderVersion(); assertFalse(evaluate());
         assertEquals(OrderStatus.APPROVED, status()); assertEquals(version, orderVersion());
     }
-    @Test void draftLegacyApprovalReplayAndGetPreserveApprovedResultWithoutCompletingOrder() {
-        ready(1); jdbc.update("delete from mission_checklist_executions where mission_id=?", second);
-        jdbc.update("delete from mission_checklist_assignments where mission_id=?", second);
-        jdbc.update("delete from missions where id=?", second); legacyDraftPlan();
-        String a = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
-        long version = orderVersion(); resultService.approve(a, null);
-        var audit = jdbc.queryForMap("select approval_status,approved_at,reviewed_by,review_note,version from mission_results where id=?", a);
-        assertEquals("APPROVED", audit.get("approval_status"));
-        resultService.approve(a, null); orderService.getOrderById(orderId); orderService.getMyOrders(null);
-        assertEquals(audit, jdbc.queryForMap("select approval_status,approved_at,reviewed_by,review_note,version from mission_results where id=?", a));
-        assertEquals(OrderStatus.APPROVED, status()); assertEquals(version, orderVersion());
+    @Test void draftPlanRejectsInspectorConfirmationAndPreservesResult() {
+        ready(1);
+        String id = result(first, MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
+        legacyDraftPlan();
+        long version = orderVersion();
+        error(ErrorCode.CHECKLIST_ASSIGNMENT_NOT_FINALIZED, () -> confirm(id, null));
+        assertEquals("PENDING_MANAGER_APPROVAL", jdbc.queryForObject(
+                "select approval_status from mission_results where id=?", String.class, id));
+        assertEquals(OrderStatus.APPROVED, status());
+        assertEquals(version, orderVersion());
     }
 
     @Configuration @Import(MissionChecklistCutoverPostgresTest.Beans.class)

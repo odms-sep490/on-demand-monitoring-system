@@ -1,6 +1,6 @@
 package com.ondemandmonitoring.media.job;
 
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @ConditionalOnProperty(prefix = "app.media.derivatives", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class MediaDerivativeJob {
-    private final MediaDerivativeService derivatives;
+    private final MediaDerivativeServiceImpl derivatives;
 
     @Scheduled(fixedDelayString = "${app.media.derivatives.interval-ms:15000}",
             initialDelayString = "${app.media.derivatives.initial-delay-ms:10000}")

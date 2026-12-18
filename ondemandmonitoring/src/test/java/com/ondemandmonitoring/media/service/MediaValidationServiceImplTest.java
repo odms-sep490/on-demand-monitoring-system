@@ -39,7 +39,7 @@ class MediaValidationServiceImplTest {
     @org.mockito.Spy com.ondemandmonitoring.media.policy.MediaUploadPolicy policy;
 
     @Mock IMediaObjectStorage storage;
-    @Mock com.ondemandmonitoring.media.service.impl.MediaObjectCleanup cleanup;
+    @Mock com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl cleanup;
     MediaValidationServiceImpl service;
 
     @org.junit.jupiter.api.BeforeEach

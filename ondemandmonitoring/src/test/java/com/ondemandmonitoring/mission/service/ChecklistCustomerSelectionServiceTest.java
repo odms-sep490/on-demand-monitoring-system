@@ -1,9 +1,5 @@
 package com.ondemandmonitoring.mission.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ondemandmonitoring.ai.client.ChecklistImageVisionClient;
-import com.ondemandmonitoring.ai.config.ChecklistVisionProperties;
-import com.ondemandmonitoring.ai.config.OpenRouterProperties;
 import com.ondemandmonitoring.checklist.config.ChecklistDefaults;
 import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.common.exception.*;
@@ -30,7 +26,6 @@ import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.http.MediaType;
@@ -62,7 +57,7 @@ class ChecklistCustomerSelectionServiceTest {
                 new ChecklistEvidencePolicy(),
                 org.mapstruct.factory.Mappers.getMapper(ChecklistEvidenceMapper.class),
                 mock(IMediaObjectStorage.class),
-                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeService.class),
+                org.mockito.Mockito.mock(com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl.class),
                 orders,
                 publishedEvidence,
                 new ChecklistDeliverySuggestionPolicy(quality));
@@ -182,8 +177,7 @@ class ChecklistCustomerSelectionServiceTest {
     }
 
     @Test
-    @EnabledIfEnvironmentVariable(named = "ODMS_TEST_LOCAL_VISION", matches = "true")
-    void inspectorEndpointReturnsRealOllamaFindings() throws Exception {
+    void inspectorEndpointReturnsOpenRouterFindings() throws Exception {
         item.setContent("Photograph the test target");
         item.setImageAssessmentCriteriaSnapshot(List.of("A black rectangle is visible on a white background."));
         var image = link("target", "IMAGE").getMediaAsset();
@@ -197,12 +191,10 @@ class ChecklistCustomerSelectionServiceTest {
         when(storage.open("private-bucket", "preview.jpg")).thenAnswer(call ->
                 new IMediaObjectStorage.StoredObjectStream(new java.io.ByteArrayInputStream(jpeg),
                         (long) jpeg.length, "image/jpeg"));
-        var configuration = new ChecklistVisionProperties();
-        configuration.setEnabled(true);
-        configuration.setProvider(ChecklistVisionProperties.Provider.OLLAMA);
-        configuration.setModel("qwen3-vl:2b-instruct");
-        var vision = new ChecklistImageVisionClient(configuration, new OpenRouterProperties(), new ObjectMapper());
-        try {
+        try (var router = new com.ondemandmonitoring.ai.client.OpenRouterFixture()) {
+            String criterion = item.getImageAssessmentCriteriaSnapshot().getFirst();
+            router.respond(criterion, "PHOTO_1", criterion, "MATCH", "A black rectangle is visible.");
+            var vision = router.client;
             var settings = mock(com.ondemandmonitoring.ai.service.ChecklistImageAiSettingsService.class);
             when(settings.isEnabled()).thenReturn(true);
             var assessment = new ChecklistImageContentAssessmentService(service, storage, vision, actor,
@@ -218,8 +210,7 @@ class ChecklistCustomerSelectionServiceTest {
                     .andExpect(jsonPath("$.data.criteria[0].code").value("PHOTO_1"))
                     .andExpect(jsonPath("$.data.criteria[0].observation").isNotEmpty())
                     .andExpect(jsonPath("$.data.verdict").value("MATCH"));
-        } finally {
-            ReflectionTestUtils.invokeMethod(vision, "close");
+
         }
     }
 

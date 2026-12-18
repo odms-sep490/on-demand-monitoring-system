@@ -49,7 +49,7 @@ class PolicyEngineTest {
     }
 
     @Test
-    void weeklyOverrunOnlyWarnsSoAnUnworkedDayCanStillBeAssigned() {
+    void weeklyLimitBlocksIndependentlyOfDailyAvailability() {
         WorkforceRuleEngine.PolicyLimits policy = new WorkforceRuleEngine.PolicyLimits(
                 8L * 3600L,
                 40L * 3600L,
@@ -64,10 +64,9 @@ class PolicyEngineTest {
                 Set.of("DRONE_PILOT_A2"),
                 policy);
 
-        // 4h on the mission's day is within the 8h daily limit, so the assignment is allowed with a warning.
-        assertEquals(false, result.blocked());
-        assertEquals("WARNING", result.status());
-        assertTrue(result.warningReasons().contains("WEEKLY_WORKLOAD_LIMIT_EXCEEDED"));
+        assertTrue(result.blocked());
+        assertEquals("BLOCKED", result.status());
+        assertEquals(java.util.List.of("WEEKLY_WORKLOAD_LIMIT_EXCEEDED"), result.blockingReasons());
     }
 
     @Test

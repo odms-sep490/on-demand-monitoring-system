@@ -39,6 +39,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class OrderServiceTest {
+    // The minimum notice period follows the Vietnamese business date even on UTC runners.
+    private final LocalDate requestDate = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+
 
     private OrderRepository orderRepository;
     private ServiceRepository serviceRepository;
@@ -242,8 +245,8 @@ class OrderServiceTest {
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
                 .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
-                .preferredDateFrom(LocalDate.now().plusDays(7))
-                .preferredDateTo(LocalDate.now().plusDays(9))
+                .preferredDateFrom(requestDate.plusDays(7))
+                .preferredDateTo(requestDate.plusDays(9))
                 .longitude(106.7005)
                 .latitude(10.7765)
                 .coverageArea(sampleCoverageAreaMap())
@@ -300,8 +303,8 @@ class OrderServiceTest {
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
                 .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
-                .preferredDateFrom(LocalDate.now().plusDays(7))
-                .preferredDateTo(LocalDate.now().plusDays(9))
+                .preferredDateFrom(requestDate.plusDays(7))
+                .preferredDateTo(requestDate.plusDays(9))
                 .longitude(106.7)
                 .latitude(121.0)
                 .coverageArea(sampleCoverageAreaMap())
@@ -349,8 +352,8 @@ class OrderServiceTest {
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
                 .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
-                .preferredDateFrom(LocalDate.now().plusDays(7))
-                .preferredDateTo(LocalDate.now().plusDays(8))
+                .preferredDateFrom(requestDate.plusDays(7))
+                .preferredDateTo(requestDate.plusDays(8))
                 .longitude(106.6605)
                 .latitude(10.8155)
                 .coverageArea(area)
@@ -365,7 +368,7 @@ class OrderServiceTest {
     @Test
     void createOrder_HavePermitNeedsTheFile() {
         var request = airportRequest(com.ondemandmonitoring.order.enums.OrderPermitStatus.HAVE_PERMIT, "GP-1",
-                null, LocalDate.now().plusDays(30));
+                null, requestDate.plusDays(30));
         assertThrows(ApiException.class, () -> orderService.createOrder(request));
     }
 
@@ -380,7 +383,7 @@ class OrderServiceTest {
     void createOrder_PermitExpiringBeforeTheFlightIsRejected() {
         // The request flies on today+8; the permit ends today.
         var request = airportRequest(com.ondemandmonitoring.order.enums.OrderPermitStatus.HAVE_PERMIT, "GP-1",
-                List.of(permitFile()), LocalDate.now());
+                List.of(permitFile()), requestDate);
         assertThrows(ApiException.class, () -> orderService.createOrder(request));
     }
 
@@ -389,7 +392,7 @@ class OrderServiceTest {
         var bad = new com.ondemandmonitoring.order.dto.OrderPermitDocument(
                 "p1", "permit.exe", "application/x-msdownload", 1024, "data:application/x-msdownload;base64,AAAA");
         var request = airportRequest(com.ondemandmonitoring.order.enums.OrderPermitStatus.HAVE_PERMIT, "GP-1",
-                List.of(bad), LocalDate.now().plusDays(30));
+                List.of(bad), requestDate.plusDays(30));
         assertThrows(ApiException.class, () -> orderService.createOrder(request));
     }
 
@@ -397,9 +400,9 @@ class OrderServiceTest {
     void createOrder_HavePermitWithFileAndValidityIsAcceptedAndStored() {
         OrderCreateResponse response = orderService.createOrder(airportRequest(
                 com.ondemandmonitoring.order.enums.OrderPermitStatus.HAVE_PERMIT, "GP-1",
-                List.of(permitFile()), LocalDate.now().plusDays(30)));
+                List.of(permitFile()), requestDate.plusDays(30)));
         assertEquals(1, response.getPermitDocuments().size());
-        assertEquals(LocalDate.now().plusDays(30), response.getPermitExpiresOn());
+        assertEquals(requestDate.plusDays(30), response.getPermitExpiresOn());
     }
 
     @Test
@@ -446,8 +449,8 @@ class OrderServiceTest {
                 .monitoringAuthorizationConfirmed(true)
                 .serviceId("srv-1")
                 .startTime(java.time.LocalTime.parse("07:00")).endTime(java.time.LocalTime.parse("11:00"))
-                .preferredDateFrom(LocalDate.now().plusDays(7))
-                .preferredDateTo(LocalDate.now().plusDays(9))
+                .preferredDateFrom(requestDate.plusDays(7))
+                .preferredDateTo(requestDate.plusDays(9))
                 .longitude(106.7005)
                 .latitude(10.7765)
                 .coverageArea(sampleCoverageAreaMap())
@@ -466,8 +469,8 @@ class OrderServiceTest {
     @Test
     void createOrder_RejectsFlightScheduledWithLessThanSevenDaysNotice() {
         OrderCreateRequest request = deliveryRequest()
-                .preferredDateFrom(LocalDate.now().plusDays(6))
-                .preferredDateTo(LocalDate.now().plusDays(8))
+                .preferredDateFrom(requestDate.plusDays(6))
+                .preferredDateTo(requestDate.plusDays(8))
                 .build();
 
         assertThrows(ApiException.class, () -> orderService.createOrder(request));

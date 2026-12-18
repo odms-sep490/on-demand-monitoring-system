@@ -9,7 +9,7 @@ import com.ondemandmonitoring.media.enums.MediaStorageStatus;
 import com.ondemandmonitoring.media.infrastructure.s3.ResultRetentionProperties;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.impl.ResultRetentionCleanupServiceImpl;
-import com.ondemandmonitoring.media.service.impl.MediaObjectCleanup;
+import com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.repository.OrderRepository;
@@ -23,7 +23,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 class ResultRetentionCleanupTest {
     final MediaAssetRepository media = mock(MediaAssetRepository.class);
     final OrderRepository orders = mock(OrderRepository.class);
-    final MediaObjectCleanup cleanup = mock(MediaObjectCleanup.class);
+    final MediaObjectCleanupImpl cleanup = mock(MediaObjectCleanupImpl.class);
     final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     final Order order = new Order();
     final MediaAsset asset = new MediaAsset();

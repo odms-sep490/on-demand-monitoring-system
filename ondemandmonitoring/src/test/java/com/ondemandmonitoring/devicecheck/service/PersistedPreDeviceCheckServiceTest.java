@@ -70,6 +70,7 @@ class PersistedPreDeviceCheckServiceTest {
     void doesNotRegressTerminalItemToChecking() {
         Mission mission = mission("mission-1");
         PersistedPreDeviceCheck run = checkingRun("run-1", mission, Instant.now());
+        attachDevice(mission, run);
         PersistedPreDeviceCheckItem media = new PersistedPreDeviceCheckItem();
         media.setPreDeviceCheck(run);
         media.setCheckType("MEDIA");
@@ -100,6 +101,7 @@ class PersistedPreDeviceCheckServiceTest {
         mission.setStatus(com.ondemandmonitoring.mission.enums.MissionStatus.COMPLETED);
         var device = new com.ondemandmonitoring.device.domain.Device();
         device.setId("device-1");
+        device.setStatus(com.ondemandmonitoring.device.enums.DeviceStatus.RESERVED);
         var assignment = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
         assignment.setId("assignment-1");
         assignment.setDevice(device);
@@ -127,6 +129,7 @@ class PersistedPreDeviceCheckServiceTest {
     void lateTelemetryPreservesTheStaffDecisionUnderTheRunLock(PreDeviceItemStatus staffStatus) {
         Mission mission = mission("mission-1");
         var run = checkingRun("run-1", mission, Instant.now());
+        attachDevice(mission, run);
         var item = new PersistedPreDeviceCheckItem();
         item.setPreDeviceCheck(run);
         item.setCheckType("camera_health");
@@ -148,9 +151,10 @@ class PersistedPreDeviceCheckServiceTest {
         assertThat(response.getItems().getFirst().getMessage()).isEqualTo("staff decision from another tab");
     }
 
-    private void stubCurrentRun(Mission mission, PersistedPreDeviceCheck run) {
+    private void attachDevice(Mission mission, PersistedPreDeviceCheck run) {
         var device = new com.ondemandmonitoring.device.domain.Device();
         device.setId("device-1");
+        device.setStatus(com.ondemandmonitoring.device.enums.DeviceStatus.RESERVED);
         var assignment = new com.ondemandmonitoring.mission.domain.MissionDeviceAssignment();
         assignment.setId("assignment-1");
         assignment.setMission(mission);
@@ -159,6 +163,11 @@ class PersistedPreDeviceCheckServiceTest {
         assignment.setDeviceRole(com.ondemandmonitoring.mission.enums.DeviceRole.MAIN);
         assignment.setStatus(com.ondemandmonitoring.mission.enums.MissionDeviceAssignmentStatus.ASSIGNED);
         run.setMissionDeviceAssignment(assignment);
+    }
+
+    private void stubCurrentRun(Mission mission, PersistedPreDeviceCheck run) {
+        attachDevice(mission, run);
+        var assignment = run.getMissionDeviceAssignment();
         when(missionDeviceAssignmentRepository.findAllByMissionIdAndIsCurrentTrueOrderByCreatedAtDesc(mission.getId()))
                 .thenReturn(java.util.List.of(assignment));
         when(runRepository.findByMissionIdOrderByCreatedAtDesc(mission.getId()))

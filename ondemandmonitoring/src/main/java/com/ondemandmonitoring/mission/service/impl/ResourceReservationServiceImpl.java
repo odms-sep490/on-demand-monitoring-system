@@ -52,6 +52,9 @@ public class ResourceReservationServiceImpl implements IResourceReservationServi
 
     @Override public void reserveAll(Mission mission, Map<String, Boolean> requested) {
         var sorted = new TreeMap<>(requested);
+        // Concurrent inserts can deadlock inside the exclusion constraint, even for one resource.
+        // Serialize in a stable order before the overlap read, without creating mutex rows.
+        sorted.keySet().forEach(id -> locks.lockReservationKey("mission:reservation:" + id));
         sorted.keySet().forEach(id -> validate(id, mission.getId(), mission.getScheduledStartAt(), mission.getScheduledEndAt()));
         sorted.forEach((id, staff) -> {
             if (Boolean.TRUE.equals(staff)) ensureStaffNotBusy(id, mission.getScheduledStartAt(), mission.getScheduledEndAt());

@@ -16,7 +16,7 @@ import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.enums.*;
 import com.ondemandmonitoring.media.repository.MediaAssetRepository;
 import com.ondemandmonitoring.media.service.*;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.impl.MediaDerivativeServiceImpl;
 import com.ondemandmonitoring.mission.domain.*;
 import com.ondemandmonitoring.mission.enums.*;
 import com.ondemandmonitoring.mission.repository.*;
@@ -50,7 +50,7 @@ class InspectorPublicationTest {
     final ResultRevisionCaseRepository cases = mock(ResultRevisionCaseRepository.class);
     final ResultRevisionCaseItemRepository caseItems = mock(ResultRevisionCaseItemRepository.class);
     final DeliveryWorkflowServiceImpl service = new DeliveryWorkflowServiceImpl(deliveries, orders, missions,
-            results, invoices, mock(MissionPaymentMilestoneService.class), media, mock(MediaDerivativeService.class), mock(IResultRetentionAccessService.class),
+            results, invoices, mock(MissionPaymentMilestoneService.class), media, mock(MediaDerivativeServiceImpl.class), mock(IResultRetentionAccessService.class),
             mock(AuthenticatedUserResolver.class), completion, publisher, rounds, roundEvidence, roundItems,
             evidence, items, new ChecklistEvidencePolicy(), cases, caseItems);
     final com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy corrections =
@@ -219,7 +219,7 @@ class InspectorPublicationTest {
         var queryService = new ChecklistDeliveryQueryService(
                 orders, cases, caseItems, items, missions, results, evidence, deliveries, rounds, roundItems,
                 roundEvidence, new ChecklistEvidencePolicy(), mock(IResultRetentionAccessService.class),
-                storage, mock(MediaDerivativeService.class));
+                storage, mock(MediaDerivativeServiceImpl.class));
         org.springframework.test.util.ReflectionTestUtils.setField(queryService, "missionScope", scope);
         org.springframework.test.util.ReflectionTestUtils.setField(queryService, "inspectionCorrections", corrections);
 

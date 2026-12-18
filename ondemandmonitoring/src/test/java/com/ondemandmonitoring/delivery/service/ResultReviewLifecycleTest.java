@@ -34,6 +34,11 @@ class ResultReviewLifecycleTest {
     @Mock OrderDeliveryRepository deliveries;
     @Mock ResultReviewRoundRepository rounds;
     @Mock ResultRevisionRequestRepository requests;
+    @Mock ResultReviewRoundItemRepository roundItems;
+    @Mock ResultRevisionCaseItemRepository caseItems;
+    @Mock ResultRevisionRequestItemRepository requestItems;
+    @Mock ResultRevisionRequestItemMediaRepository requestMedia;
+    @Mock ResultReviewRoundEvidenceRepository evidence;
     @Mock SupportTicketService tickets;
     @Mock ResultRevisionCaseRepository cases;
     @Mock AuthenticatedUserResolver users;
@@ -68,6 +73,47 @@ class ResultReviewLifecycleTest {
     @Test void acceptedRoundCannotBeReopenedByAStaleDeliveryStatus() {
         round.setStatus(ResultReviewRoundStatus.ACCEPTED);
         assertClosedToRevisions();
+    }
+
+    private RevisionRequest unchangedItemRequest() {
+        delivery.setCustomerAcceptedAt(null);
+        var item = new com.ondemandmonitoring.delivery.domain.ResultReviewRoundItem();
+        item.setId("item");
+        item.setChangedInRound(false);
+        var checklist = new com.ondemandmonitoring.order.domain.OrderChecklistItem();
+        checklist.setId("checklist");
+        item.setOrderChecklistItem(checklist);
+        when(roundItems.findByRoundIdOrderByDisplayOrderAsc("round")).thenReturn(List.of(item));
+        return new RevisionRequest("round", 2L, UUID.randomUUID(), null,
+                List.of(new RevisionRequest.Item("item", "WRONG_LOCATION", "Wrong angle", List.of())));
+    }
+
+    @Test void firstRequestAllowsTheItemsOfferedForReview() {
+        var command = unchangedItemRequest();
+        var ticket = new com.ondemandmonitoring.support.domain.SupportCustomerTicket();
+        ticket.setId("ticket");
+        when(tickets.createResultRevisionTicket(any(), eq("order"), anyString())).thenReturn(ticket);
+        when(cases.saveAndFlush(any())).thenAnswer(call -> {
+            com.ondemandmonitoring.delivery.domain.ResultRevisionCase saved = call.getArgument(0);
+            saved.setId("case");
+            return saved;
+        });
+        when(requests.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+        when(caseItems.save(any())).thenAnswer(call -> call.getArgument(0));
+        when(requestItems.save(any())).thenAnswer(call -> call.getArgument(0));
+        service.submit("order", command);
+        org.assertj.core.api.Assertions.assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.REVISION_REQUESTED);
+        verify(requestItems).save(any());
+    }
+
+    @Test void activeCaseRejectsUnchangedItemsBeforeWriting() {
+        var command = unchangedItemRequest();
+        when(cases.findByOrderIdAndActiveTrue("order")).thenReturn(
+                Optional.of(new com.ondemandmonitoring.delivery.domain.ResultRevisionCase()));
+        assertThatThrownBy(() -> service.submit("order", command)).isInstanceOf(ApiException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
+        verifyNoInteractions(tickets);
+        verify(requests, never()).saveAndFlush(any());
     }
 
     private void assertClosedToRevisions() {

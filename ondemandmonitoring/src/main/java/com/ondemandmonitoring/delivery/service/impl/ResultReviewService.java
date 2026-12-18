@@ -68,8 +68,7 @@ public class ResultReviewService implements IResultReviewService {
         var itemPage = roundItems.findByRoundIdOrderByDisplayOrderAscIdAsc(round.getId(),
                 org.springframework.data.domain.PageRequest.of(page, size));
         var activeCase = revisionCases.findByOrderIdAndActiveTrue(orderId).orElse(null);
-        boolean hasActiveCase = activeCase != null && (missionId == null || caseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(activeCase.getId()).stream()
-                .anyMatch(item -> missionScope.checklistIds(orderId, missionId).contains(item.getOrderChecklistItem().getId())));
+        boolean hasActiveCase = appliesToRound(activeCase, orderId, round.getMissionId());
         ResultRevisionRequest revision = requests.findByRoundId(round.getId()).orElse(null);
         List<ResultReviewRoundItem> pageItems = itemPage.getContent();
         Map<String, List<ResultReviewRoundEvidence>> evidenceByItem = pageItems.isEmpty() ? Map.of()
@@ -121,6 +120,14 @@ public class ResultReviewService implements IResultReviewService {
         return new ResultReviewHistoryResponse(page, size, roundPage.getTotalElements(), history);
     }
 
+    private boolean appliesToRound(ResultRevisionCase activeCase, String orderId, String missionId) {
+        if (activeCase == null) return false;
+        if (missionId == null) return true;
+        var checklistIds = missionScope.checklistIds(orderId, missionId);
+        return caseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(activeCase.getId()).stream()
+                .anyMatch(item -> checklistIds.contains(item.getOrderChecklistItem().getId()));
+    }
+
     @Override
     @Transactional
     public ResultRevisionSubmittedResponse submit(String orderId, RevisionRequest request) {
@@ -157,6 +164,13 @@ public class ResultReviewService implements IResultReviewService {
         Map<String, ResultReviewRoundItem> allowedItems = roundItems.findByRoundIdOrderByDisplayOrderAsc(round.getId()).stream()
                 .collect(Collectors.toMap(ResultReviewRoundItem::getId, i -> i));
         ResultRevisionCase revisionCase = revisionCases.findByOrderIdAndActiveTrue(orderId).orElse(null);
+        // Check the pre-existing case before creating a new one, using the same scope as the review screen.
+        boolean hasActiveCase = appliesToRound(revisionCase, orderId, round.getMissionId());
+        for (NormalizedItem input : normalized.items()) {
+            var item = allowedItems.get(input.roundItemId());
+            if (item == null || (hasActiveCase && !item.isChangedInRound()))
+                throw new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
+        }
         SupportCustomerTicket ticket;
         if (revisionCase == null) {
             StringBuilder description = new StringBuilder();
@@ -183,9 +197,6 @@ public class ResultReviewService implements IResultReviewService {
         int displayOrder = 0;
         for (NormalizedItem input : normalized.items()) {
             ResultReviewRoundItem item = allowedItems.get(input.roundItemId());
-            if (item == null) throw new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
-            if (revisionCase != null && !item.isChangedInRound())
-                throw new ApiException(ErrorCode.RESULT_REVIEW_ITEM_INVALID);
             ResultRevisionRequestItem row = new ResultRevisionRequestItem();
             row.setRequest(saved); row.setRoundItem(item); row.setReasonCode(input.reasonCode()); row.setNote(input.note()); row.setDisplayOrder(displayOrder++);
             var caseItem = caseItems.findByResultRevisionCaseIdAndOrderChecklistItemId(savedCase.getId(),

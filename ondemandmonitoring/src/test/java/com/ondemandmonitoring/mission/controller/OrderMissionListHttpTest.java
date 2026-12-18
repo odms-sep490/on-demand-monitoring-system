@@ -60,6 +60,7 @@ class OrderMissionListHttpTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         caller = user("manager", RoleCode.MANAGER);
         order = Order.builder().customer(user("owner", RoleCode.CUSTOMER)).build(); order.setId("o");
+        com.ondemandmonitoring.mission.service.ScopeTestFixture.finalizePlan(order);
         when(resolver.getCurrentUser()).thenAnswer(inv -> caller);
         when(orders.findById("o")).thenReturn(Optional.of(order));
         when(mapper.toResponse(any())).thenAnswer(inv -> {

@@ -58,6 +58,8 @@ class ResultReviewPersistenceMigrationPostgresTest {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.postgresql.Driver");
         dataSource.setUrl(url);
+        dataSource.setUsername(System.getenv("ODMS_RESULT_REVIEW_TEST_DB_USER"));
+        dataSource.setPassword(System.getenv("ODMS_RESULT_REVIEW_TEST_DB_PASSWORD"));
         return dataSource;
     }
 

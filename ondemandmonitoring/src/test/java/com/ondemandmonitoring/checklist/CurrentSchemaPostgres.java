@@ -19,6 +19,7 @@ final class CurrentSchemaPostgres {
             return new ClassPathResource("seeddata/migrations/" + filename)
                     .getContentAsString(StandardCharsets.UTF_8)
                     .replace("public.", schema + ".")
+                    .replace("table_schema='public'", "table_schema='" + schema + "'")
                     .replace("search_path = public, pg_catalog", "search_path = " + schema + ", public, pg_catalog");
         } catch (IOException exception) {
             throw new IllegalStateException("Current schema SQL unavailable", exception);

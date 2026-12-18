@@ -1,13 +1,42 @@
 """Barge-in must stop a sentence without replacing the loaded d3 process.
 
-Run with the MiMi backend environment on PYTHONPATH, as scripts/start-mimi-d3-tts.ps1 does.
+Only the parent-side cancellation protocol is under test.
 """
 import asyncio
 import base64
 import unittest
 
-from mimi.config import Settings
-from mimi_d3_voice import D3Voice
+import importlib.util
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+def load_voice():
+    if importlib.util.find_spec('mimi') is not None:
+        from mimi.config import Settings
+        from mimi_d3_voice import D3Voice
+        return D3Voice(Settings())
+
+    # The optional MiMi checkout supplies the base lock and worker constructor.
+    # Keep these doubles local to this module load, even when tests share a process.
+    class Synthesizer:
+        def __init__(self, settings):
+            self.lock = asyncio.Lock()
+
+    root = Path(__file__).resolve().parent
+    modules = {
+        'mimi.config': SimpleNamespace(ROOT=root),
+        'mimi.tts': SimpleNamespace(SpeechSynthesizer=Synthesizer, TtsUnavailable=RuntimeError),
+        'mimi.worker': SimpleNamespace(ModelWorker=lambda *args: FakeProcess()),
+    }
+    spec = importlib.util.spec_from_file_location('voice_under_test', root / 'mimi_d3_voice.py')
+    module = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, modules):
+        spec.loader.exec_module(module)
+    return module.D3Voice(SimpleNamespace(model_dir=root, reference=root))
+
 
 AUDIO = {'type': 'audio', 'data': base64.b64encode(b'\x01\x00').decode()}
 
@@ -35,7 +64,7 @@ class FakeProcess:
 
 class D3VoiceTest(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_keeps_process_and_next_sentence_speaks(self):
-        voice = D3Voice(Settings())
+        voice = load_voice()
         voice.worker = process = FakeProcess()
 
         for sentence in ('Câu thứ nhất.', 'Câu thứ hai.'):

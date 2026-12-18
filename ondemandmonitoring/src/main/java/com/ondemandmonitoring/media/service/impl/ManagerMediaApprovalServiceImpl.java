@@ -28,7 +28,7 @@ public class ManagerMediaApprovalServiceImpl implements IManagerMediaApprovalSer
 
     MediaAssetRepository media;
     IMediaObjectStorage storage;
-    MediaDerivativeService derivatives;
+    MediaDerivativeServiceImpl derivatives;
     MediaWorkflowMapper mapper;
     IMissionMediaEvidenceGuard missionLock;
 

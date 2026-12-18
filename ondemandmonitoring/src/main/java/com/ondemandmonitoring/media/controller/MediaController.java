@@ -8,7 +8,7 @@ import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.service.IMediaAssetService;
-import com.ondemandmonitoring.media.service.impl.MediaDerivativeService;
+import com.ondemandmonitoring.media.service.IMediaPreviewService;
 import com.ondemandmonitoring.media.service.IMediaAssetService.MediaContent;
 import com.ondemandmonitoring.media.mapper.MediaAssetMapper;
 import java.time.Instant;
@@ -41,7 +41,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class MediaController {
 
     IMediaAssetService mediaAssetService;
-    MediaDerivativeService derivatives;
+    IMediaPreviewService derivatives;
     MediaAssetMapper mediaAssetMapper;
     com.ondemandmonitoring.mission.service.IMissionMediaAccessService missionAccess;
 

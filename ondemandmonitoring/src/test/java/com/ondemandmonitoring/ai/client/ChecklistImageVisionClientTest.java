@@ -422,28 +422,46 @@ class ChecklistImageVisionClientTest {
         assertThat(requestBody(captured.getValue()).has("options")).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {402, 429})
+    void openRouterQuotaErrorsNeverBecomeFindings(int status) throws Exception {
+        client = enabledClient();
+        when(http.executeOpen(isNull(), any(HttpPost.class), isNull()))
+                .thenReturn(new BasicClassicHttpResponse(status));
+        assertProviderUnavailable();
+    }
+
     @Test
-    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "ODMS_TEST_OLLAMA", matches = "true")
-    void realOllamaCpuReturnsFindingsForEveryCriterion() throws Exception {
-        vision.setEnabled(true);
-        vision.setProvider(ChecklistVisionProperties.Provider.OLLAMA);
-        vision.setModel("qwen3-vl:2b-instruct");
-        vision.setOllamaCpuOnly(true);
-        client = new ChecklistImageVisionClient(vision, shared, mapper);
-        var image = new java.awt.image.BufferedImage(224, 224, java.awt.image.BufferedImage.TYPE_INT_RGB);
-        var graphics = image.createGraphics();
-        graphics.setColor(java.awt.Color.RED);
-        graphics.fillRect(0, 0, 224, 224);
-        graphics.dispose();
-        var bytes = new ByteArrayOutputStream();
-        javax.imageio.ImageIO.write(image, "jpeg", bytes);
-        var criteria = List.of(new CriterionInput("RED", "Red", "The image is predominantly red."),
-                new CriterionInput("BUILDING", "Building", "A building is clearly visible."));
-        var findings = client.assess(bytes.toByteArray(), "vi", criteria);
-        assertThat(findings).containsOnlyKeys("RED", "BUILDING");
-        assertThat(findings.get("RED").verdict()).isEqualTo(Verdict.MATCH);
-        assertThat(findings.get("BUILDING").verdict()).isNotEqualTo(Verdict.MATCH);
-        assertThat(findings.values()).allSatisfy(finding -> assertThat(finding.observation()).isNotBlank());
+    void openRouterTimeoutNeverBecomesAFinding() throws Exception {
+        client = enabledClient();
+        when(http.executeOpen(isNull(), any(HttpPost.class), isNull()))
+                .thenThrow(new java.net.SocketTimeoutException("fixture timeout"));
+        assertProviderUnavailable();
+    }
+
+    private void assertProviderUnavailable() {
+        assertThatThrownBy(() -> client.assess(JPEG_PREFIX, "vi", CRITERIA))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AI_PROVIDER_UNAVAILABLE));
+    }
+
+    @Test
+    void preservesSeparateNegativeAndUncertainExteriorFindings() throws Exception {
+        client = enabledClient();
+        var criteria = com.ondemandmonitoring.checklist.config.ChecklistDefaultImageCriteria
+                .forSeed("S4020", "Chụp ảnh các mặt ngoài công trình");
+        assertThat(criteria).hasSize(2);
+        respond("stop", """
+                {"findings":{
+                  "PHOTO_1":{"localizedLabel":"Mặt ngoài","verdict":"MISMATCH","observation":"Không thấy công trình."},
+                  "PHOTO_2":{"localizedLabel":"Chi tiết","verdict":"UNCERTAIN","observation":"Ảnh quá tối."}
+                }}""");
+        var findings = client.assess(JPEG_PREFIX, "vi", List.of(
+                new CriterionInput("PHOTO_1", criteria.get(0), criteria.get(0)),
+                new CriterionInput("PHOTO_2", criteria.get(1), criteria.get(1))));
+        assertThat(findings).hasSize(2);
+        assertThat(findings.get("PHOTO_1").verdict()).isEqualTo(Verdict.MISMATCH);
+        assertThat(findings.get("PHOTO_2").verdict()).isEqualTo(Verdict.UNCERTAIN);
     }
 
     @ParameterizedTest

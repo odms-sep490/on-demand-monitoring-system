@@ -4,18 +4,22 @@ Write-Host '[Launcher v3] AI Services - port conflict guard, readiness checks, a
 
 function Test-PortListening {
     param([int]$Port)
+    $client = [Net.Sockets.TcpClient]::new()
     try {
-        $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-        return ($null -ne $conn -and @($conn).Count -gt 0)
+        $client.Connect('127.0.0.1', $Port)
+        return $true
     } catch {
         return $false
+    } finally {
+        $client.Dispose()
     }
 }
 
 $services = @(
     @{ Name = 'start-description-ai.ps1'; Port = 8002; HealthUrl = 'http://127.0.0.1:8002/conversation/health' }
     @{ Name = 'start-mimi-stt.ps1'; Port = 8766; HealthUrl = 'http://127.0.0.1:8766/health' }
-    @{ Name = 'start-mimi-d3-tts.ps1'; Port = 8003; HealthUrl = 'http://127.0.0.1:8003/health' }
+    @{ Name = 'start-change-ai.ps1'; Port = 8001; HealthUrl = 'http://127.0.0.1:8001/ready' }
+    @{ Name = 'start-image-quality.ps1'; Port = 8000; HealthUrl = 'http://127.0.0.1:8000/quality/ready' }
 )
 
 $jobs = @()
@@ -37,7 +41,8 @@ try {
     Write-Host 'Monitoring AI services:'
     Write-Host '  Conversation, voice & report: http://127.0.0.1:8002/conversation/health'
     Write-Host '  MiMi streaming speech recognition: http://127.0.0.1:8766/health'
-    Write-Host '  MiMi local cloned voice: http://127.0.0.1:8003/health'
+    Write-Host '  Open-CD image comparison: http://127.0.0.1:8001/ready'
+    Write-Host '  Checklist delivery image quality: http://127.0.0.1:8000/quality/ready'
     Write-Host '  Ollama local runtime: http://127.0.0.1:11434/api/tags'
     Write-Host '  Checklist image assessment: served by the Java backend (see model setup above)'
 
@@ -46,13 +51,7 @@ try {
         foreach ($job in $jobs) {
             Receive-Job -Job $job -ErrorAction Continue
             if ($job.State -eq 'Failed') {
-                if ($job.Name -ne 'start-mimi-d3-tts.ps1') {
-                    throw "AI service failed: $($job.Name)"
-                }
-                if (!$lastState['mimi-d3-startup-failed']) {
-                    Write-Warning 'Giọng MiMi local chưa sẵn sàng. Các dịch vụ AI khác vẫn hoạt động.'
-                    $lastState['mimi-d3-startup-failed'] = $true
-                }
+                throw "AI service failed: $($job.Name)"
             }
         }
         if ($jobs.Count -gt 0 -and @($jobs | Where-Object { $_.State -eq 'Running' }).Count -eq 0) { break }

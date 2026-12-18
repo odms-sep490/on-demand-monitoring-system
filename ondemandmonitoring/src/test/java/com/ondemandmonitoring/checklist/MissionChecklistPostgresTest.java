@@ -88,7 +88,7 @@ class MissionChecklistPostgresTest extends OrderMissionPostgresTest {
         assertEquals(code, assertThrows(ApiException.class, call::run).getErrorCode());
     }
 
-    @Test void planningCreationDoesNotInitializeAcrossRetries() {
+    @Test void planningCreationDoesNotInitializeExecutions() {
         String order = snapshotOrder(3);
         var controller = new com.ondemandmonitoring.mission.controller.MissionController(missionService,
                 org.mockito.Mockito.mock(com.ondemandmonitoring.flightpermit.service.IFlightPermitService.class),
@@ -96,21 +96,21 @@ class MissionChecklistPostgresTest extends OrderMissionPostgresTest {
                 null);
         var first = controller.createMission(order, request(order)).getBody().getData();
         var second = controller.createMission(order, request(order)).getBody().getData();
-        assertEquals(first.getId(), second.getId());
+        assertNotEquals(first.getId(), second.getId());
+        assertTrue(executionService.getByMissionId(second.getId()).executions().isEmpty());
         assertNotEquals(first.getId(), missionService.createMission(order, request(order)).getId());
         var rows = executionService.getByMissionId(first.getId()).executions();
         assertTrue(rows.isEmpty());
     }
 
     @Test void explicitEmptyAndLegacyAreDistinctWithoutTemplateBackfill() {
-        String explicit = mission(0);
-        assertFalse(executionService.getByMissionId(explicit).legacySnapshot());
-        assertTrue(executionService.getByMissionId(explicit).readyForSubmission());
-        String order = snapshotOrder(0);
+        error(ErrorCode.INVALID_REQUEST, () -> snapshotOrder(0));
+        String order = snapshotOrder(1);
+        new JdbcTemplate(dataSource).update("delete from order_checklist_items where order_id=?", order);
         transaction.executeWithoutResult(tx -> orders.findById(order).orElseThrow().setChecklistSnapshotAt(null));
         String legacy = legacyMission(order, request(order)).getId();
         assertTrue(executionService.getByMissionId(legacy).legacySnapshot());
-        assertTrue(executionService.getByMissionId(legacy).readyForSubmission());
+        assertFalse(executionService.getByMissionId(legacy).readyForSubmission());
         assertTrue(executionService.getByMissionId(legacy).executions().isEmpty());
     }
 
@@ -210,6 +210,7 @@ class MissionChecklistPostgresTest extends OrderMissionPostgresTest {
 
     @Test void readinessChecksExpectedRowsAndAllowsUnableOrNonCompliant() {
         String mission = mission(3); var rows = executionService.getByMissionId(mission).executions();
+        when(auth.canAssessMonitoringChecklist(mission)).thenReturn(true);
         var nonCompliant = update(rows.get(0), ChecklistExecutionStatus.COMPLETED);
         nonCompliant.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
         executionService.update(mission, rows.get(0).getId(), nonCompliant);
@@ -234,75 +235,73 @@ class MissionChecklistPostgresTest extends OrderMissionPostgresTest {
         assertEquals(2L, executionService.getByMissionId(mission).executions().getFirst().getVersion());
     }
 
+    private void acceptPostflight(String mission) {
+        new JdbcTemplate(dataSource).update(
+                "update missions set actual_start_at=now(),actual_end_at=now(),completed_at=now() where id=?", mission);
+        when(auth.canAssessMonitoringChecklist(mission)).thenReturn(true);
+    }
+
+    private ChecklistExecutionUpdateRequest compliant(ChecklistExecutionResponse row) {
+        var request = update(row, ChecklistExecutionStatus.COMPLETED);
+        request.setAssessmentStatus(ChecklistAssessmentStatus.COMPLIANT);
+        return request;
+    }
+
     @Test void submissionAndExecutionMutationSerializeOnSameMission() throws Exception {
         String mission = mission(1);
-        var row = change(mission, executionService.getByMissionId(mission).executions().getFirst(), ChecklistExecutionStatus.COMPLETED);
-        setStatus(mission, MissionStatus.COMPLETED);
+        acceptPostflight(mission);
+        var initial = executionService.getByMissionId(mission).executions().getFirst();
+        var row = executionService.update(mission, initial.getId(), compliant(initial));
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         List<Object> outcomes = race(() -> calls.getAndIncrement() == 0
-                ? executionService.update(mission, row.getId(), update(row, ChecklistExecutionStatus.COMPLETED))
+                ? executionService.update(mission, row.getId(), compliant(row))
                 : resultService.upsert(mission, new MissionResultRequest()));
-        assertEquals(1, outcomes.stream().filter(MissionResultResponse.class::isInstance).count());
+        assertEquals(1, outcomes.stream().filter(MissionResultResponse.class::isInstance).count(), outcomes::toString);
         assertTrue(outcomes.stream().allMatch(outcome -> outcome instanceof MissionResultResponse
                 || outcome instanceof ChecklistExecutionResponse
                 || outcome instanceof ApiException error && error.getErrorCode() == ErrorCode.CHECKLIST_EXECUTION_LOCKED));
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, resultService.getByMissionId(mission).getApprovalStatus());
+        assertEquals(MissionResultApprovalStatus.APPROVED, resultService.getByMissionId(mission).getApprovalStatus());
         var latest = executionService.getByMissionId(mission).executions().getFirst();
         error(ErrorCode.CHECKLIST_EXECUTION_LOCKED, () -> change(mission, latest, ChecklistExecutionStatus.IN_PROGRESS));
     }
 
-    @Test void resultDraftSubmissionRejectionReopenAndApprovalPreserveExistingWorkflow() {
-        String mission = mission(2); setStatus(mission, MissionStatus.PENDING_REVIEW);
-        var reviewRows = executionService.getByMissionId(mission).executions();
-        change(mission, reviewRows.getFirst(), ChecklistExecutionStatus.IN_PROGRESS);
-        error(ErrorCode.MISSION_STATUS_INVALID, () -> resultService.upsert(mission, new MissionResultRequest()));
-        setStatus(mission, MissionStatus.COMPLETED);
-        transaction.executeWithoutResult(tx -> resultService.ensureCompletedResult(missions.findById(mission).orElseThrow()));
-        var draft = resultService.getByMissionId(mission);
-        assertEquals(MissionResultApprovalStatus.DRAFT, draft.getApprovalStatus()); assertNull(draft.getSubmittedAt());
-        assertEquals(0, resultService.listPendingManagerApproval(0, 10).getTotalItems());
+    @Test void inspectorMustResolveNonCompliantAndUnassessedRowsBeforeConfirmation() {
+        String mission = mission(2);
+        acceptPostflight(mission);
         error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.upsert(mission, new MissionResultRequest()));
         var rows = executionService.getByMissionId(mission).executions();
-        var nonCompliant = update(rows.get(0), ChecklistExecutionStatus.COMPLETED);
-        nonCompliant.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
-        executionService.update(mission, rows.get(0).getId(), nonCompliant);
-        change(mission, rows.get(1), ChecklistExecutionStatus.UNABLE_TO_VERIFY);
-        var pending = resultService.upsert(mission, new MissionResultRequest());
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, pending.getApprovalStatus());
-        var terminal = executionService.getByMissionId(mission).executions().getFirst();
-        error(ErrorCode.CHECKLIST_EXECUTION_LOCKED, () -> change(mission, terminal, ChecklistExecutionStatus.IN_PROGRESS));
-        resultService.reject(pending.getId(), new MissionResultReviewRequest());
-        var reopened = change(mission, terminal, ChecklistExecutionStatus.IN_PROGRESS);
+        var failed = compliant(rows.getFirst());
+        failed.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+        var first = executionService.update(mission, rows.getFirst().getId(), failed);
+        var second = change(mission, rows.getLast(), ChecklistExecutionStatus.COMPLETED);
         error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.upsert(mission, new MissionResultRequest()));
-        change(mission, reopened, ChecklistExecutionStatus.COMPLETED);
-        var resubmitted = resultService.upsert(mission, new MissionResultRequest());
-        assertEquals(pending.getId(), resubmitted.getId());
-        var approved = resultService.approve(pending.getId(), new MissionResultReviewRequest());
+        executionService.update(mission, first.getId(), compliant(first));
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.upsert(mission, new MissionResultRequest()));
+        executionService.update(mission, second.getId(), compliant(second));
+        var approved = resultService.upsert(mission, new MissionResultRequest());
         assertEquals(MissionResultApprovalStatus.APPROVED, approved.getApprovalStatus());
-        // An approved result does not implicitly finalize the aggregate execution plan.
-        transaction.executeWithoutResult(tx -> assertEquals(OrderStatus.APPROVED,
-                missions.findById(mission).orElseThrow().getOrder().getOrderStatus()));
-        error(ErrorCode.CHECKLIST_EXECUTION_LOCKED, () -> resultService.upsert(mission, new MissionResultRequest()));
+        assertEquals(approved.getId(), resultService.upsert(mission, new MissionResultRequest()).getId());
+        assertEquals(0, resultService.listPendingManagerApproval(0, 10).getTotalItems());
+        error(ErrorCode.ACCESS_DENIED, () -> resultService.reject(approved.getId(), new MissionResultReviewRequest()));
+        error(ErrorCode.ACCESS_DENIED, () -> resultService.approve(approved.getId(), new MissionResultReviewRequest()));
     }
 
-    @Test void resultGuardRequiresOperationalCompletionAndRechecksAtApproval() {
-        String mission = mission(1); var row = executionService.getByMissionId(mission).executions().getFirst();
-        change(mission, row, ChecklistExecutionStatus.COMPLETED);
+    @Test void resultGuardRequiresOperationalCompletionAndPostflight() {
+        String mission = mission(1);
         error(ErrorCode.MISSION_STATUS_INVALID, () -> resultService.upsert(mission, new MissionResultRequest()));
-        setStatus(mission, MissionStatus.COMPLETED);
-        var result = resultService.upsert(mission, new MissionResultRequest());
-        new JdbcTemplate(dataSource).update("delete from mission_checklist_executions where id=?", row.getId());
-        error(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID, () -> resultService.approve(result.getId(), new MissionResultReviewRequest()));
-        assertEquals(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL, resultService.getByMissionId(mission).getApprovalStatus());
+        acceptPostflight(mission);
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.upsert(mission, new MissionResultRequest()));
     }
 
-    @Test void explicitEmptyResultCanSubmitAndApprove() {
-        String mission = mission(0); setStatus(mission, MissionStatus.COMPLETED);
-        var result = resultService.upsert(mission, new MissionResultRequest());
-        assertEquals(MissionResultApprovalStatus.APPROVED,
-                resultService.approve(result.getId(), new MissionResultReviewRequest()).getApprovalStatus());
+    @Test void unableToVerifyCannotBeRewrittenWithoutReopening() {
+        String mission = mission(1);
+        acceptPostflight(mission);
+        var row = executionService.getByMissionId(mission).executions().getFirst();
+        var unable = change(mission, row, ChecklistExecutionStatus.UNABLE_TO_VERIFY);
+        error(ErrorCode.CHECKLIST_NOT_READY, () -> resultService.upsert(mission, new MissionResultRequest()));
+        error(ErrorCode.CHECKLIST_EXECUTION_TRANSITION_INVALID,
+                () -> executionService.update(mission, unable.getId(), compliant(unable)));
     }
-
 
     @Configuration @Import(OrderMissionPostgresTest.MissionConfig.class)
     static class ExecutionConfig {

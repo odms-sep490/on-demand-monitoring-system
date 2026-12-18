@@ -32,7 +32,8 @@ class MediaDetailsPostgresTest {
     @BeforeAll void setup() throws Exception {
         String url=System.getenv("ODMS_MEDIA_REFACTOR_JDBC_URL");
         if (url==null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:(?!5433/)[0-9]+/odms_media_refactor_verification")) throw new IllegalStateException("Disposable database required");
-        var ds=new DriverManagerDataSource(url,"postgres","media_refactor_test_only"); jdbc=new JdbcTemplate(ds);
+        var ds=new DriverManagerDataSource(url,"postgres",
+                System.getenv().getOrDefault("ODMS_MEDIA_REFACTOR_PASSWORD", "media_refactor_test_only")); jdbc=new JdbcTemplate(ds);
         jdbc.execute("CREATE EXTENSION IF NOT EXISTS postgis"); jdbc.execute("CREATE EXTENSION IF NOT EXISTS vector");
         factory=new LocalContainerEntityManagerFactoryBean(); factory.setDataSource(ds);
         factory.setPackagesToScan("com.ondemandmonitoring"); factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
@@ -74,12 +75,7 @@ class MediaDetailsPostgresTest {
     }
     @Test void currentSchemaVerifierAcceptsMediaDetailContract() throws Exception {
         String verifier = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/seeddata/migrations/verify_current_schema.sql"));
-        int start = verifier.indexOf("    FOR meta IN SELECT * FROM (VALUES\n        ('media_capture_metadata'");
-        // Resource files may retain Windows line endings.
-        if (start < 0) { verifier = verifier.replace("\r\n", "\n"); start = verifier.indexOf("    FOR meta IN SELECT * FROM (VALUES\n        ('media_capture_metadata'"); }
-        int end = verifier.indexOf("    RAISE NOTICE 'Current Order/Mission schema verification PASS'", start);
-        assertThat(start).isNotNegative(); assertThat(end).isGreaterThan(start);
-        jdbc.execute("DO $$ DECLARE meta record; actual text; BEGIN\n" + verifier.substring(start, end) + "END $$;");
+        jdbc.execute(verifier);
     }
     @Test void ownsSharedIdentityAndWritesOnlyNewTables() {
         String id=tx.execute(status -> create(true).getId());
@@ -260,7 +256,7 @@ class MediaDetailsPostgresTest {
                 repositories.getRepository(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class));
         var storage=mock(com.ondemandmonitoring.media.service.IMediaObjectStorage.class);
         var outbox=new com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox(jdbc,new JpaTransactionManager(emf),new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties());
-        var objectCleanup=new com.ondemandmonitoring.media.service.impl.MediaObjectCleanup(outbox);
+        var objectCleanup=new com.ondemandmonitoring.media.service.impl.MediaObjectCleanupImpl(outbox);
         var cleanup=new com.ondemandmonitoring.media.service.impl.MediaOrphanCleanupServiceImpl(media,attemptRepository,guard,storage,new JpaTransactionManager(emf),objectCleanup);
         var worker=new com.ondemandmonitoring.media.cleanup.ObjectCleanupWorker(outbox,storage,new com.ondemandmonitoring.media.cleanup.ObjectCleanupProperties(),List.of(new com.ondemandmonitoring.media.service.impl.MediaObjectCleanupGuard(jdbc)));
         org.springframework.test.util.ReflectionTestUtils.setField(cleanup,"delaySeconds",0L);

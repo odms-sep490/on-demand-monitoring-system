@@ -23,6 +23,37 @@ public final class ChecklistDefaultImageCriteria {
             "The photograph shows a distinct inspection location or feature with enough surrounding context to distinguish it.",
             "The target area is sufficiently visible and unobstructed for visual inspection.",
             "The visible location matches identifying details explicitly supplied in the checklist context. Return UNCERTAIN if no identifying reference is supplied; do not infer coordinates or customer intent.");
+    private static final List<String> EXTERIOR_FACES = List.of(
+            "At least one exterior face of a building or construction structure is clearly visible as the main subject.",
+            "The exterior face is sufficiently unobstructed and detailed to document its surfaces. Do not require a whole-building overview or infer that all sides were photographed or a full flight circuit was completed.");
+
+    public static String vietnameseExteriorCriterion(String criterion) {
+        return switch (EXTERIOR_FACES.indexOf(criterion)) {
+            case 0 -> "Nhìn rõ ít nhất một mặt ngoài của công trình trong ảnh.";
+            case 1 -> "Trên mặt ngoài đó nhìn rõ các chi tiết bề mặt, chẳng hạn tường hoặc cửa sổ.";
+            default -> criterion;
+        };
+    }
+
+    public static String exteriorFeature(String criterion) {
+        return switch (EXTERIOR_FACES.indexOf(criterion)) {
+            case 0 -> "wall_visible";
+            case 1 -> "facade_details_visible";
+            default -> null;
+        };
+    }
+
+    public static List<String> vietnameseExteriorObservations(String criterion) {
+        return switch (EXTERIOR_FACES.indexOf(criterion)) {
+            case 0 -> List.of("Nhìn rõ ít nhất một mặt đứng của công trình.", "Ảnh không thể hiện mặt ngoài công trình.",
+                    "Chưa thể phân biệt mặt ngoài công trình trong ảnh.");
+            case 1 -> List.of("Nhìn rõ đường nét hoặc chi tiết bề mặt trên ít nhất một mặt ngoài.",
+                    "Ảnh không thể hiện chi tiết bề mặt của một mặt ngoài công trình.",
+                    "Ảnh bị che khuất hoặc thiếu rõ nét để đánh giá chi tiết.");
+            default -> List.of();
+        };
+    }
+
     private static final Map<String, Rubric> SUPPORTED = Map.ofEntries(
             seed(1, CONSTRUCTION_OVERVIEW),
             seed(2, List.of(
@@ -63,9 +94,7 @@ public final class ChecklistDefaultImageCriteria {
                     "The suspected feature and surrounding vegetation or terrain are visible together to document its location in the scene. Do not infer illegal activity, an incident cause, severity or change since an earlier visit.")),
             seed(18, REQUESTED_LOCATION),
             seed(19, CURRENT_CONDITION),
-            seed(20, List.of(
-                    "At least one exterior face of a building or construction structure is clearly visible as the main subject.",
-                    "The exterior face is sufficiently unobstructed and detailed to document its surfaces. Do not require a whole-building overview or infer that all sides were photographed or a full flight circuit was completed.")));
+            seed(20, EXTERIOR_FACES));
 
     private ChecklistDefaultImageCriteria() {}
 

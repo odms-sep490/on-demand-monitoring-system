@@ -1180,6 +1180,10 @@ async def configure_px4_speed_limits(
             "MC_YAWRATE_MAX": DEMO_YAW_RATE_MAX_DEG_S,
         }
 
+    if os.getenv("ODMS_DESKTOP_SIMULATOR") == "1":
+        # PX4 derives MPC_VEL_MANUAL from this aggregate and caps it at 20 m/s.
+        params["MPC_XY_VEL_ALL"] = min(params["MPC_XY_VEL_ALL"], 20.0)
+
     applied = []
     skipped = []
     for name, value in params.items():

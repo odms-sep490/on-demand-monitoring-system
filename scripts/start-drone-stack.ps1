@@ -208,6 +208,25 @@ $simCommand = "$baseWslEnv FOREST3D_WEB_ONLY=${webOnly} SIM_WORLD=${simArg} exec
 $gazeboGuiConfig = if ($forest3DPathWsl) { "$forest3DPathWsl/gui/forest_monitoring_gui.config" } else { "" }
 $gazeboGuiCommand = "$baseWslEnv FOREST3D_WEB_ONLY=0 FOREST3D_GZ_GUI_CONFIG='$gazeboGuiConfig' SIM_WORLD=${simArg} exec ${scriptRoot}/wsl-gazebo-gui.sh ${simArg}"
 
+function Start-PilotUi([string]$RepoRoot) {
+    $partnerDir = Join-Path (Split-Path -Parent $RepoRoot) "simulator-partner"
+    $appScript = Join-Path $partnerDir "app.py"
+    if (-not (Test-Path -LiteralPath $appScript)) { return }
+
+    $venvPythonw = Join-Path $partnerDir ".venv\Scripts\pythonw.exe"
+    $venvPython = Join-Path $partnerDir ".venv\Scripts\python.exe"
+    if (Test-Path -LiteralPath $venvPythonw) {
+        Start-Process -FilePath $venvPythonw -ArgumentList "`"$appScript`"" -WorkingDirectory $partnerDir
+        Write-Host "[UI] Started Gazebo Pilot UI" -ForegroundColor Green
+    } elseif (Test-Path -LiteralPath $venvPython) {
+        Start-Process -FilePath $venvPython -ArgumentList "`"$appScript`"" -WorkingDirectory $partnerDir
+        Write-Host "[UI] Started Gazebo Pilot UI" -ForegroundColor Green
+    } elseif (Get-Command pythonw.exe -ErrorAction SilentlyContinue) {
+        Start-Process -FilePath "pythonw.exe" -ArgumentList "`"$appScript`"" -WorkingDirectory $partnerDir
+        Write-Host "[UI] Started Gazebo Pilot UI" -ForegroundColor Green
+    }
+}
+
 wsl.exe -d $ubuntuDistro -- bash -lc "$baseWslEnv exec ${scriptRoot}/wsl-clean-drone-stack.sh" | Out-Null
 
 if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
@@ -242,6 +261,7 @@ if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
         )
     }
     & wt.exe @wtArgs
+    Start-PilotUi $repoRoot
     exit 0
 }
 
@@ -260,3 +280,4 @@ if ($WithCamera) {
 if ($WithSensors) {
     Start-Process wsl.exe -ArgumentList "-d", $ubuntuDistro, "--", "bash", "-lc", "$baseWslEnv SIM_WORLD=${simArg} exec ${scriptRoot}/wsl-sensor-monitor.sh"
 }
+Start-PilotUi $repoRoot

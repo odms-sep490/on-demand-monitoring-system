@@ -520,7 +520,7 @@ if ($forest3DPathWsl) { $baseWslEnv += " FOREST3D_PATH='$forest3DPathWsl'" }
 $webOnly = if ($DesktopSimulator) { 0 } else { 1 }
 $desktopMode = if ($DesktopSimulator) { 1 } else { 0 }
 $simCommand = "$baseWslEnv ODMS_DESKTOP_SIMULATOR=$desktopMode FOREST3D_WEB_ONLY=$webOnly SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-sim-pane.sh' '$packagedWorld'"
-$controlCommand = "$baseWslEnv FOREST3D_WEB_ONLY=1 SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-control.sh'"
+$controlCommand = "$baseWslEnv ODMS_DESKTOP_SIMULATOR=$desktopMode FOREST3D_WEB_ONLY=1 SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-control.sh'"
 $telemetryCommand = "$baseWslEnv exec '$scriptRootWsl/wsl-telemetry.sh'"
 
 Start-WslTab -Title "SIM - PX4 + Gazebo Server" -Command $simCommand

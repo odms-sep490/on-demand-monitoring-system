@@ -7,8 +7,15 @@ param(
     [switch]$SkipDrone,
     [switch]$WithSimulation,
     [switch]$RealFlight,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [switch]$DesktopSimulator
 )
+
+if ($DesktopSimulator) {
+    $SkipBackend = $true
+    $SkipFrontend = $true
+    $NoBrowser = $true
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -510,7 +517,9 @@ Write-Step "Cleaning old PX4/Gazebo/MAVSDK processes"
 Write-Step "Starting PX4/Gazebo Forest3D world and Flight Control"
 $baseWslEnv = "PROJECT_PATH='$systemRootWsl' FAST_DEMO_MODE=$fastDemoMode REALISTIC_FLIGHT=$realisticFlight FAST_DEMO_LIDAR_ENABLED=0 CONTROL_MOVE_SPEED_M_S=$controlMoveSpeed CONTROL_VERTICAL_SPEED_M_S=$controlVerticalSpeed PX4_SPEED_LIMIT_M_S=$px4SpeedLimit GPS_ROUTE_EXPECTED_SPEED_M_S=$gpsRouteExpectedSpeed"
 if ($forest3DPathWsl) { $baseWslEnv += " FOREST3D_PATH='$forest3DPathWsl'" }
-$simCommand = "$baseWslEnv FOREST3D_WEB_ONLY=1 SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-sim-pane.sh' '$packagedWorld'"
+$webOnly = if ($DesktopSimulator) { 0 } else { 1 }
+$desktopMode = if ($DesktopSimulator) { 1 } else { 0 }
+$simCommand = "$baseWslEnv ODMS_DESKTOP_SIMULATOR=$desktopMode FOREST3D_WEB_ONLY=$webOnly SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-sim-pane.sh' '$packagedWorld'"
 $controlCommand = "$baseWslEnv FOREST3D_WEB_ONLY=1 SIM_WORLD=$packagedWorld exec '$scriptRootWsl/wsl-control.sh'"
 $telemetryCommand = "$baseWslEnv exec '$scriptRootWsl/wsl-telemetry.sh'"
 
@@ -518,7 +527,9 @@ Start-WslTab -Title "SIM - PX4 + Gazebo Server" -Command $simCommand
 Start-Sleep -Seconds 3
 Start-WslTab -Title "$(if ($RealFlight) { 'CTRL - Real Flight Control' } else { 'CTRL - Fast Flight Control' })" -Command $controlCommand
 Start-Sleep -Seconds 2
-Start-WslTab -Title "TEL - Backend Telemetry" -Command $telemetryCommand
+if (-not $DesktopSimulator) {
+    Start-WslTab -Title "TEL - Backend Telemetry" -Command $telemetryCommand
+}
 
 if ((-not $NoBrowser) -and (-not $SkipFrontend)) {
     Write-Step "Waiting for UI, then opening Mission Control"

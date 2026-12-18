@@ -32,6 +32,9 @@ resolve_forest3d_path() {
 }
 
 SIM_WORLD="${1:-${SIM_WORLD:-compact}}"
+if [ "${ODMS_DESKTOP_SIMULATOR:-0}" = "1" ]; then
+    export PX4_SIM_SPEED_FACTOR=1
+fi
 requested_home_lat="${PX4_HOME_LAT:-}"
 requested_home_lon="${PX4_HOME_LON:-}"
 requested_home_alt="${PX4_HOME_ALT:-}"

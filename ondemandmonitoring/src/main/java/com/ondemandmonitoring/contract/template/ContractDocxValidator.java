@@ -9,7 +9,7 @@ import javax.xml.XMLConstants;
 import javax.xml.stream.*;
 import org.springframework.web.multipart.MultipartFile;
 
-final class ContractDocxValidator {
+public final class ContractDocxValidator {
   static final String MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   private static final String MAIN_TYPE =
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
@@ -34,7 +34,7 @@ final class ContractDocxValidator {
     }
   }
 
-  private static void inspect(byte[] bytes) throws IOException, XMLStreamException {
+  public static void inspect(byte[] bytes) throws IOException, XMLStreamException {
     var factory = XMLInputFactory.newFactory();
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);

@@ -10,6 +10,8 @@ import com.ondemandmonitoring.service.domain.Service;
 import com.ondemandmonitoring.service.repository.ServiceRepository;
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.dto.request.OrderCreateRequest;
+import com.ondemandmonitoring.order.draft.*;
+import com.ondemandmonitoring.order.catalog.*;
 import com.ondemandmonitoring.order.dto.request.OrderChecklistItemRequest;
 import com.ondemandmonitoring.order.dto.request.OrderDeliverableRequest;
 import com.ondemandmonitoring.order.repository.OrderRepository;
@@ -286,6 +288,36 @@ class ChecklistPostgresTest {
         orderService.reviewFlightArea(orderId, new com.ondemandmonitoring.order.dto.request.FlightAreaReviewRequest(
                 com.ondemandmonitoring.order.enums.LegalReviewStatus.NOT_REQUIRED, true, null, "Reviewed test area"));
         orderService.approveOrder(orderId);
+    }
+
+    @Test void submitsSingleScopeWithExistingOrderAndChecklistPipeline() throws Exception {
+        var db = new JdbcTemplate(dataSource);
+        assertEquals(SCHEMA, db.queryForObject("select current_schema()", String.class));
+        new ObjectCatalogSchema(db).run(null);
+        var request = orderRequest(service("Scope fixture"));
+        request.setAddress("Test site");
+        var actorId = resolver.getCurrentUser().getId();
+        when(resolver.getCurrentUserId()).thenReturn(actorId);
+        var regions = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory))
+                .getRepository(com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository.class);
+        var areas = new com.ondemandmonitoring.order.service.MonitoringAreaService(regions, null);
+        var config = new ObjectCatalogService(new ObjectCatalogRepository(db), resolver);
+        var repository = new OrderDraftRepository(db);
+        var drafts = new OrderDraftService(resolver, config, repository, new DraftValidator(areas, repository),
+                new DraftReferenceRepository(db, repository, resolver, config));
+        var submit = new ScopeSubmission(orderService, drafts, repository, config, new ScopeRepository(db), resolver, areas);
+        var id = UUID.randomUUID();
+        var area = new OrderDraft.Area(request.getCoverageArea(), OrderDraft.Shape.RECTANGLE, null, 0, request.getAddress());
+        var object = new OrderDraft.Item(UUID.randomUUID(), "WHOLE_AREA", "Site", "", OrderDraft.Shape.WHOLE_AREA, null, Map.of());
+        var body = new OrderDraft.Body(OrderDraft.Step.READY, 1, area, List.of(object));
+        transaction.executeWithoutResult(status -> drafts.save(new OrderDraft.Save(id, 0L, body)));
+        var created = transaction.execute(status -> submit.submit(id, 1, id, request));
+        assertNotNull(created.getScopeRevisionId());
+        assertFalse(created.getChecklistItems().isEmpty());
+        assertEquals(created.getId(), transaction.execute(status -> submit.submit(id, 1, id, request)).getId());
+        assertEquals(1, db.queryForObject("select count(*) from orders o join order_scope_revisions r on r.order_id=o.id where st_equals(o.target_area,r.area) and st_equals(o.point,r.point)", Integer.class));
+        assertEquals(1, orders.count());
+        verifyCurrentSchema();
     }
 
     @Test void orderCapturesDefaultsAndCatalogChangesNeverAlterHistory() {
@@ -615,17 +647,28 @@ class ChecklistPostgresTest {
         com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService batterySettings() {
             return mock(com.ondemandmonitoring.devicecheck.service.BatteryCheckSettingsService.class);
         }
+        @Bean
+        com.ondemandmonitoring.order.objectservice.OrderServiceReader orderServiceReader(DataSource dataSource) {
+            return new com.ondemandmonitoring.order.objectservice.OrderServiceReader(new JdbcTemplate(dataSource));
+        }
+
         @Bean IOrderService orderService(OrderRepository orders, ServiceRepository services,
                 DeliverableTypeRepository deliverables, ServiceDeliverableRepository links,
                 AuthenticatedUserResolver resolver, MissionResultRepository results,
                 IOrderChecklistSnapshotService snapshots,
-                com.ondemandmonitoring.review.service.OrderReviewRecordInitializer reviewRecords) {
+                com.ondemandmonitoring.review.service.OrderReviewRecordInitializer reviewRecords,
+                com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository regions) {
+            var flightBan = mock(com.ondemandmonitoring.flightarea.client.MinistryFlightBanClient.class);
+            org.mockito.Mockito.when(flightBan.checkPolygon(org.mockito.ArgumentMatchers.anyMap())).thenReturn(
+                    new com.ondemandmonitoring.flightarea.dto.FlightAreaAssessmentResponse.MinistryFlightBan(
+                            true, 12000d, 0d, 12000d, List.of(), "", null));
             return new OrderService(orders, services, deliverables, links, resolver,
                     mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),
                     Mappers.getMapper(OrderMapper.class), snapshots, reviewRecords,
                     mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),
                     mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),
-                    new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()));
+                    new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()),
+                    new com.ondemandmonitoring.order.service.MonitoringAreaService(regions, flightBan));
         }
 
         @Bean com.ondemandmonitoring.review.service.OrderReviewRecordInitializer reviewRecords() {

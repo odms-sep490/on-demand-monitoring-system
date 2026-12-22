@@ -23,10 +23,7 @@ public final class ContractPdfValidator {
           || bytes.length < 5
           || !new String(bytes, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))
         throw invalid();
-      try (var pdf = Loader.loadPDF(bytes)) {
-        if (pdf.isEncrypted() || pdf.getNumberOfPages() < 1 || pdf.getNumberOfPages() > 500)
-          throw invalid();
-      }
+      inspect(bytes);
       String name =
           file.getOriginalFilename() == null
               ? "contract.pdf"
@@ -41,6 +38,13 @@ public final class ContractPdfValidator {
           name);
     } catch (IOException | NoSuchAlgorithmException e) {
       throw invalid();
+    }
+  }
+
+  public static void inspect(byte[] bytes) throws IOException {
+    try (var pdf = Loader.loadPDF(bytes)) {
+      if (pdf.isEncrypted() || pdf.getNumberOfPages() < 1 || pdf.getNumberOfPages() > 500)
+        throw invalid();
     }
   }
 

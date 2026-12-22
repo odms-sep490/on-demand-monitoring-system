@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.order.service.impl;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
@@ -29,7 +31,7 @@ import com.ondemandmonitoring.order.repository.OrderRepository;
 import com.ondemandmonitoring.order.service.IOrderService;
 import com.ondemandmonitoring.order.service.IOrderChecklistSnapshotService;
 import com.ondemandmonitoring.order.util.GeoReader;
-import com.ondemandmonitoring.order.util.ServiceAreaPolicy;
+import com.ondemandmonitoring.order.service.MonitoringAreaService;
 import com.ondemandmonitoring.review.service.OrderReviewRecordInitializer;
 import com.ondemandmonitoring.service.domain.DeliverableType;
 import com.ondemandmonitoring.service.domain.Service;
@@ -62,6 +64,22 @@ public class OrderService implements IOrderService {
 
     private static final DateTimeFormatter ORDER_CODE_DATE_FORMATTER = DateTimeFormatter.BASIC_ISO_DATE;
 
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.ondemandmonitoring.order.draft.OrderScopeService scopeHistory;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired
+    OrderServiceReader serviceReader;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.ondemandmonitoring.order.workflow.OrderWorkflowService workflow;
+
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    com.ondemandmonitoring.order.draft.ManagerScopeReview managerReview;
+
     OrderRepository orderRepository;
     ServiceRepository serviceRepository;
     DeliverableTypeRepository deliverableTypeRepository;
@@ -91,19 +109,13 @@ public class OrderService implements IOrderService {
     @org.springframework.beans.factory.annotation.Autowired
     com.ondemandmonitoring.mission.repository.MissionRepository missionRepository;
 
-    @lombok.experimental.NonFinal
-    @org.springframework.beans.factory.annotation.Autowired
-    com.ondemandmonitoring.review.repository.ReviewRegionPolicyRepository serviceRegions;
+    MonitoringAreaService monitoringAreas;
 
-    private void validateServiceArea(org.locationtech.jts.geom.Point point, org.locationtech.jts.geom.Geometry area) {
-        if (serviceRegions == null) {
-            ServiceAreaPolicy.assertSupported(point, area);
-            return;
+    private String validateServiceArea(Point point, Polygon area) {
+        if (point == null || !area.covers(point)) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Điểm giám sát phải nằm trong vùng đã vẽ.");
         }
-        ServiceAreaPolicy.assertSupported(point, area,
-                serviceRegions.findAllByActiveTrueOrderByPriorityDescCodeAsc().stream()
-                        .map(com.ondemandmonitoring.review.domain.ReviewRegionPolicy::getServiceArea)
-                        .toList());
+        return monitoringAreas.validateForOrder(area);
     }
 
     @Override
@@ -301,6 +313,7 @@ public class OrderService implements IOrderService {
         reviewRecords.initialize(savedOrder);
         orderRepository.flush();
         OrderCreateResponse response = orderMapper.toResponse(savedOrder);
+        OrderServiceReader.single(response);
         enrichCustomerProfile(response, savedOrder);
         response.setChecklistItems(items);
         checklistSnapshots.enrichOrderResponse(savedOrder, response, false);
@@ -362,11 +375,9 @@ public class OrderService implements IOrderService {
         if (location == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid location coordinates");
         }
-        Polygon targetArea = GeoReader.readPolygonFromCoverageArea(request.getCoverageArea());
-        if (targetArea == null) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid coverageArea GeoJSON");
-        }
-        validateServiceArea(location, targetArea);
+        Polygon targetArea = MonitoringAreaService.parse(request.getCoverageArea());
+        String areaWarning = validateServiceArea(location, targetArea);
+        location = MonitoringAreaService.representativePoint(targetArea);
 
         // 5b. The customer self-checks the official portal and declares the result.
         OrderPermitStatus permitStatus = request.getPermitStatus() == null
@@ -411,6 +422,7 @@ public class OrderService implements IOrderService {
         Order order = orderMapper.toEntity(request);
         order.setCustomer(customer);
         order.setService(service);
+        order.getFlightAreaReview().setMonitoringAreaWarning(areaWarning);
         order.setPoint(location);
         order.setTargetArea(targetArea);
         order.setOrderStatus(OrderStatus.PENDING);
@@ -554,8 +566,13 @@ public class OrderService implements IOrderService {
     @Transactional(readOnly = true)
     @PreAuthorize("@orderAuthorizationService.canViewOrder(#orderId)")
     public OrderCreateResponse getOrderById(String orderId) {
-        return toResponse(orderRepository.findById(orderId)
-                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId)));
+        var order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        var response = toResponse(order);
+        if (workflow != null && OrderServiceReader.multiple(order)) {
+            workflow.describe(orderId).ifPresent(response::setWorkflow);
+        }
+        return response;
     }
 
 
@@ -644,6 +661,7 @@ public class OrderService implements IOrderService {
         order.setReviewAt(null);
         order.setInformationSubmittedAt(Instant.now());
         reviewRecords.reopenFailed(order, request.information());
+        if (scopeHistory != null) scopeHistory.updated(orderId, null, true, false, null);
         return toResponse(orderRepository.save(order));
     }
 
@@ -742,12 +760,14 @@ public class OrderService implements IOrderService {
                         "longitude, latitude and coverageArea must be updated together");
             }
             var point = orderMapper.toPoint(request.longitude(), request.latitude());
-            var targetArea = orderMapper.toPolygon(request.coverageArea());
-            validateServiceArea(point, targetArea);
+            var targetArea = MonitoringAreaService.parse(request.coverageArea());
             monitoringAreaChanged = !java.util.Objects.equals(point, order.getPoint())
                     || !java.util.Objects.equals(targetArea, order.getTargetArea());
-            order.setPoint(point);
-            order.setTargetArea(targetArea);
+            if (monitoringAreaChanged || submittingLocationCorrection) {
+                order.getFlightAreaReview().setMonitoringAreaWarning(validateServiceArea(point, targetArea));
+                order.setPoint(MonitoringAreaService.representativePoint(targetArea));
+                order.setTargetArea(targetArea);
+            }
         }
         if (request.radiusM() != null) {
             order.getDeliverables().forEach(deliverable -> {
@@ -832,6 +852,10 @@ public class OrderService implements IOrderService {
             order.getFlightCompliance().setPermitZoneName(null);
             reviewRecords.reopenFailed(order, "Khách hàng đã cập nhật lại khu vực giám sát");
         }
+        if (scopeHistory != null) {
+            scopeHistory.updated(orderId, request, submittingRequestedInformation,
+                    submittingLocationCorrection, order.getFlightAreaReview().getMonitoringAreaWarning());
+        }
         Order saved = orderRepository.save(order);
         if (pricingInputsChanged) checklistSnapshots.recalculate(saved);
         return toResponse(saved);
@@ -878,17 +902,29 @@ public class OrderService implements IOrderService {
 
     private OrderCreateResponse toResponse(Order order) {
         var response = toResponses(List.of(order)).getFirst();
+        if (OrderServiceReader.multiple(order)) return response;
         checklistSnapshots.enrichOrderResponse(order, response, true);
         return response;
     }
 
 
     private List<OrderCreateResponse> toResponses(List<Order> orders) {
-        var snapshots = checklistSnapshots.getByOrders(orders.stream().map(Order::getId).toList());
-        var publishedGuidance = publishedGuidanceByOrder(orders);
-        return orders.stream().map(order -> {
+        var single = orders.stream().filter(o -> !OrderServiceReader.multiple(o)).toList();
+        var views = serviceReader == null ? Map.<String,OrderServiceReader.View>of() : serviceReader.read(orders);
+        var snapshots = checklistSnapshots.getByOrders(single.stream().map(Order::getId).toList());
+        var publishedGuidance = publishedGuidanceByOrder(single);
+        var heads = scopeHistory != null && serviceReader != null
+                ? serviceReader.singleHeads(single) : Map.<String, java.util.UUID>of();
+        var responses = orders.stream().map(order -> {
             var response = orderMapper.toResponse(order);
             enrichCustomerProfile(response, order);
+            if (OrderServiceReader.multiple(order)) {
+                OrderServiceReader.apply(response, views.get(order.getId()));
+                response.setChecklistItems(List.of());
+                return response;
+            }
+            response.setScopeRevisionId(heads.get(order.getId()));
+            OrderServiceReader.single(response);
             response.setChecklistItems(snapshots.getOrDefault(order.getId(), List.of()));
             applyPublishedGuidance(response, publishedGuidance.get(order.getId()));
             checklistSnapshots.enrichOrderResponse(order, response, false);
@@ -906,6 +942,7 @@ public class OrderService implements IOrderService {
             }
             return response;
         }).toList();
+        return managerReview == null ? responses : managerReview.summarize(responses);
     }
 
     /** Customer-facing requirements use published scope, never the Manager's mutable draft. */

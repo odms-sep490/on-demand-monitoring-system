@@ -22,7 +22,8 @@ class OrderDraftValidationTest {
     final OrderService service=new OrderService(repository,services,types,associated,users,
         mock(com.ondemandmonitoring.user.repository.CustomerProfileRepository.class),Mappers.getMapper(OrderMapper.class),checklists,
         mock(com.ondemandmonitoring.review.service.OrderReviewRecordInitializer.class),
-        mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()));
+        mock(com.ondemandmonitoring.finance.repository.QuoteRepository.class),mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()),
+                mock(com.ondemandmonitoring.order.service.MonitoringAreaService.class));
     OrderCreateRequest valid() {
         var user=com.ondemandmonitoring.user.domain.User.builder().fullName("Customer").build();user.setId("customer");
         when(users.getCurrentUser()).thenReturn(user);

@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.order.service.impl;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.checklist.repository.ChecklistDefinitionRepository;
 import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
@@ -60,6 +62,9 @@ import org.springframework.transaction.annotation.Transactional;
 @org.springframework.stereotype.Service
 @RequiredArgsConstructor
 public class OrderChecklistUpdateService implements IOrderChecklistUpdateService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ondemandmonitoring.order.draft.OrderScopeService scopeHistory;
+
     private static final List<QuoteStatus> UNACCEPTED_ACTIVE_QUOTE_STATUSES = List.of(
             QuoteStatus.DRAFT, QuoteStatus.PENDING_REVIEW, QuoteStatus.APPROVED);
 
@@ -114,6 +119,7 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
 
+        OrderServiceReader.requireSingle(order);
         long currentRevision = order.getChecklistRevision();
         List<OrderChecklistItem> currentItems = snapshots
                 .findAllByOrderIdAndChecklistRevisionOrderByDisplayOrderAscIdAsc(orderId, currentRevision);
@@ -187,6 +193,7 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         snapshotService.applySystemPrices(order, saved);
 
         if (order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope())) {
+            if (scopeHistory != null) scopeHistory.checklistResubmitted(orderId);
             order.setInformationSubmittedAt(Instant.now());
             order.setOrderStatus(OrderStatus.UNDER_REVIEW);
             order.setRejectReason(null);

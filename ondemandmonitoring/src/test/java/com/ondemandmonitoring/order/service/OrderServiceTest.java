@@ -76,7 +76,8 @@ class OrderServiceTest {
                 mock(OrderReviewRecordInitializer.class),
                 quotes,
                 mock(com.ondemandmonitoring.finance.repository.InvoiceRepository.class),
-                new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC())
+                new com.ondemandmonitoring.order.policy.OrderPolicyService(java.time.Clock.systemUTC()),
+                mock(com.ondemandmonitoring.order.service.MonitoringAreaService.class)
         );
 
         String userId = UUID.randomUUID().toString();
@@ -553,7 +554,7 @@ class OrderServiceTest {
                 null, null, longitude, latitude, null, area,
                 null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     @Test
@@ -586,7 +587,7 @@ class OrderServiceTest {
                         null, null, null, null, null, null,
                         null, null, "Lan", null, null, null,
                         null, null, null, null, null, null, null, null,
-                        null, List.of(document), null, null, null, null));
+                        null, List.of(document), null, null, null, null, null));
         var stored = order.getFlightCompliance().getMonitoringAuthorizationDocuments();
         assertEquals(1, stored.size());
         assertEquals("Sơ đồ cổng", stored.getFirst().otherDocumentType());
@@ -598,7 +599,7 @@ class OrderServiceTest {
                         null, null, null, null, null, null,
                         null, null, null, null, null, null,
                         null, null, null, null, null, null, null, null,
-                        null, null, null, null, null, List.of("doc-1")));
+                        null, null, null, null, null, List.of("doc-1"), null));
         assertEquals(List.of(), order.getFlightCompliance().getMonitoringAuthorizationDocuments());
     }
 

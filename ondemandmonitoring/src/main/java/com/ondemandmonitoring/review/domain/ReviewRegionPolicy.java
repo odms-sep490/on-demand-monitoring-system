@@ -49,6 +49,12 @@ public class ReviewRegionPolicy extends BaseEntity {
     @Column(nullable = false)
     private long tightDeadlineDays;
 
+    @Column(name = "min_monitoring_area_m2", nullable = false, columnDefinition = "bigint default 25")
+    private long minMonitoringAreaM2 = 25;
+
+    @Column(name = "max_monitoring_area_m2", nullable = false, columnDefinition = "bigint default 1000000")
+    private long maxMonitoringAreaM2 = 1_000_000;
+
     public ZoneId businessZoneId() {
         return ZoneId.of(businessTimeZone);
     }

@@ -24,8 +24,8 @@ public class OperatingAreaController {
     private final ReviewRegionPolicyRepository repository;
 
     public record Input(@NotBlank @Size(max = 160) String name, boolean active,
-                        @NotNull Map<String, Object> geometry) {}
-    public record Area(String id, String name, boolean active, Map<String, Object> geometry) {}
+                        @NotNull Map<String, Object> geometry, Long minMonitoringAreaM2, Long maxMonitoringAreaM2) {}
+    public record Area(String id, String name, boolean active, Map<String, Object> geometry, Long minMonitoringAreaM2, Long maxMonitoringAreaM2) {}
 
     @GetMapping("/api/customer/operating-areas")
     @PreAuthorize("hasRole('CUSTOMER')")
@@ -73,6 +73,13 @@ public class OperatingAreaController {
                         !Double.isFinite(c.x) || !Double.isFinite(c.y) || Math.abs(c.x) > 180 || Math.abs(c.y) > 90)) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Ranh giới phải là đa giác hợp lệ, không tự cắt.");
         }
+        long min = input.minMonitoringAreaM2() == null ? area.getMinMonitoringAreaM2() : input.minMonitoringAreaM2();
+        long max = input.maxMonitoringAreaM2() == null ? area.getMaxMonitoringAreaM2() : input.maxMonitoringAreaM2();
+        if (min <= 0 || max <= min) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Diện tích tối thiểu phải dương và nhỏ hơn tối đa.");
+        }
+        area.setMinMonitoringAreaM2(min);
+        area.setMaxMonitoringAreaM2(max);
         area.setName(input.name().strip());
         area.setActive(input.active());
         area.setServiceArea(polygon);
@@ -80,6 +87,7 @@ public class OperatingAreaController {
     }
 
     private static Area toArea(ReviewRegionPolicy area) {
-        return new Area(area.getId(), area.getName(), area.isActive(), GeoReader.toCoverageArea(area.getServiceArea()));
+        return new Area(area.getId(), area.getName(), area.isActive(), GeoReader.toCoverageArea(area.getServiceArea()),
+                area.getMinMonitoringAreaM2(), area.getMaxMonitoringAreaM2());
     }
 }

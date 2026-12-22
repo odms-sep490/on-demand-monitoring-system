@@ -9,5 +9,9 @@ public interface ReviewRegionPolicyRepository extends JpaRepository<ReviewRegion
 
     List<ReviewRegionPolicy> findAllByActiveTrueOrderByPriorityDescCodeAsc();
 
+    @org.springframework.data.jpa.repository.Query(
+            value = "select ST_Area(cast(ST_GeomFromText(?1,4326) as geography))", nativeQuery = true)
+    double measureSquareMeters(String polygonWkt);
+
     Optional<ReviewRegionPolicy> findByCode(String code);
 }

@@ -1,0 +1,228 @@
+{
+  "capabilities": {
+    "contractVersion": 3,
+    "enabled": true,
+    "draft": true,
+    "bulk": true,
+    "poi": true,
+    "review": true,
+    "ai": true,
+    "writeV3": true,
+    "submit": false,
+    "limits": {
+      "itemsPerObject": {
+        "warning": 20,
+        "max": 30
+      },
+      "itemsPerOrder": {
+        "warning": 100,
+        "max": 150
+      },
+      "customPerObject": {
+        "warning": 5,
+        "max": 10
+      },
+      "customPerOrder": {
+        "warning": 20,
+        "max": 30
+      },
+      "sourcesPerOrder": {
+        "warning": 300,
+        "max": 500
+      },
+      "groupsPerItem": {
+        "warning": 5,
+        "max": 10
+      },
+      "pointsPerItem": {
+        "warning": 4,
+        "max": 5
+      },
+      "pointsPerService": {
+        "warning": 4,
+        "max": 5
+      },
+      "pointsPerObject": {
+        "warning": 10,
+        "max": 15
+      },
+      "pointsPerOrder": {
+        "warning": 100,
+        "max": 250
+      },
+      "lineVertices": {
+        "warning": 30,
+        "max": 50
+      },
+      "polygonVertices": {
+        "warning": 50,
+        "max": 100
+      },
+      "imagesPerItem": {
+        "warning": 20,
+        "max": 50
+      },
+      "imagesPerObject": {
+        "warning": 80,
+        "max": 100
+      },
+      "imagesPerOrder": {
+        "warning": 400,
+        "max": 500
+      },
+      "videosPerItem": {
+        "warning": 3,
+        "max": 5
+      },
+      "videosPerObject": {
+        "warning": 8,
+        "max": 10
+      },
+      "videosPerOrder": {
+        "warning": 40,
+        "max": 50
+      },
+      "secondsPerVideo": {
+        "warning": 120,
+        "max": 300
+      },
+      "secondsPerOrder": {
+        "warning": 2400,
+        "max": 3600
+      },
+      "referencesPerItem": {
+        "warning": 2,
+        "max": 3
+      },
+      "referencesPerPoint": {
+        "warning": 2,
+        "max": 3
+      },
+      "annotationsPerImage": {
+        "warning": 5,
+        "max": 10
+      },
+      "draftBytes": 2097152,
+      "referenceBytes": 10485760,
+      "totalReferenceBytes": 104857600,
+      "referencesPerOrder": 30,
+      "referencesPerObject": 5,
+      "referencesPerRequest": 3,
+      "objectsPerOrder": 20,
+      "servicesPerObject": 5,
+      "applicationsPerOrder": 50,
+      "customServicesPerObject": 3,
+      "customRequestsPerOrder": 10
+    }
+  },
+  "body": {
+    "schemaVersion": 3,
+    "step": "CHECKLISTS",
+    "area": {
+      "coverageArea": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              106,
+              10
+            ],
+            [
+              106.001,
+              10
+            ],
+            [
+              106,
+              10.001
+            ],
+            [
+              106,
+              10
+            ]
+          ]
+        ]
+      },
+      "coverageAreaShape": "POLYGON",
+      "coverageAreaCenter": [
+        106,
+        10
+      ],
+      "radiusM": 0,
+      "address": "Demo"
+    },
+    "objects": [
+      {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "typeCode": "WHOLE_AREA",
+        "name": "Demo",
+        "description": "",
+        "shape": "WHOLE_AREA",
+        "geometry": null,
+        "answers": {},
+        "parentId": null,
+        "aggregate": false,
+        "splitFrom": null,
+        "referenceIds": []
+      }
+    ],
+    "reasons": {},
+    "catalogVersion": 1,
+    "serviceConfigVersion": 1,
+    "serviceApplications": [
+      {
+        "applicationId": "00000000-0000-4000-8000-000000000012",
+        "objectId": "00000000-0000-4000-8000-000000000011",
+        "sourceType": "CATALOG",
+        "serviceId": "00000000-0000-4000-8000-000000000001",
+        "customRequestId": null,
+        "reason": "",
+        "purpose": "",
+        "focusArea": "",
+        "expectedResult": "",
+        "notes": "",
+        "outputIds": [],
+        "checklistAdvice": true,
+        "outputAdvice": true,
+        "focusPoints": [],
+        "referenceIds": []
+      }
+    ],
+    "customServiceRequests": [],
+    "pairReasons": [],
+    "checklistConfigVersion": 1,
+    "checklists": [
+      {
+        "itemKey": "00000000-0000-4000-8000-000000000051",
+        "objectId": "00000000-0000-4000-8000-000000000011",
+        "definitionId": "S4020",
+        "definitionRevision": 1,
+        "sources": [
+          {
+            "applicationId": "00000000-0000-4000-8000-000000000012",
+            "selectionIntent": "SELECTED"
+          }
+        ],
+        "overrides": {
+          "imageCount": {
+            "intent": "CUSTOMER_SET",
+            "value": 8
+          },
+          "videoCount": null,
+          "durationSeconds": null,
+          "notes": "Mặt ngoài"
+        },
+        "poiRequirements": [],
+        "referenceIds": []
+      }
+    ]
+  },
+  "problem": {
+    "step": "CHECKLISTS",
+    "objectId": "00000000-0000-4000-8000-000000000011",
+    "applicationId": "00000000-0000-4000-8000-000000000012",
+    "itemKey": "00000000-0000-4000-8000-000000000051",
+    "field": "overrides.imageCount",
+    "code": "LIMIT_EXCEEDED",
+    "severity": "BLOCKING"
+  }
+}

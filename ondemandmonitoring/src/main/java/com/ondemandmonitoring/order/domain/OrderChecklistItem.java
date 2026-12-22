@@ -26,7 +26,7 @@ import lombok.NoArgsConstructor;
 
 @Entity
 @Table(name = "order_checklist_items", uniqueConstraints = {
-        @UniqueConstraint(name = "uk_order_checklist_source", columnNames = {"order_id", "checklist_revision", "source_checklist_id"}),
+        @UniqueConstraint(name = "uk_order_checklist_key", columnNames = {"order_id", "checklist_revision", "item_key"}),
         @UniqueConstraint(name = "uk_checklist_item_id_order", columnNames = {"id", "order_id"})},
         indexes = {
                 @Index(name = "ix_checklist_duplicate_original", columnList = "duplicate_of_item_id"),
@@ -34,7 +34,7 @@ import lombok.NoArgsConstructor;
                 @Index(name = "ix_order_checklist_order_rev", columnList = "order_id,checklist_revision,display_order,id"),
                 @Index(name = "ix_order_checklist_pricing_source", columnList = "pricing_status,source_type,created_at"),
                 @Index(name = "ix_order_checklist_created_source", columnList = "created_at,source_type")})
-@org.hibernate.annotations.Check(constraints = "display_order >= 0 and ((source_type in ('SERVICE_TEMPLATE','CUSTOMER_SELECTED') and source_checklist_id is not null) or (source_type = 'CUSTOMER_CUSTOM' and source_checklist_id is null))")
+@org.hibernate.annotations.Check(constraints = "display_order >= 0 and ((source_type in ('SERVICE_TEMPLATE','CUSTOMER_SELECTED') and (source_checklist_id is not null or item_key is not null)) or (source_type = 'CUSTOMER_CUSTOM' and source_checklist_id is null))")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -44,6 +44,8 @@ public class OrderChecklistItem extends BaseEntity {
         private Order order;
         @Column(name = "checklist_revision", nullable = false, updatable = false)
         private long checklistRevision = 1;
+        @Column(name = "item_key", updatable = false)
+        private java.util.UUID itemKey;
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "source_checklist_id", updatable = false, foreignKey = @ForeignKey(name = "fk_order_checklist_source"))
         private ChecklistDefinition sourceChecklist;

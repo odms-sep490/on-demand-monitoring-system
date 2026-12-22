@@ -157,6 +157,42 @@ omss:
     expiration-job-delay-ms: ${OMSS_EXPIRATION_JOB_DELAY_MS:60000}
 
 odms:
+  order-v2:
+    enabled: ${ODMS_ORDER_V2_ENABLED:false}
+    review-enabled: ${ODMS_ORDER_V2_REVIEW_ENABLED:false}
+    assignment-enabled: ${ODMS_ORDER_V2_ASSIGNMENT_ENABLED:false}
+    survey-enabled: ${ODMS_ORDER_V2_SURVEY_ENABLED:false}
+    appointment-enabled: ${ODMS_ORDER_V2_APPOINTMENT_ENABLED:false}
+    report-enabled: ${ODMS_ORDER_V2_REPORT_ENABLED:false}
+    supplement-enabled: ${ODMS_ORDER_V2_SUPPLEMENT_ENABLED:false}
+    proposal-enabled: ${ODMS_ORDER_V2_PROPOSAL_ENABLED:false}
+    confirmation-enabled: ${ODMS_ORDER_V2_CONFIRMATION_ENABLED:false}
+    readiness-enabled: ${ODMS_ORDER_V2_READINESS_ENABLED:false}
+    notification-enabled: ${ODMS_ORDER_V2_NOTIFICATION_ENABLED:false}
+    files-enabled: ${ODMS_ORDER_V2_FILES_ENABLED:false}
+    preflight-enabled: ${ODMS_ORDER_V2_PREFLIGHT_ENABLED:false}
+    submit-enabled: ${ODMS_ORDER_V2_SUBMIT_ENABLED:false}
+  object-checklists:
+    enabled: ${ODMS_OBJECT_CHECKLISTS_ENABLED:false}
+    draft-enabled: ${ODMS_OBJECT_CHECKLISTS_DRAFT_ENABLED:false}
+    bulk-enabled: ${ODMS_OBJECT_CHECKLISTS_BULK_ENABLED:false}
+    snapshot-sandbox: ${ODMS_OBJECT_CHECKLISTS_SNAPSHOT_SANDBOX:false}
+    poi-enabled: ${ODMS_OBJECT_CHECKLISTS_POI_ENABLED:false}
+    review-enabled: ${ODMS_OBJECT_CHECKLISTS_REVIEW_ENABLED:false}
+    ai-enabled: ${ODMS_OBJECT_CHECKLISTS_AI_ENABLED:false}
+    ai-provider: ${ODMS_OBJECT_CHECKLISTS_AI_PROVIDER:mock}
+    ai-key: ${ODMS_OBJECT_CHECKLISTS_AI_KEY:}
+    ai-model: ${ODMS_OBJECT_CHECKLISTS_AI_MODEL:}
+  object-services:
+    admin-enabled: ${ODMS_OBJECT_SERVICES_ADMIN_ENABLED:false}
+    draft-enabled: ${ODMS_OBJECT_SERVICES_DRAFT_ENABLED:false}
+    read-enabled: ${ODMS_OBJECT_SERVICES_READ_ENABLED:false}
+    review-enabled: ${ODMS_OBJECT_SERVICES_REVIEW_ENABLED:false}
+    submit-enabled: ${ODMS_OBJECT_SERVICES_SUBMIT_ENABLED:false}
+  objects:
+    admin-enabled: ${ODMS_OBJECTS_ADMIN_ENABLED:false}
+    wizard-enabled: ${ODMS_OBJECTS_WIZARD_ENABLED:false}
+    scope-read-enabled: ${ODMS_OBJECTS_SCOPE_READ_ENABLED:false}
   result-retention:
     cleanup:
       enabled: ${ODMS_RESULT_RETENTION_CLEANUP_ENABLED:true}

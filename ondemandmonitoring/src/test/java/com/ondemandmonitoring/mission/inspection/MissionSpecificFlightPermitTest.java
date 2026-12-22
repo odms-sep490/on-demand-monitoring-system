@@ -25,6 +25,18 @@ class MissionSpecificFlightPermitTest {
     void upload(FlightPermitStatus status) {
         f.service.updateFlightPermit("mission", new FlightPermitUpdateRequest(status, "Mission permit", "permit.pdf", "application/pdf", "data:application/pdf;base64,AQ=="));
     }
+    @Test void objectOrderPermitCanBeFiledButStillRequiresEvidenceBeforeFlight() {
+        f.order.setFlightAreaReview(null);
+        f.order.setServiceModel(com.ondemandmonitoring.order.objectservice.ObjectServiceContract.Model.OBJECT_SERVICES);
+        when(f.orders.lockOrderRow("order")).thenReturn(Optional.of(f.order));
+        f.service.updateFlightPermit("mission", new FlightPermitUpdateRequest(
+                FlightPermitStatus.PENDING, "Filed", null, null, null));
+        verify(f.orders).lockOrderRow("order");
+        assertThat(f.order.getFlightAreaReview().getOrder()).isSameAs(f.order);
+        assertThat(f.order.getFlightAreaReview().getFlightAreaReviewReason()).isEqualTo("FLIGHT_PERMIT_SUBMITTED");
+        assertThat(f.mission.getFlightPermit().getNote()).isEqualTo("Filed");
+        assertThatThrownBy(() -> f.service.requireApprovedForExecution(f.mission)).isInstanceOf(ApiException.class);
+    }
     void inherited() {
         var permit = f.mission.getFlightPermit();
         permit.setStatus(FlightPermitStatus.APPROVED); permit.setReusedFromMissionId("original");

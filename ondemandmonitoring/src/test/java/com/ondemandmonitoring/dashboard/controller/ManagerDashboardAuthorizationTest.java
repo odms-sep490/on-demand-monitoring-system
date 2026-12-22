@@ -99,6 +99,9 @@ class ManagerDashboardAuthorizationTest {
     @Configuration
     @EnableWebMvc
     static class Beans {
+        @Bean com.ondemandmonitoring.order.objectservice.OrderServiceReader serviceReader() {
+            return mock(com.ondemandmonitoring.order.objectservice.OrderServiceReader.class);
+        }
         @Bean ManagerDashboardService dashboardService() { return mock(ManagerDashboardService.class); }
         @Bean AuthenticatedUserResolver resolver() { return mock(AuthenticatedUserResolver.class); }
         @Bean @Qualifier("cognitoAccessTokenDecoder") JwtDecoder decoder() { return mock(JwtDecoder.class); }

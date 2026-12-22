@@ -32,6 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class NotificationFeedService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ondemandmonitoring.order.workflow.WorkflowOutbox workflowOutbox;
+
     private final com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions;
 
     private static final int MAX_LIMIT = 50;
@@ -94,9 +97,16 @@ public class NotificationFeedService {
             // New order alerts are reserved for managers.
             case ADMIN -> List.of();
         });
+        if (workflowOutbox != null) {
+            var delivered = workflowOutbox.inbox(user.getId(),limit);
+            // The legacy feed synthesizes an order-status entry from the current state.
+            items.removeIf(old -> old.id().startsWith("order:") && delivered.stream().anyMatch(event ->
+                    event.entityId().equals(old.entityId()) && event.type()==old.type()));
+            items.addAll(delivered);
+        }
         items.sort(Comparator.comparing(NotificationItemResponse::createdAt,
                 Comparator.nullsLast(Comparator.naturalOrder())).reversed());
-        return new NotificationFeedResponse(List.copyOf(items));
+        return new NotificationFeedResponse(workflowOutbox==null ? List.copyOf(items) : items.stream().limit(limit).toList());
     }
 
     private List<NotificationItemResponse> customerItems(String customerId, int limit) {

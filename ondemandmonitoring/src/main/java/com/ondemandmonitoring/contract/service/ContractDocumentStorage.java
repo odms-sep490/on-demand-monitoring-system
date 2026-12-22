@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.contract.service;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.*;
 import com.ondemandmonitoring.contract.domain.ContractDocument;
 import com.ondemandmonitoring.contract.validation.ContractPdfValidator.ValidatedPdf;
@@ -23,7 +25,7 @@ public class ContractDocumentStorage {
         || TransactionSynchronizationManager.isCurrentTransactionReadOnly())
       throw new IllegalStateException("Contract upload requires a writable business transaction");
     String bucket = storage.bucket();
-    String key = "order-contracts/orders/" + orderId + "/" + UUID.randomUUID() + ".pdf";
+    String key = StorageLayout.of(storage).documents().write() + orderId + "/" + UUID.randomUUID() + ".pdf";
     String reservation =
         cleanupOutbox.reserveUpload(bucket, key, ContractObjectCleanupGuard.TYPE, orderId);
     cleanupOutbox.protectReservation(reservation);

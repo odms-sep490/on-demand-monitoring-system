@@ -64,6 +64,11 @@ public class ObjectCleanupWorker {
                 outbox.cancel(task);
                 return;
             }
+            var layout = storage.layout();
+            if (layout != null && !layout.allowsCleanup(task.guardType(), task.key())) {
+                outbox.defer(task);
+                return;
+            }
             // The throwing storage API is essential: deleteQuietly would acknowledge failed
             // deletion.
             try {

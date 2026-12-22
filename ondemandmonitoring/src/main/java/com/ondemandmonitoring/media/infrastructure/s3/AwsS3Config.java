@@ -20,6 +20,13 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @Slf4j
 public class AwsS3Config {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void validateRun(AwsS3Properties properties, Environment env) {
+        if (!properties.getRootPrefix().isEmpty()
+                && env.getProperty("app.media.sqs.enabled", Boolean.class, false))
+            throw new IllegalStateException("Disable shared media SQS during E2E");
+    }
+
     @Bean
     public S3Client s3Client(Environment environment, AwsCredentialsProvider credentialsProvider) {
         String region = clean(environment.getProperty("aws.region"));

@@ -1,4 +1,6 @@
 package com.ondemandmonitoring.media.service.impl;
+
+import com.ondemandmonitoring.media.service.StorageLayout;
 import com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard;
 
 import com.ondemandmonitoring.common.exception.ApiException;
@@ -283,7 +285,7 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
     }
 
     private String buildS3Key(String missionId, String deviceId, String mediaType) {
-        String prefix = objectStorage.prefix();
+        String prefix = StorageLayout.of(objectStorage).mediaBase();
         String normalizedPrefix = prefix == null ? "" : prefix.strip().replaceAll("^/+|/+$", "");
         String timestamp = Instant.now().toString().replaceAll("[^0-9A-Za-z]", "");
         boolean video = MEDIA_TYPE_VIDEO.equals(mediaType);
@@ -385,7 +387,7 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
             if (!Files.isRegularFile(localFile)) {
                 return false;
             }
-            String prefix = objectStorage.prefix();
+            String prefix = StorageLayout.of(objectStorage).mediaBase();
             String normalizedPrefix = prefix == null ? "" : prefix.strip().replaceAll("^/+|/+$", "");
             String key = (normalizedPrefix.isBlank() ? "" : normalizedPrefix + "/")
                     + "missions/" + safePathSegment(image.getMissionId()) + "/migrated/" + image.getId() + "/" + UUID.randomUUID() + ".jpg";

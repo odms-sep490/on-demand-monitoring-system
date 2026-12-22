@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.media.service.impl;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.media.domain.MediaAsset;
 import com.ondemandmonitoring.media.service.IMediaPreviewService;
 import com.ondemandmonitoring.media.cleanup.ObjectCleanupOutbox;
@@ -479,7 +481,7 @@ public class MediaDerivativeServiceImpl implements IMediaPreviewService {
     }
 
     private String derivativeKey(Work work, String name) {
-        String prefix = storage.prefix();
+        String prefix = StorageLayout.of(storage).mediaBase();
         String base = prefix == null || prefix.isBlank() ? "" : prefix.strip().replaceAll("^/+|/+$", "") + "/";
         return base + "derived/" + work.id() + "/v1/attempt-" + work.attempt() + "/" + name;
     }

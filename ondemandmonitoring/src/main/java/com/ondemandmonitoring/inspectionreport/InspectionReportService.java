@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.inspectionreport;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.service.IMissionAuthorizationService;
@@ -172,7 +174,7 @@ public class InspectionReportService {
                     ReportRenderContext.CURRENT_RENDERER_VERSION);
             byte[] bytes=pdf.render(context);
             if(bytes.length>50*1024*1024)throw error(HttpStatus.UNPROCESSABLE_ENTITY,"PDF exceeds 50 MiB; create a report with fewer images");
-            String key=storage.prefix()+"/inspection-reports/"+id+"/"+(revision+1)+".pdf";
+            String key=StorageLayout.of(storage).reports()+id+"/"+(revision+1)+".pdf";
             var stored=storage.put(key,"application/pdf",bytes.length,new ByteArrayInputStream(bytes),"inspection-report");
             db.update("update inspection_reports set pdf_bucket=?,pdf_key=? where id=?",stored.bucket(),stored.key(),id);
         }

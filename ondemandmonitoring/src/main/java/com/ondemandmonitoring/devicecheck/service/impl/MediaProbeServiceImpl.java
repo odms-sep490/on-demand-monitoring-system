@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.devicecheck.service.impl;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.devicecheck.domain.PersistedPreDeviceCheck;
@@ -92,7 +94,8 @@ public class MediaProbeServiceImpl implements IMediaProbeService {
             return fail(runId, "S3 bucket is not configured");
         }
 
-        String key = ProbeObjectCleanupGuard.objectPrefix(storage.prefix(), probePrefix)
+        String key = (StorageLayout.of(storage).v2() ? StorageLayout.of(storage).probes()
+                : ProbeObjectCleanupGuard.objectPrefix(storage.prefix(), probePrefix))
                 + "/" + runId + "/" + UUID.randomUUID() + ".jpg";
         boolean cleanupVerified;
         try {

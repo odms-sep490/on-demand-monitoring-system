@@ -22,7 +22,9 @@ DATABASES = {
     "ODMS_MEDIA_REFACTOR": "odms_media_refactor_verification",
     "PAYMENT_TX_TEST": "odms_payment_tx_verification",
     "QUALITY_TEST": "odms_quality_verification",
-    "ODMS_TEST": "odms_fixture_verification",
+    # The V3 snapshot sandbox accepts only copy databases. This DB is created
+    # from template1 inside the disposable CI container, never from developer data.
+    "ODMS_TEST": "odms_p2_copy",
     "ODMS_TEST_VISION": "odms_vision_verification",
     "ODMS_BUSY_TEST": "odms_busy_verification",
     "ODMS_DEVICE_CRITERIA_TEST": "odms_criteria_verification",
@@ -65,6 +67,7 @@ def setup(container):
         env[flag] = "true"
     # Spring validates these placeholders before applying the per-suite JDBC overrides.
     env.update(
+        ODMS_CHECKLIST_LOAD="isolated",
         SPRING_DATASOURCE_URL=env["ODMS_TEST_JDBC_URL"],
         SPRING_DATASOURCE_USERNAME="postgres", SPRING_DATASOURCE_PASSWORD=PASSWORD,
         SPRING_DATASOURCE_DRIVER_CLASS_NAME="org.postgresql.Driver",

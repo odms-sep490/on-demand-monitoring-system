@@ -21,6 +21,8 @@ import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepositor
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.LegalReviewStatus;
 import com.ondemandmonitoring.order.repository.OrderRepository;
+import com.ondemandmonitoring.order.domain.OrderFlightAreaReview;
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
 import com.ondemandmonitoring.refund.service.IRefundHoldService;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import java.time.Instant;
@@ -59,7 +61,11 @@ public class FlightPermitServiceImpl implements IFlightPermitService {
     public MissionResponse updateFlightPermit(String missionId, FlightPermitUpdateRequest request) {
         Mission mission = missionRepository.findByIdWithOrder(missionId)
                 .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
-        Order lockedOrder = orderRepository.findByIdForUpdate(mission.getOrder().getId())
+        // Permits belong to a mission and do not mutate the order's service selection.
+        var order = mission.getOrder();
+        Order lockedOrder = (OrderServiceReader.multiple(order)
+                ? orderRepository.lockOrderRow(order.getId())
+                : orderRepository.findByIdForUpdate(order.getId()))
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found"));
         if (refundHoldService != null) refundHoldService.requireOrderNotOnRefundHold(lockedOrder.getId());
         if (mission.getStatus() == MissionStatus.PLANNING)
@@ -244,6 +250,11 @@ public class FlightPermitServiceImpl implements IFlightPermitService {
 
     private void synchronizeOrderLegalReview(Mission mission) {
         Order order = mission.getOrder();
+        if (order.getFlightAreaReview() == null) {
+            var review = new OrderFlightAreaReview();
+            review.setOrder(order);
+            order.setFlightAreaReview(review);
+        }
         FlightPermit permit = mission.getFlightPermit();
         FlightPermitStatus status = permit == null ? FlightPermitStatus.PENDING : permit.getStatus();
         if (status == FlightPermitStatus.REJECTED) {
@@ -251,8 +262,10 @@ public class FlightPermitServiceImpl implements IFlightPermitService {
             order.getFlightAreaReview().setFlightAreaReviewReason("FLIGHT_PERMIT_REJECTED");
             order.getFlightAreaReview().setFlightAreaReviewNote(permit.getNote());
         } else if (status == FlightPermitStatus.PENDING) {
-            order.getFlightAreaReview().setLegalReviewStatus(LegalReviewStatus.PENDING_PERMIT);
-            order.getFlightAreaReview().setFlightAreaReviewReason("FLIGHT_PERMIT_RESUBMITTED");
+            var review = order.getFlightAreaReview();
+            boolean resubmission = review.getLegalReviewStatus() == LegalReviewStatus.REJECTED;
+            review.setLegalReviewStatus(LegalReviewStatus.PENDING_PERMIT);
+            review.setFlightAreaReviewReason(resubmission ? "FLIGHT_PERMIT_RESUBMITTED" : "FLIGHT_PERMIT_SUBMITTED");
             order.getFlightAreaReview().setFlightAreaReviewNote(permit.getNote());
         } else if (status == FlightPermitStatus.APPROVED) {
             boolean allApproved = missionRepository

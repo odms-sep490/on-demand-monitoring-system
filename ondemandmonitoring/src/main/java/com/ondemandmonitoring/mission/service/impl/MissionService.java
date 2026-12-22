@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.mission.service.impl;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.devicecheck.service.PreflightDeviceAvailability;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.api.PageResponse;
@@ -309,6 +311,7 @@ public class MissionService implements IMissionService {
     public List<MissionResponse> createMissionsFromTemplates(String orderId) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        OrderServiceReader.requireSingle(order);
         var invoice = invoiceRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
         if (!missionPaymentEligibilityService.isDepositSatisfied(invoice)) {

@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.order.repository;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.ChecklistPricingStatus;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
@@ -22,7 +24,15 @@ import org.springframework.data.jpa.repository.EntityGraph;
 public interface OrderRepository extends JpaRepository<Order, String>, com.ondemandmonitoring.order.service.OrderLock {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :id")
-    Optional<Order> findByIdForUpdate(@Param("id") String id);
+    Optional<Order> lockOrderRow(@Param("id") String id);
+
+    /** Existing workflows mutate a single-service order only. */
+    @Override
+    default Optional<Order> findByIdForUpdate(String id) {
+        var locked = lockOrderRow(id);
+        locked.ifPresent(OrderServiceReader::requireSingle);
+        return locked;
+    }
 
     @EntityGraph(attributePaths = {"customer"})
     Page<Order> findByInformationSubmittedAtIsNotNullOrderByInformationSubmittedAtDesc(Pageable pageable);

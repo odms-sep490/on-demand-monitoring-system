@@ -38,6 +38,9 @@ public class OrderFlightAreaReview extends BaseEntity {
     @Column(name = "flight_area_review_note", columnDefinition = "TEXT")
     private String flightAreaReviewNote;
 
+    @Column(name = "monitoring_area_warning", length = 40)
+    private String monitoringAreaWarning;
+
     @Column(name = "requested_scope_feasible")
     private Boolean requestedScopeFeasible;
 

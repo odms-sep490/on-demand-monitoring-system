@@ -29,6 +29,10 @@ public class OrderCreateResponse {
 
     String id;
     String orderCode;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    java.util.UUID scopeRevisionId;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    com.ondemandmonitoring.order.workflow.OrderWorkflow.View workflow;
     String customerId;
     String customerName;
     String customerEmail;
@@ -40,6 +44,10 @@ public class OrderCreateResponse {
 
     // General Info
     String serviceId;
+    com.ondemandmonitoring.order.objectservice.ObjectServiceContract.Model serviceModel;
+    com.ondemandmonitoring.order.objectservice.ObjectServiceContract.OrderServiceSummary serviceSummary;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    com.ondemandmonitoring.order.draft.ManagerScopeReview.Filters managerReview;
     String serviceName;
     String description;
     String flightPurpose;
@@ -95,6 +103,7 @@ public class OrderCreateResponse {
     Boolean invoicePaidInFull;
     String flightAreaReviewReason;
     String flightAreaReviewNote;
+    String monitoringAreaWarning;
     Boolean requestedScopeFeasible;
     String flightAreaReviewedById;
     String flightAreaReviewedByName;

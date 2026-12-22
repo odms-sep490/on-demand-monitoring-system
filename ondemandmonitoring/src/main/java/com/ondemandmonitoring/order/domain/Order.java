@@ -3,6 +3,7 @@ package com.ondemandmonitoring.order.domain;
 import com.ondemandmonitoring.common.entity.BaseEntity;
 
 import com.ondemandmonitoring.order.enums.OrderStatus;
+import com.ondemandmonitoring.order.objectservice.ObjectServiceContract.Model;
 import com.ondemandmonitoring.order.enums.OrderCancellationReason;
 import com.ondemandmonitoring.order.policy.OrderPolicyAcceptance;
 import com.ondemandmonitoring.service.domain.Service;
@@ -68,9 +69,15 @@ public class Order extends BaseEntity {
     private User customer;
 
     /** Dịch vụ giám sát mà khách chọn. */
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "service_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "service_id")
     private Service service;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.ColumnDefault("'SINGLE_SERVICE'")
+    @Column(name="service_model", nullable=false, length=32, updatable=false)
+    private Model serviceModel = Model.SINGLE_SERVICE;
 
     /** Mục đích chuyến bay (Nghị định 288/2025/NĐ-CP, Điều 4 khoản 3). */
     @Column(name = "flight_purpose", length = 200)

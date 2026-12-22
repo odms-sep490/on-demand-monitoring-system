@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.inspectionreport;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import java.net.URI;
@@ -64,7 +66,7 @@ public class ReportGenerationJob {
                 if(collection.images().stream().noneMatch(ReportEvidenceService.Evidence::isEligible))throw new IllegalStateException("No readable approved image is eligible. Review Mission media first.");
                 Map<String,Object> metadata=new LinkedHashMap<>();
                 metadata.put("missionId",mission.getId());metadata.put("missionCode",mission.getMissionCode());
-                metadata.put("serviceName",mission.getOrder().getService().getName());
+                metadata.put("serviceName",OrderServiceReader.legacyLabel(mission.getOrder()));
                 metadata.put("scope",Objects.toString(mission.getScopeLabel(),""));
                 metadata.put("objective",Objects.toString(mission.getOrder().getDescription(),""));
                 metadata.put("actualStartAt",Objects.toString(mission.getActualStartAt(),""));

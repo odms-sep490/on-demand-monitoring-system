@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.dashboard.service;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.dashboard.dto.ManagerDashboardResponse;
 import com.ondemandmonitoring.dashboard.repository.ManagerDashboardAnalyticsRepository;
 import com.ondemandmonitoring.common.exception.ApiException;
@@ -55,6 +57,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ManagerDashboardService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private OrderServiceReader serviceReader;
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final int PREVIEW_LIMIT = 8;
     private static final Collection<OrderChecklistSourceType> CUSTOMER_ADDED =
@@ -290,13 +294,15 @@ public class ManagerDashboardService {
                 : checklistItems.countAdditionalByOrderIds(ids, CUSTOMER_ADDED).stream()
                         .collect(Collectors.toMap(OrderChecklistItemRepository.OrderAdditionalChecklistCount::getOrderId,
                                 Function.identity()));
+        var views = serviceReader == null ? Map.<String,OrderServiceReader.View>of() : serviceReader.read(recent);
         return recent.stream().map(order -> {
             var count = counts.get(order.getId());
             long additional = count == null ? 0 : count.getAdditionalCount();
             long pending = count == null ? 0 : count.getPendingCount();
             String pricingState = pending > 0 ? "NEEDS_MANAGER_REVIEW" : "RESOLVED";
             return new ManagerDashboardResponse.RecentOrder(order.getId(), order.getOrderCode(),
-                    order.getCustomer().getFullName(), order.getService().getName(), order.getCreatedAt(),
+                    order.getCustomer().getFullName(), views.containsKey(order.getId()) ? views.get(order.getId()).label()
+                        : order.getService() == null ? "Dịch vụ theo đối tượng" : order.getService().getName(), order.getCreatedAt(),
                     order.getOrderStatus().name(), additional, pending, pricingState);
         }).toList();
     }

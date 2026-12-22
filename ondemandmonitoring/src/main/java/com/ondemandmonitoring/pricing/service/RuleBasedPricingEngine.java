@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.pricing.service;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.order.domain.Order;
@@ -51,6 +53,7 @@ public class RuleBasedPricingEngine implements PricingEngine {
     @Override
     @Transactional(readOnly = true)
     public PricingBreakdown calculate(Order order, List<OrderChecklistItem> checklistItems) {
+        OrderServiceReader.requireSingle(order);
         List<PricingBreakdownItem> result = new ArrayList<>();
         // Checklists are the price. Only legacy orders with version-0 checklist snapshots keep a PACKAGE line.
         boolean legacyOrder = checklistItems.stream().anyMatch(i -> i.getPricingSnapshotVersion() == 0);

@@ -29,6 +29,10 @@ import lombok.experimental.FieldDefaults;
 @AllArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE)
 @Schema(description = "Request object for creating a monitoring order")
+// The legacy create endpoint must not accept operational fields from cached customer forms.
+@com.fasterxml.jackson.annotation.JsonIgnoreProperties({
+    "altitudeM", "permitStatus", "permitNumber", "permitExpiresOn", "permitDocuments"
+})
 public class OrderCreateRequest {
 
     @Schema(description = "Purpose of the flight (Decree 288/2025/ND-CP, Article 4.3); defaults to SURVEY_MONITORING")

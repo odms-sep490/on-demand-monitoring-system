@@ -1,0 +1,77 @@
+{
+  "id": "00000000-0000-4000-8000-000000000010",
+  "version": 1,
+  "schemaVersion": 2,
+  "step": "SERVICES",
+  "area": {
+    "coverageArea": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            106,
+            10
+          ],
+          [
+            106.001,
+            10
+          ],
+          [
+            106,
+            10.001
+          ],
+          [
+            106,
+            10
+          ]
+        ]
+      ]
+    },
+    "coverageAreaShape": "POLYGON",
+    "coverageAreaCenter": [
+      106.0,
+      10.0
+    ],
+    "radiusM": 0.0,
+    "address": "Demo"
+  },
+  "objects": [
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "typeCode": "WHOLE_AREA",
+      "name": "Demo",
+      "description": "",
+      "shape": "WHOLE_AREA",
+      "geometry": null,
+      "answers": {},
+      "parentId": null,
+      "aggregate": false,
+      "splitFrom": null,
+      "referenceIds": []
+    }
+  ],
+  "reasons": {},
+  "catalogVersion": 1,
+  "serviceConfigVersion": 1,
+  "serviceApplications": [
+    {
+      "applicationId": "00000000-0000-4000-8000-000000000012",
+      "objectId": "00000000-0000-4000-8000-000000000011",
+      "sourceType": "CATALOG",
+      "serviceId": "00000000-0000-4000-8000-000000000001",
+      "customRequestId": null,
+      "reason": "",
+      "purpose": "",
+      "focusArea": "",
+      "expectedResult": "",
+      "notes": "",
+      "outputIds": [],
+      "checklistAdvice": true,
+      "outputAdvice": true,
+      "focusPoints": [],
+      "referenceIds": []
+    }
+  ],
+  "customServiceRequests": [],
+  "pairReasons": []
+}

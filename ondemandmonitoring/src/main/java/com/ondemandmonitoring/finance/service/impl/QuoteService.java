@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.config.PaymentProperties;
@@ -74,6 +76,7 @@ public class QuoteService implements IQuoteService {
     @Transactional(readOnly = true)
     public PricingReviewResponse getPricingReview(String orderId) {
         Order order = orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        OrderServiceReader.requireSingle(order);
         String blockedReason = guidanceOrderBlockedReason(order);
         boolean manager = isManager(currentUser.getCurrentUser());
         List<OrderChecklistItemResponse> items = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId)

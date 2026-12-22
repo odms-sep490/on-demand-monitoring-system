@@ -2,6 +2,8 @@ package com.ondemandmonitoring.inspectionreport;
 
 import com.ondemandmonitoring.media.service.StorageLayout;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.mission.service.IMissionAuthorizationService;
@@ -160,7 +162,7 @@ public class InspectionReportService {
             var context=new ReportRenderContext(
                     missionId(r),
                     mission.getMissionCode(),
-                    mission.getOrder().getService().getName(),
+                    OrderServiceReader.legacyLabel(mission.getOrder()),
                     revision+1,
                     (String)r.get("approved_by"),
                     Objects.toString(r.get("approved_at"),null),
@@ -209,7 +211,7 @@ public class InspectionReportService {
         var context=new ReportRenderContext(
                 missionId(r),
                 mission.getMissionCode(),
-                mission.getOrder().getService().getName(),
+                OrderServiceReader.legacyLabel(mission.getOrder()),
                 ((Number)r.get("revision")).longValue(),
                 (String)r.get("approved_by"),
                 Objects.toString(r.get("approved_at"),null),
@@ -261,7 +263,7 @@ public class InspectionReportService {
         Map<String,Object> metadata=new LinkedHashMap<>();
         metadata.put("missionId",mission.getId());
         metadata.put("missionCode",Objects.toString(mission.getMissionCode(),""));
-        metadata.put("serviceName",mission.getOrder().getService().getName());
+        metadata.put("serviceName",OrderServiceReader.legacyLabel(mission.getOrder()));
         metadata.put("scope",Objects.toString(mission.getScopeLabel(),""));
         metadata.put("objective",Objects.toString(mission.getOrder().getDescription(),""));
         metadata.put("actualStartAt",Objects.toString(mission.getActualStartAt(),""));

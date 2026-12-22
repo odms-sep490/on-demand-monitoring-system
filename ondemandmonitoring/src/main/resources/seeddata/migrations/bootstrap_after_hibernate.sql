@@ -339,8 +339,11 @@ ALTER TABLE order_checklist_items
 ALTER TABLE order_checklist_items
     DROP CONSTRAINT IF EXISTS uk_order_checklist_source;
 
-ALTER TABLE order_checklist_items
-    ADD CONSTRAINT uk_order_checklist_source UNIQUE (order_id, checklist_revision, source_checklist_id);
+ALTER TABLE order_checklist_items ADD COLUMN IF NOT EXISTS item_key uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_order_checklist_source
+    ON order_checklist_items(order_id, checklist_revision, source_checklist_id) WHERE item_key IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_order_checklist_key
+    ON order_checklist_items(order_id, checklist_revision, item_key);
 
 CREATE INDEX IF NOT EXISTS ix_order_checklist_order_rev
     ON order_checklist_items (order_id, checklist_revision, display_order, id);
@@ -807,5 +810,11 @@ CREATE INDEX IF NOT EXISTS ix_object_cleanup_retention ON public.object_cleanup_
 
 -- Permit lead-time anchor; existing finalized missions remain readable without a fabricated timestamp.
 ALTER TABLE public.missions ADD COLUMN IF NOT EXISTS planning_finalized_at timestamptz;
+
+ALTER TABLE public.review_region_policies
+    ADD COLUMN IF NOT EXISTS min_monitoring_area_m2 bigint NOT NULL DEFAULT 25,
+    ADD COLUMN IF NOT EXISTS max_monitoring_area_m2 bigint NOT NULL DEFAULT 1000000;
+ALTER TABLE public.order_flight_area_reviews
+    ADD COLUMN IF NOT EXISTS monitoring_area_warning varchar(40);
 
 COMMIT;

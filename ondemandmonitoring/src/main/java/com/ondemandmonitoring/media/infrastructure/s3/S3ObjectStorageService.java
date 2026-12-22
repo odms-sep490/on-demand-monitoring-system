@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.media.infrastructure.s3;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
 
 import java.io.InputStream;
@@ -53,6 +55,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
             long contentLength,
             InputStream inputStream,
             String diagnosticPrefix) {
+        check(bucket(), key);
         String bucket = bucket();
         PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                 .bucket(bucket)
@@ -69,6 +72,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
     @Override
     public StoredObject put(String bucket, String key, String contentType, long contentLength,
             InputStream inputStream, String diagnosticPrefix) {
+        check(bucket, key);
         PutObjectRequest request = PutObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
@@ -81,6 +85,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public StoredObjectStream open(String bucket, String key) {
+        check(bucket, key);
         ResponseInputStream<GetObjectResponse> inputStream = s3Client.getObject(GetObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
@@ -91,6 +96,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public String createPresignedGetUrl(String bucket, String key) {
+        check(bucket, key);
         GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                 .bucket(bucket)
                 .key(key)
@@ -105,6 +111,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public String createPresignedDownloadUrl(String bucket, String key, String fileName) {
+        check(bucket, key);
         String disposition = ContentDisposition.attachment()
                 .filename(fileName, StandardCharsets.UTF_8)
                 .build()
@@ -124,6 +131,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
     @Override
     public PresignedUpload createPresignedPutUrl(String key, String contentType, long contentLength,
                                                  Map<String, String> metadata) {
+        check(bucket(), key);
         PutObjectRequest put = PutObjectRequest.builder()
                 .bucket(bucket()).key(key).contentType(contentType).contentLength(contentLength)
                 .metadata(metadata).build();
@@ -135,12 +143,14 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public String createMultipartUpload(String key, String contentType, Map<String, String> metadata) {
+        check(bucket(), key);
         return s3Client.createMultipartUpload(CreateMultipartUploadRequest.builder()
                 .bucket(bucket()).key(key).contentType(contentType).metadata(metadata).build()).uploadId();
     }
 
     @Override
     public PresignedUpload createPresignedPartUrl(String key, String uploadId, int partNumber) {
+        check(bucket(), key);
         UploadPartRequest part = UploadPartRequest.builder()
                 .bucket(bucket()).key(key).uploadId(uploadId).partNumber(partNumber).build();
         var signed = s3Presigner.presignUploadPart(UploadPartPresignRequest.builder()
@@ -151,6 +161,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public void completeMultipartUpload(String key, String uploadId, List<PartETag> parts) {
+        check(bucket(), key);
         List<CompletedPart> completed = parts.stream()
                 .map(part -> CompletedPart.builder().partNumber(part.partNumber()).eTag(part.eTag()).build())
                 .toList();
@@ -161,6 +172,7 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public void abortMultipartUpload(String key, String uploadId) {
+        check(bucket(), key);
         try {
             s3Client.abortMultipartUpload(AbortMultipartUploadRequest.builder()
                     .bucket(bucket()).key(key).uploadId(uploadId).build());
@@ -172,12 +184,15 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public StoredObjectInfo inspect(String bucket, String key) {
+        check(bucket, key);
         var head = s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
         return new StoredObjectInfo(head.contentLength(), head.contentType(), head.metadata());
     }
 
     @Override
     public void copy(String bucket, String sourceKey, String targetKey) {
+        check(bucket, sourceKey);
+        check(bucket, targetKey);
         s3Client.copyObject(CopyObjectRequest.builder()
                 .sourceBucket(bucket).sourceKey(sourceKey)
                 .destinationBucket(bucket).destinationKey(targetKey).build());
@@ -194,12 +209,22 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
 
     @Override
     public void delete(String bucket, String key) {
+        check(bucket, key);
         s3Client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
     }
 
     @Override
     public String bucket() {
         return clean(awsS3Properties.getBucket());
+    }
+
+    @Override
+    public StorageLayout layout() {
+        return awsS3Properties.layout();
+    }
+
+    private void check(String bucket, String key) {
+        layout().checkScope(bucket(), bucket, key);
     }
 
     @Override

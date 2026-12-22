@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.contract.service;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.contract.domain.ContractSubmission;
 import com.ondemandmonitoring.contract.enums.ContractSubmissionStatus;
 import com.ondemandmonitoring.contract.repository.*;
@@ -18,6 +20,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 @Slf4j
 public class ContractSubmissionCleanupService {
+  private StorageLayout layout = StorageLayout.legacy("");
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void configureLayout(com.ondemandmonitoring.media.infrastructure.s3.AwsS3Properties properties) {
+    layout = properties.layout();
+  }
+
   private final ContractSubmissionRepository submissions;
   private final OrderContractRepository contracts;
   private final ObjectCleanupOutbox cleanupOutbox;
@@ -60,12 +69,11 @@ public class ContractSubmissionCleanupService {
         || row.getCleanupNextAttemptAt().isAfter(now)) return false;
     try {
       var document = row.getDocument();
-      String prefix =
-          "order-contracts/orders/" + row.getContract().getQuote().getOrder().getId() + "/";
+      String orderId = row.getContract().getQuote().getOrder().getId();
       if (document == null
           || document.getBucket() == null
           || document.getKey() == null
-          || !document.getKey().startsWith(prefix)
+          || layout.documents().readable().stream().noneMatch(base -> document.getKey().startsWith(base + orderId + "/"))
           || !document.getKey().endsWith(".pdf")
           || !submissions.existsByContractIdAndSubmissionNumberGreaterThan(
               row.getContract().getId(), row.getSubmissionNumber())

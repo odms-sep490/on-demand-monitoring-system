@@ -1,4 +1,6 @@
 package com.ondemandmonitoring.media.service.impl;
+
+import com.ondemandmonitoring.media.service.StorageLayout;
 import com.ondemandmonitoring.media.enums.MediaStatus;
 import com.ondemandmonitoring.media.enums.UploadAttemptStatus;
 import com.ondemandmonitoring.media.enums.MediaUploadChannel;
@@ -459,7 +461,8 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
             default -> ".jpg";
         };
 
-        String prefix = storage.prefix().isBlank() ? "" : storage.prefix() + "/";
+        String base = StorageLayout.of(storage).mediaBase();
+        String prefix = base.isBlank() ? "" : base + "/";
 
         String key = prefix + "staging/missions/" + captured.getMissionId() + "/devices/"
                 + captured.getDeviceId() + "/" + captured.getId() + "/" + number + extension;

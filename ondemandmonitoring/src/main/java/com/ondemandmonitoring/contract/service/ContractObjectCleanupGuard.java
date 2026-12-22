@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.contract.service;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.media.cleanup.ObjectCleanupGuard;
 import java.time.Clock;
 import java.time.Instant;
@@ -14,6 +16,12 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class ContractObjectCleanupGuard implements ObjectCleanupGuard {
   public static final String TYPE = "CONTRACT_DOCUMENT";
+  private StorageLayout layout = StorageLayout.legacy("");
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  void configureLayout(com.ondemandmonitoring.media.infrastructure.s3.AwsS3Properties properties) {
+    layout = properties.layout();
+  }
   private final JdbcTemplate db;
 
   @Override
@@ -23,14 +31,14 @@ public class ContractObjectCleanupGuard implements ObjectCleanupGuard {
 
   @Override
   public Decision inspect(String bucket, String key, String orderId) {
-    requireContractKey(key, orderId);
+    requireContractKey(layout, key, orderId);
     if (orderBusy(db, orderId)) return Decision.DEFER;
     return referenced(db, bucket, key, null) ? Decision.REFERENCED : Decision.DELETE;
   }
 
-  private static void requireContractKey(String key, String orderId) {
+  private static void requireContractKey(StorageLayout layout, String key, String orderId) {
     if (orderId == null || key == null
-        || !key.startsWith("order-contracts/orders/" + orderId + "/")
+        || layout.documents().readable().stream().noneMatch(base -> key.startsWith(base + orderId + "/"))
         || !key.endsWith(".pdf"))
       throw new IllegalArgumentException("Invalid contract object identity");
   }
@@ -55,6 +63,12 @@ public class ContractObjectCleanupGuard implements ObjectCleanupGuard {
   @RequiredArgsConstructor
   public static class Superseded implements ObjectCleanupGuard {
     public static final String TYPE = "CONTRACT_SUPERSEDED_SUBMISSION";
+    private StorageLayout layout = StorageLayout.legacy("");
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureLayout(com.ondemandmonitoring.media.infrastructure.s3.AwsS3Properties properties) {
+      layout = properties.layout();
+    }
     private final JdbcTemplate db;
     private final Clock clock;
 
@@ -76,7 +90,7 @@ public class ContractObjectCleanupGuard implements ObjectCleanupGuard {
           """, String.class, submissionId);
       if (owners.isEmpty()) return Decision.REFERENCED;
       String orderId = owners.getFirst();
-      requireContractKey(key, orderId);
+      requireContractKey(layout, key, orderId);
       if (orderBusy(db, orderId)) return Decision.DEFER;
       var locked = db.queryForList(
           "SELECT id FROM contract_submissions WHERE id=? FOR UPDATE SKIP LOCKED", submissionId);

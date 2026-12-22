@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.device.service.impl;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.device.domain.Device;
@@ -37,7 +39,7 @@ public class DeviceImageServiceImpl implements IDeviceImageService {
             case "image/webp" -> ".webp";
             default -> ".jpg";
         };
-        String key = "device-illustrations/" + deviceId + "/" + UUID.randomUUID() + extension;
+        String key = StorageLayout.of(storage).deviceImages() + deviceId + "/" + UUID.randomUUID() + extension;
         String bucket = storage.bucket();
         scheduleCleanup(device, bucket, key);
         try (var input = file.getInputStream()) {

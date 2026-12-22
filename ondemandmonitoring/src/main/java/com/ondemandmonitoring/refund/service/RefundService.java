@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.refund.service;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.domain.Invoice;
@@ -621,9 +623,7 @@ public class RefundService {
     }
 
     private String storageKey(String refundId, String attemptId, String extension) {
-        String prefix = storage.prefix();
-        String key = "refund-receipts/" + refundId + "/" + attemptId + "/" + UUID.randomUUID() + "." + extension;
-        return prefix == null || prefix.isBlank() ? key : prefix.replaceAll("^/+|/+$", "") + "/" + key;
+        return StorageLayout.of(storage).refunds() + refundId + "/" + attemptId + "/" + UUID.randomUUID() + "." + extension;
     }
 
     private void cleanupOnRollback(String bucket, String key) {

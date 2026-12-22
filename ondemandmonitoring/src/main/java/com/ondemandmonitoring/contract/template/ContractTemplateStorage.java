@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.contract.template;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.*;
 import com.ondemandmonitoring.contract.dto.ContractDownloadResponse;
 import com.ondemandmonitoring.media.cleanup.*;
@@ -22,14 +24,15 @@ public class ContractTemplateStorage implements ObjectCleanupGuard {
   @Override public String type() { return "CONTRACT_TEMPLATE"; }
 
   private String key(String id) {
-    return "order-contracts/templates/" + id + "/template.docx";
+    return StorageLayout.of(storage).templates().write() + id + "/template.docx";
   }
 
   @Override
   public Decision inspect(String bucket, String key, String ownerId) {
     // Also recognize reservations created before templates moved under the contract prefix.
     if (ownerId == null || !ownerId.matches("[0-9a-f-]{36}")
-        || (!key(ownerId).equals(key) && !("contract-templates/" + ownerId + "/template.docx").equals(key)))
+        || (!StorageLayout.of(storage).templates().matches(key, ownerId + "/template.docx")
+            && !(StorageLayout.of(storage).root().isEmpty() && ("contract-templates/" + ownerId + "/template.docx").equals(key))))
       return Decision.DEFER;
     return Boolean.TRUE.equals(db.queryForObject(
         "SELECT EXISTS(SELECT 1 FROM contract_templates WHERE s3_bucket=? AND s3_key=?)",

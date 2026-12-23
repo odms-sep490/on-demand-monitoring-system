@@ -301,6 +301,33 @@ class MediaUploadWorkflowTest {
         assertThat(attempt.getValue().getUploadedBy()).isEqualTo(userResolver.getCurrentUserId());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STAFF_ESTIMATED", "STAFF_ENTERED"})
+    void staffConfirmationOfMissingTimeRecordsBasisAndActor(String source) {
+        var mission = missions.findById("mission-id").orElseThrow();
+        mission.setActualStartAt(Instant.now().minusSeconds(900));
+        mission.setActualEndAt(Instant.now().minusSeconds(30));
+        var request = request("IMAGE", "image/jpeg");
+        request.setCapturedAt(Instant.now().minusSeconds(60));
+        request.setCaptureTimeSource(source);
+        when(media.saveAndFlush(any())).thenAnswer(call -> {
+            MediaAsset saved = call.getArgument(0);
+            saved.setId("media-staff");
+            return saved;
+        });
+        when(storage.createPresignedPutUrl(any(), any(), anyLong(), any()))
+                .thenReturn(new IMediaObjectStorage.PresignedUpload("https://test/staff-upload", Map.of(), 300));
+        service.prepareStaffFile("mission-id", request);
+        var saved = org.mockito.ArgumentCaptor.forClass(MediaAsset.class);
+        verify(media).saveAndFlush(saved.capture());
+        var asset = saved.getValue();
+        assertThat(asset.getCaptureTimeSource()).isEqualTo("STAFF_CONFIRMED");
+        assertThat(asset.getCaptureTimeConfirmedBy()).isEqualTo(userResolver.getCurrentUserId());
+        assertThat(asset.getCaptureTimeConfirmedAt()).isNotNull();
+        assertThat(asset.getCaptureTimeConfirmationReason()).contains(
+                source.equals("STAFF_ESTIMATED") ? "estimate" : "manually entered");
+    }
+
     @Test
     void staffFileImportRejectsCaptureTimeOutsideTheFlightWindow() {
         Mission mission = missions.findById("mission-id").orElseThrow();

@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.domain.Invoice;
@@ -32,6 +33,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class PaymentPersistenceService implements IPaymentPersistenceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher paymentEvents = ignored -> {};
+
+
     private final InvoiceRepository invoices;
     private final MissionPaymentMilestoneRepository milestones;
     private final PaymentRepository payments;
@@ -90,6 +95,7 @@ public class PaymentPersistenceService implements IPaymentPersistenceService {
         payment.setStatus(PaymentStatus.PENDING);
         payment.setProvider(PaymentProvider.VNPAY);
         payment = payments.saveAndFlush(payment);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoice.getId()));
         return new PreparedPayment(payment.getId(), payment.getTransactionReference(), payment.getAmount(),
                 description(type, payment.getTransactionReference()), false, FinanceMapper.payment(payment));
     }
@@ -168,6 +174,7 @@ public class PaymentPersistenceService implements IPaymentPersistenceService {
         payment.setProvider(PaymentProvider.VNPAY);
         milestone.setStatus(MissionPaymentMilestoneStatus.PENDING);
         payment = payments.saveAndFlush(payment);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoice.getId()));
         return new PreparedPayment(payment.getId(), payment.getTransactionReference(), payment.getAmount(),
                 description(PaymentType.MISSION_PAYMENT, payment.getTransactionReference()), false,
                 FinanceMapper.payment(payment));
@@ -188,6 +195,8 @@ public class PaymentPersistenceService implements IPaymentPersistenceService {
         payments.findByIdForUpdate(paymentId).ifPresent(payment -> {
             if (payment.getStatus() == PaymentStatus.PENDING || payment.getStatus() == PaymentStatus.PROCESSING) {
                 payment.setStatus(PaymentStatus.FAILED);
+                if (payment.getInvoice() != null && payment.getInvoice().getOrder() != null)
+                    paymentEvents.publishEvent(OrderChange.payment(payment.getInvoice().getOrder().getId(), payment.getInvoice().getId()));
                 payment.setFailureReason(reason == null ? "Payment provider error" : reason.substring(0, Math.min(1000, reason.length())));
                 if (payment.getPaymentType() == PaymentType.MISSION_PAYMENT && payment.getMissionPaymentMilestone() != null) {
                     MissionPaymentMilestone milestone = milestones.findByIdForUpdate(payment.getMissionPaymentMilestone().getId()).orElse(null);

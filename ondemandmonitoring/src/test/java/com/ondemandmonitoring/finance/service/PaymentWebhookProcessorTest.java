@@ -27,8 +27,10 @@ class PaymentWebhookProcessorTest {
     PaymentWebhookProcessor processor = new PaymentWebhookProcessor(payments, invoices, afterCommit, orders, milestones, activation);
     com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService delivery = mock(com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService.class);
     Payment payment; Invoice invoice;
+    org.springframework.context.ApplicationEventPublisher events = mock(org.springframework.context.ApplicationEventPublisher.class);
 
     @BeforeEach void setUp() {
+        org.springframework.test.util.ReflectionTestUtils.setField(processor, "paymentEvents", events);
         when(transactionManager.getTransaction(any())).thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         org.springframework.test.util.ReflectionTestUtils.setField(processor, "deliveryWorkflow", delivery);
         Order order = new Order(); order.setId("o1");
@@ -47,12 +49,14 @@ class PaymentWebhookProcessorTest {
 
     @Test void wrongAmountDoesNotChangePayment() {
         assertThat(processor.process(webhook(299))).isEqualTo(PaymentWebhookResult.INVALID_AMOUNT);
+        verifyNoInteractions(events);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PENDING);
     }
 
     @Test void successfulDepositUpdatesInvoiceWithoutMutatingMission() {
         when(payments.sumSuccessfulPayments("i1")).thenReturn(new BigDecimal("300"));
         assertThat(processor.process(webhook(300))).isEqualTo(PaymentWebhookResult.PROCESSED);
+        verify(events).publishEvent(com.ondemandmonitoring.notification.websocket.OrderChange.payment("o1","i1"));
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCESS);
         assertThat(invoice.getPaidAmount()).isEqualByComparingTo("300");
         assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PARTIALLY_PAID);
@@ -63,6 +67,7 @@ class PaymentWebhookProcessorTest {
     @Test void duplicateSuccessWebhookDoesNotCreditAgain() {
         payment.setStatus(PaymentStatus.SUCCESS);
         assertThat(processor.process(webhook(300))).isEqualTo(PaymentWebhookResult.ALREADY_CONFIRMED);
+        verifyNoInteractions(events);
         verify(invoices).findByIdForUpdate("i1");
         verify(payments, never()).sumSuccessfulPayments(anyString());
     }

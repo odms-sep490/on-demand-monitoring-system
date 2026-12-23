@@ -40,9 +40,11 @@ class MissionWorkspaceStompTest {
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/image-quality-events", true), null)).isNotNull();
         assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/topic/notifications/refresh", true), null)).isNotNull();
         assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/mission-events", false), null)).isInstanceOf(IllegalArgumentException.class);
-        for (String destination : java.util.List.of("/queue/image-quality-events-userOTHER", "/user/victim/queue/image-quality-events", "/queue/mission-events-userOTHER", "/user/victim/queue/mission-events", "/topic/mission/m", "/queue/mission-events", "/user/queue/*"))
+        assertThat(interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/work-events", true), null)).isNotNull();
+        assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/user/queue/work-events", false), null)).isInstanceOf(IllegalArgumentException.class);
+        for (String destination : java.util.List.of("/queue/work-events", "/queue/work-events-userOTHER", "/user/victim/queue/work-events", "/queue/image-quality-events-userOTHER", "/user/victim/queue/image-quality-events", "/queue/mission-events-userOTHER", "/user/victim/queue/mission-events", "/topic/mission/m", "/queue/mission-events", "/user/queue/*"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
-        for (String destination : java.util.List.of("/user/queue/image-quality-events", "/queue/mission-events", "/topic/chat/room", "/user/queue/mission-events", "/topic/notifications/refresh"))
+        for (String destination : java.util.List.of("/user/queue/work-events", "/user/queue/image-quality-events", "/queue/mission-events", "/topic/chat/room", "/user/queue/mission-events", "/topic/notifications/refresh"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SEND, destination, true), null)).isInstanceOf(IllegalArgumentException.class);
         for (String destination : java.util.List.of("/topic/chat/room", "/app/chat/room/send"))
             assertThatThrownBy(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, destination, true), null)).isInstanceOf(IllegalArgumentException.class);

@@ -10,7 +10,7 @@ public record StorageLayout(String root, String media, String orders) {
         if (!root.isEmpty() && !root.matches("e2e/[A-Za-z0-9_-]{1,80}"))
             throw new IllegalArgumentException("E2E requires e2e/<run-id>");
         var names = List.of(media, orders, "contracts", "services", "devices", "reports", "payments",
-                "diagnostics", "e2e", "order-contracts", "contract-templates");
+                "users", "diagnostics", "e2e", "order-contracts", "contract-templates");
         if (names.stream().distinct().count() != names.size()
                 || names.stream().anyMatch(n -> !n.matches("[a-z0-9][a-z0-9_-]{0,62}")))
             throw new IllegalArgumentException("Invalid or overlapping storage prefixes");
@@ -29,6 +29,7 @@ public record StorageLayout(String root, String media, String orders) {
     public String files() { return scoped(orders + "/files/"); }
     public String deviceImages() { return scoped("devices/illustrations/"); }
     public String maintenance() { return scoped("devices/maintenance/"); }
+    public String avatars() { return scoped("users/avatars/"); }
     public String illustrations() { return scoped("services/illustrations/"); }
     public String refunds() { return scoped("payments/refund-receipts/"); }
     public String reports() { return scoped("reports/inspections/"); }
@@ -42,6 +43,7 @@ public record StorageLayout(String root, String media, String orders) {
                     || key.startsWith(base + "final/") || key.startsWith(base + "derived/");
             case "MEDIA_DERIVATIVE" -> key.startsWith(base + "derived/");
             case "MEDIA_PROBE" -> key.startsWith(probes() + "/");
+            case "USER_AVATAR" -> key.startsWith(avatars());
             case "SERVICE_IMAGE" -> key.startsWith(illustrations());
             case "ORDER_FILE" -> key.startsWith(files());
             case "SCOPE_STAGING", "DRAFT_REFERENCE" -> key.startsWith(drafts());

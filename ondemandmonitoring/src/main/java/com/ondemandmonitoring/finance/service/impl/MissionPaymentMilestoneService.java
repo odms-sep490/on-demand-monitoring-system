@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.domain.Invoice;
@@ -44,6 +45,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MissionPaymentMilestoneService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher paymentEvents = ignored -> {};
+
+
     private static final List<MissionPaymentMilestoneStatus> OUTSTANDING_STATUSES = List.of(
             MissionPaymentMilestoneStatus.UNPAID, MissionPaymentMilestoneStatus.PENDING,
             MissionPaymentMilestoneStatus.EXPIRED);
@@ -142,6 +147,7 @@ public class MissionPaymentMilestoneService {
             saved.add(milestone);
         }
         milestones.saveAllAndFlush(saved);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoice.getId()));
         return response(invoice, saved, target);
     }
 
@@ -243,6 +249,7 @@ public class MissionPaymentMilestoneService {
             saved.add(milestone);
         }
         milestones.saveAllAndFlush(saved);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoice.getId()));
         return response(invoice, saved, target);
     }
 
@@ -373,6 +380,7 @@ public class MissionPaymentMilestoneService {
             saved.add(milestone);
         }
         milestones.saveAllAndFlush(saved);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoice.getId()));
         return true;
     }
 
@@ -419,6 +427,7 @@ public class MissionPaymentMilestoneService {
         milestone.setHandedOverAt(handedOverAt);
         milestone.setPaymentExpiresAt(handedOverAt.plus(expirationSettings.current().missionPaymentTimeout()));
         milestone.setStatus(MissionPaymentMilestoneStatus.UNPAID);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, milestone.getInvoice().getId()));
     }
 
     @Transactional(readOnly = true)

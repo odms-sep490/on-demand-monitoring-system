@@ -104,6 +104,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
     public MediaUploadResponse prepare(String missionId, PrepareMediaUploadRequest request) {
         MissionMediaContext mission = missionAccess.authorizeOperator(missionId);
         missionLock.lockMission(mission.getId());
+        dossierUploads.requireOpen(mission.getId(), null);
         if (!mission.isCaptureAllowed()) {
             throw new ApiException(ErrorCode.MEDIA_UPLOAD_NOT_ALLOWED,
                     "Mission is not in a capture state (status=" + mission.getStatus()
@@ -165,8 +166,8 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
     @Transactional
     public MediaUploadResponse prepareStaffFile(String missionId, PrepareMediaUploadRequest request) {
         MissionMediaContext mission = missionAccess.authorizeOperator(missionId);
-        missionAccess.requireUploadPermission(mission.getId());
         missionLock.lockMission(mission.getId());
+        missionAccess.requireUploadPermission(mission.getId());
         MissionDeviceAssignment deviceAssignment = requireAssignedDeviceAssignment(mission, request.getDeviceId());
         validateMetadata(request, mission);
         dossierUploads.requireOpen(mission.getId(), request.getInspectionCorrectionId());

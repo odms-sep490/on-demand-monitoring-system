@@ -25,6 +25,14 @@ class MediaDossierUploadPolicyTest {
         when(authorization.canAttachChecklistEvidence("mission")).thenReturn(true);
         return correction;
     }
+    @Test void requiresCorrectionIdWhenDossierReopens() {
+        policy.requireOpen("mission", null);
+        when(corrections.existsByMission_IdAndStatus("mission", InspectionCorrectionStatus.OPEN)).thenReturn(true);
+        assertThatThrownBy(() -> policy.requireOpen("mission", null)).isInstanceOf(ApiException.class);
+        open();
+        policy.requireOpen("mission", "correction");
+    }
+
     @Test void acceptsOnlyAnAuthorizedOpenDossierRequest() {
         open(); assertThatCode(() -> policy.requireOpen("mission", "correction")).doesNotThrowAnyException();
     }
@@ -52,6 +60,7 @@ class MediaDossierUploadPolicyTest {
         assertThatThrownBy(() -> policy.requireOpen("mission", "correction")).isInstanceOf(ApiException.class);
     }
     @Test void leavesFlightPolicyUntouchedWhenNoContextIsProvided() {
-        policy.requireOpen("mission", null); verifyNoInteractions(authorization, corrections);
+        policy.requireOpen("mission", null); verifyNoInteractions(authorization);
+        verify(corrections).existsByMission_IdAndStatus("mission", InspectionCorrectionStatus.OPEN);
     }
 }

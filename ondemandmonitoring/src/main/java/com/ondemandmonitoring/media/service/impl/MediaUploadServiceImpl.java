@@ -104,6 +104,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
     public MediaUploadResponse prepare(String missionId, PrepareMediaUploadRequest request) {
         MissionMediaContext mission = missionAccess.authorizeOperator(missionId);
         missionLock.lockMission(mission.getId());
+        dossierUploads.requireOpen(mission.getId(), null);
         if (!mission.isCaptureAllowed()) {
             throw new ApiException(ErrorCode.MEDIA_UPLOAD_NOT_ALLOWED,
                     "Mission is not in a capture state (status=" + mission.getStatus()
@@ -165,8 +166,8 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
     @Transactional
     public MediaUploadResponse prepareStaffFile(String missionId, PrepareMediaUploadRequest request) {
         MissionMediaContext mission = missionAccess.authorizeOperator(missionId);
-        missionAccess.requireUploadPermission(mission.getId());
         missionLock.lockMission(mission.getId());
+        missionAccess.requireUploadPermission(mission.getId());
         MissionDeviceAssignment deviceAssignment = requireAssignedDeviceAssignment(mission, request.getDeviceId());
         validateMetadata(request, mission);
         dossierUploads.requireOpen(mission.getId(), request.getInspectionCorrectionId());
@@ -461,8 +462,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
             default -> ".jpg";
         };
 
-        String base = StorageLayout.of(storage).mediaBase();
-        String prefix = base.isBlank() ? "" : base + "/";
+        String prefix = StorageLayout.of(storage).mediaBase() + "/";
 
         String key = prefix + "staging/missions/" + captured.getMissionId() + "/devices/"
                 + captured.getDeviceId() + "/" + captured.getId() + "/" + number + extension;
@@ -611,8 +611,19 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         }
     }
 
+    static final String ESTIMATED_TIME_REASON = "Missing capture metadata: staff confirmed the file selection time estimate";
+    static final String ENTERED_TIME_REASON = "Missing capture metadata: staff confirmed a manually entered capture time";
+
     private void declareStaffCaptureTime(MediaAsset asset, PrepareMediaUploadRequest request) {
         String source = request.getCaptureTimeSource() == null ? "STAFF_CONFIRMED" : request.getCaptureTimeSource();
+        String reason = request.getCaptureTimeConfirmationReason();
+        if ("STAFF_ESTIMATED".equals(source) || "STAFF_ENTERED".equals(source)) {
+            if (request.getInspectionCorrectionId() != null)
+                throw new ApiException(ErrorCode.INVALID_REQUEST, "Dossier corrections require an explicit reason");
+            // Both are staff declarations. Keep the existing DB source and record the basis for audit.
+            reason = "STAFF_ESTIMATED".equals(source) ? ESTIMATED_TIME_REASON : ENTERED_TIME_REASON;
+            source = "STAFF_CONFIRMED";
+        }
         if (!Set.of("METADATA", "STAFF_CONFIRMED").contains(source))
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Invalid capture time source");
         String zone = request.getCaptureTimeZone() == null ? "Asia/Ho_Chi_Minh" : request.getCaptureTimeZone();
@@ -627,7 +638,6 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
         asset.setCaptureTimeZone(zone);
         asset.setCaptureTimeConfirmedBy(actor());
         asset.setCaptureTimeConfirmedAt(Instant.now());
-        String reason = request.getCaptureTimeConfirmationReason();
         if (request.getCaptureTimeSource() == null && reason == null) reason = "Staff declared capture time (legacy client)";
         if ("STAFF_CONFIRMED".equals(source) && (reason == null || reason.isBlank()))
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Capture time confirmation reason is required");

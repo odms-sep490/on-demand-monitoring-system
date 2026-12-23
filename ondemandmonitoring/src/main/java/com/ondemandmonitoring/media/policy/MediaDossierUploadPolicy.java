@@ -17,7 +17,12 @@ public class MediaDossierUploadPolicy {
     private final IMissionAuthorizationService authorization;
 
     public void requireOpen(String missionId, String correctionId) {
-        if (correctionId == null) return;
+        if (correctionId == null) {
+            if (corrections.existsByMission_IdAndStatus(missionId, InspectionCorrectionStatus.OPEN))
+                throw new ApiException(ErrorCode.MEDIA_UPLOAD_NOT_ALLOWED,
+                        "A correction upload must identify its open dossier adjustment");
+            return;
+        }
         if (!authorization.canAttachChecklistEvidence(missionId))
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         var correction = corrections.findById(correctionId)

@@ -52,7 +52,7 @@ public class PrepareMediaUploadRequest {
     @Pattern(regexp = "DRONE_CAMERA|SATELLITE_SNAPSHOT|MANUAL_UPLOAD")
     String sourceType;
 
-    @Pattern(regexp = "METADATA|STAFF_CONFIRMED")
+    @Pattern(regexp = "METADATA|STAFF_CONFIRMED|STAFF_ESTIMATED|STAFF_ENTERED")
     String captureTimeSource;
 
     @Size(max = 40)

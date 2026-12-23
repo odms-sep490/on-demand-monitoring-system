@@ -82,7 +82,7 @@ public class RefundService {
     private final AuthenticatedUserResolver currentUser;
     private final IMediaObjectStorage storage;
     private final ApplicationEventPublisher events;
-    private final com.ondemandmonitoring.contract.repository.ContractCancellationRepository contractCancellations;
+    private final LegacyRefundEligibility legacyRefunds;
 
     @Value("${app.refund.receipt-max-image-bytes:5242880}")
     private long maxReceiptBytes = 5 * 1024 * 1024;
@@ -439,10 +439,7 @@ public class RefundService {
     private boolean isContractSystemCancellation(Order order) {
         return order != null && order.getOrderStatus() == OrderStatus.CANCELLED
                 && order.getCancellationReason() == OrderCancellationReason.CONTRACT_SYSTEM_RESPONSIBILITY
-                && contractCancellations.findByOrderId(order.getId()).filter(c ->
-                    c.getResponsibility() == com.ondemandmonitoring.contract.enums.CancellationResponsibility.SYSTEM
-                    && c.getStatus() == com.ondemandmonitoring.contract.enums.ContractCancellationStatus.REFUND_REQUESTED
-                    && c.getContract().getStatus() == com.ondemandmonitoring.contract.enums.ContractStatus.CANCELLED).isPresent();
+                && legacyRefunds.hasApprovedSystemRefund(order.getId());
     }
 
     private boolean managerCancellationHasExecution(Order order) {

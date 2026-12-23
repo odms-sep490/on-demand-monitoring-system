@@ -15,7 +15,8 @@ public class S3EventMessageProcessor {
     private final ObjectMapper mapper;
     private final IMediaValidationService validation;
 
-    public void process(String body) throws Exception {
+    /** True only if every record can be acknowledged together. */
+    public boolean process(String body) throws Exception {
         JsonNode root = mapper.readTree(body);
 
         if (root.has("Message")) {
@@ -23,7 +24,7 @@ public class S3EventMessageProcessor {
         }
 
         if ("s3:TestEvent".equals(root.path("Event").asText())) {
-            return;
+            return true;
         }
 
         JsonNode records = root.path("Records");
@@ -32,6 +33,7 @@ public class S3EventMessageProcessor {
             throw new IllegalArgumentException("Expected S3 Records array");
         }
 
+        boolean acknowledge = true;
         for (JsonNode record : records) {
             String name = record.path("eventName").asText();
 
@@ -64,10 +66,12 @@ public class S3EventMessageProcessor {
                         "Incomplete S3 ObjectCreated record");
             }
 
-            validation.processObjectCreated(
-                    bucket,
-                    key,
-                    sequencer);
+            // Process the other records even if one upload is not visible locally.
+            if (validation.processObjectCreated(bucket, key, sequencer)
+                    == IMediaValidationService.Outcome.UNMATCHED_UPLOAD) {
+                acknowledge = false;
+            }
         }
+        return acknowledge;
     }
 }

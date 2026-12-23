@@ -58,7 +58,7 @@ class QuoteGuidanceServiceTest {
                 mock(IMissionChecklistExecutionService.class), users, new PaymentProperties(new BigDecimal("0.30")),
                 expirationSettings, readiness, pricingEngine, mock(PricingPolicyRepository.class),
                 mock(ChecklistPricingAuditRepository.class), mock(org.springframework.context.ApplicationEventPublisher.class),
-                java.time.Clock.systemUTC(), mock(com.ondemandmonitoring.contract.service.QuoteContractPolicy.class));
+                java.time.Clock.systemUTC());
         order = new Order(); order.setId("o1"); var customer = new User(); customer.setId("customer"); order.setCustomer(customer); order.setChecklistRevision(2); order.setOrderStatus(OrderStatus.APPROVED);
         order.getFlightAreaReview().setLegalReviewStatus(LegalReviewStatus.NOT_REQUIRED);
         item = new OrderChecklistItem(); item.setId("i1"); item.setOrder(order); item.setChecklistRevision(2);

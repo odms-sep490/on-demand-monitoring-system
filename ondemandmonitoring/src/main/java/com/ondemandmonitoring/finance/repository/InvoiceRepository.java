@@ -50,7 +50,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, String> {
             select count(i) from Invoice i
             where i.order.orderStatus = 'APPROVED'
               and i.paidAmount < i.depositAmount
-              and (i.contractRequired = false or i.contractConfirmedAt is not null)
               and (i.depositExpiresAt is null or i.depositExpiresAt > :now)
               and i.status in :openStatuses
               and (i.depositStatus = 'WAITING_DEPOSIT'
@@ -79,21 +78,16 @@ public interface InvoiceRepository extends JpaRepository<Invoice, String> {
     List<Invoice> findDepositPaymentIssues(Pageable pageable);
 
     @EntityGraph(attributePaths = "order")
-    @Query("select i from Invoice i where i.order.orderStatus = 'APPROVED' and i.status not in ('CANCELLED','REFUNDED','OVERDUE') and i.contractRequired = true and i.contractConfirmedAt is null and exists (select c.id from OrderContract c where c.invoice = i and c.status = 'PENDING_VERIFICATION') order by i.updatedAt asc")
-    List<Invoice> findContractsAwaitingConfirmation(Pageable pageable);
-
-    @EntityGraph(attributePaths = "order")
-    @Query("select i from Invoice i where i.order.orderStatus = 'APPROVED' and i.status not in ('CANCELLED','REFUNDED','OVERDUE') and i.paidAmount >= i.depositAmount and (i.contractRequired = false or i.contractConfirmedAt is not null) and not exists (select m.id from Mission m where m.order = i.order and m.status <> 'CANCELLED') order by i.updatedAt asc")
+    @Query("select i from Invoice i where i.order.orderStatus = 'APPROVED' and i.status not in ('CANCELLED','REFUNDED','OVERDUE') and i.paidAmount >= i.depositAmount and not exists (select m.id from Mission m where m.order = i.order and m.status <> 'CANCELLED') order by i.updatedAt asc")
     List<Invoice> findOrdersReadyToPlan(Pageable pageable);
 
     @EntityGraph(attributePaths = "order")
-    @Query("select i from Invoice i where i.order.customer.id = :customerId and i.order.orderStatus = 'APPROVED' and i.status in ('ISSUED','PARTIALLY_PAID') and i.paidAmount < i.depositAmount and (i.contractRequired = false or i.contractConfirmedAt is not null) and (i.depositExpiresAt is null or i.depositExpiresAt > :now) order by i.issuedAt desc")
+    @Query("select i from Invoice i where i.order.customer.id = :customerId and i.order.orderStatus = 'APPROVED' and i.status in ('ISSUED','PARTIALLY_PAID') and i.paidAmount < i.depositAmount and (i.depositExpiresAt is null or i.depositExpiresAt > :now) order by i.issuedAt desc")
     List<Invoice> findCustomerDepositsRequired(@Param("customerId") String customerId, @Param("now") Instant now, Pageable pageable);
     @Query("""
             select count(distinct i.order.id) from Invoice i
             where i.order.orderStatus = 'APPROVED' and i.status in ('ISSUED','PARTIALLY_PAID','PAID')
               and i.paidAmount >= i.depositAmount
-              and (i.contractRequired = false or i.contractConfirmedAt is not null)
             """)
     long countOrdersWithDepositPaid();
 }

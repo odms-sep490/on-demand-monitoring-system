@@ -23,6 +23,8 @@ class MonitoringChecklistAuthorizationTest {
     MissionResultRepository results = mock(MissionResultRepository.class);
     final com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence = mock(com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository.class);
     IMissionAuthorizationService policy = new MissionAuthorizationServiceImpl(assignments, missions, resolver, results, com.ondemandmonitoring.mission.service.ScopeTestFixture.validScope(), publishedEvidence);
+    final com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy handoff =
+            mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
     Mission mission;
     User actor;
 
@@ -38,6 +40,7 @@ class MonitoringChecklistAuthorizationTest {
     }
 
     @Test void evidenceResultLocksAndFinalReportingCrewArePreserved() {
+        when(handoff.hasOpenAdjustment("m")).thenReturn(true);
         mission.setStatus(MissionStatus.COMPLETED); var inspector = crew(actor, MissionStaffRole.OPERATOR);
         inspector.setReleasedAt(Instant.now()); inspector.setReleaseReason("MISSION_COMPLETE");
         when(assignments.findByMissionId("m")).thenReturn(List.of(inspector)); assertTrue(policy.canAttachChecklistEvidence("m"));
@@ -49,11 +52,13 @@ class MonitoringChecklistAuthorizationTest {
     }
 
     @BeforeEach void prepare() {
-        var handoff = mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
+
         when(handoff.editable(anyString())).thenReturn(true);
         when(handoff.reviewable(anyString())).thenReturn(true);
         when(handoff.submitted(anyString())).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(policy, "evidenceHandoff", handoff);
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "deviceAssignments",
+                mock(com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository.class));
 
         mission = new Mission(); mission.setId("m"); mission.setStatus(MissionStatus.IN_PROGRESS);
         var order = new com.ondemandmonitoring.order.domain.Order(); order.setId("o");
@@ -127,7 +132,21 @@ class MonitoringChecklistAuthorizationTest {
         assertEquals(status == MissionStatus.IN_PROGRESS, policy.canExecuteMonitoringChecklist("m"));
     }
 
+    @Test void postflightRequiresOpenAdjustmentForCrewEdits() {
+        mission.setStatus(MissionStatus.IN_PROGRESS);
+        mission.setActualEndAt(Instant.now());
+        when(assignments.findByMissionId("m")).thenReturn(List.of(crew(actor, MissionStaffRole.OPERATOR)));
+        assertFalse(policy.canExecuteMonitoringChecklist("m"));
+        assertFalse(policy.canUploadMissionMedia("m"));
+        assertFalse(policy.canAttachChecklistEvidence("m"));
+        when(handoff.hasOpenAdjustment("m")).thenReturn(true);
+        assertTrue(policy.canExecuteMonitoringChecklist("m"));
+        assertTrue(policy.canUploadMissionMedia("m"));
+        assertTrue(policy.canAttachChecklistEvidence("m"));
+    }
+
     @Test void successfulFinalCrewCanFinishAfterOperationalRelease() {
+        when(handoff.hasOpenAdjustment("m")).thenReturn(true);
         mission.setStatus(MissionStatus.COMPLETED);
         var operator = crew(actor, MissionStaffRole.OPERATOR);
         when(assignments.findByMissionId("m")).thenReturn(List.of(operator));
@@ -139,6 +158,7 @@ class MonitoringChecklistAuthorizationTest {
     }
 
     @Test void postflightUsesOperatorPrimaryAndInspectorSubmitsAfterCompletion() {
+        when(handoff.hasOpenAdjustment("m")).thenReturn(true);
         mission.setStatus(MissionStatus.IN_PROGRESS); mission.setActualEndAt(Instant.now());
         var pilot = crew(actor, MissionStaffRole.PILOT);
         var operator = crew(user("operator"), MissionStaffRole.OPERATOR);
@@ -219,6 +239,7 @@ class MonitoringChecklistAuthorizationTest {
     @ParameterizedTest
     @EnumSource(value = MissionResultApprovalStatus.class, names = {"APPROVED", "PENDING_MANAGER_APPROVAL"})
     void frozenResultsBlockReporterAndPilotUploadsEvenAfterSuccessfulCompletion(MissionResultApprovalStatus status) {
+        when(handoff.hasOpenAdjustment("m")).thenReturn(true);
         mission.setStatus(MissionStatus.COMPLETED); mission.setCompletedAt(Instant.now());
         var operator = crew(actor, MissionStaffRole.OPERATOR);
         operator.setIsCurrent(false); operator.setReleasedAt(Instant.now()); operator.setReleaseReason("MISSION_COMPLETE");

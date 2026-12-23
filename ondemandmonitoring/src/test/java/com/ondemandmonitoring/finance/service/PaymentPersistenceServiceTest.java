@@ -54,17 +54,8 @@ class PaymentPersistenceServiceTest {
         when(payments.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
     }
 
-    @Test void missingSignedContractBlocksDeposit() {
-        invoice.setContractRequired(true);
-        assertThatThrownBy(() -> service.prepareDeposit("i1")).isInstanceOf(ApiException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_NOT_CONFIRMED);
-        verify(payments, never()).saveAndFlush(any());
-    }
-
     @Test void cancelledOrderCannotStartANewDepositEvenWithAStaleConfirmedInvoice() {
         invoice.getOrder().setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.CANCELLED);
-        invoice.setContractRequired(true);
-        invoice.setContractConfirmedAt(java.time.Instant.now());
         assertThatThrownBy(() -> service.prepareDeposit("i1")).isInstanceOf(ApiException.class)
                 .extracting("errorCode").isEqualTo(ErrorCode.INVOICE_NOT_PAYABLE);
         verify(payments, never()).saveAndFlush(any());
@@ -148,18 +139,11 @@ class PaymentPersistenceServiceTest {
         verify(payments, never()).saveAndFlush(any());
     }
 
-    @Test void newDepositCannotBypassContractConfirmation() {
-        invoice.setContractRequired(true);
-        invoice.setContractSubmittedAt(java.time.Instant.parse("2026-11-16T00:00:00Z"));
+    @Test void depositStartsWithoutDocumentApproval() {
         when(eligibility.isDepositSatisfied(invoice)).thenReturn(false);
-        assertThatThrownBy(() -> service.prepareDeposit("i1")).isInstanceOf(ApiException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.CONTRACT_NOT_CONFIRMED);
-        verify(payments, never()).saveAndFlush(any());
-        invoice.setContractConfirmedAt(java.time.Instant.now());
         assertThat(service.prepareDeposit("i1").amount()).isEqualByComparingTo("300");
     }
     @Test void aCancelledOrderCannotCreateAnotherDepositLink() {
-        invoice.setContractSubmittedAt(java.time.Instant.now());
         invoice.getOrder().setOrderStatus(com.ondemandmonitoring.order.enums.OrderStatus.CANCELLED);
         assertThatThrownBy(()->service.prepareDeposit("i1")).isInstanceOf(ApiException.class)
             .extracting("errorCode").isEqualTo(ErrorCode.INVOICE_NOT_PAYABLE);

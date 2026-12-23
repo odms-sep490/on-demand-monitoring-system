@@ -64,7 +64,7 @@ class RefundServiceRequestTest {
     @Mock private IMediaObjectStorage storage;
     @Mock private ApplicationEventPublisher events;
 
-    @Mock private com.ondemandmonitoring.contract.repository.ContractCancellationRepository contractCancellations;
+    @Mock private LegacyRefundEligibility legacyRefunds;
     private RefundService service;
     private Order order;
     private Invoice invoice;
@@ -75,7 +75,7 @@ class RefundServiceRequestTest {
     @BeforeEach
     void setUp() {
         service = new RefundService(refunds, attempts, receipts, orders, invoices, payments, missionMilestones,
-                missions, currentUser, storage, events, contractCancellations);
+                missions, currentUser, storage, events, legacyRefunds);
 
         User customer = new User();
         customer.setId("customer-1");
@@ -303,8 +303,8 @@ class RefundServiceRequestTest {
 
     @Test
     void customerResponsibilityCannotUseTheSystemRefundBranch() {
-        var cancellation = systemCancellation();
-        cancellation.setResponsibility(com.ondemandmonitoring.contract.enums.CancellationResponsibility.CUSTOMER);
+        systemCancellation();
+        when(legacyRefunds.hasApprovedSystemRefund("order-1")).thenReturn(false);
         assertThrows(ApiException.class, () -> service.requestDepositRefund("order-1", new RequestDepositRefundRequest("Wrong responsibility")));
         verify(refunds, never()).saveAndFlush(any());
     }
@@ -321,17 +321,10 @@ class RefundServiceRequestTest {
         assertEquals(new BigDecimal("120"), refund.getRefundableAmount());
     }
 
-    private com.ondemandmonitoring.contract.domain.ContractCancellation systemCancellation() {
+    private void systemCancellation() {
         order.setOrderStatus(OrderStatus.CANCELLED);
         order.setCancellationReason(com.ondemandmonitoring.order.enums.OrderCancellationReason.CONTRACT_SYSTEM_RESPONSIBILITY);
-        var contract = new com.ondemandmonitoring.contract.domain.OrderContract();
-        contract.setStatus(com.ondemandmonitoring.contract.enums.ContractStatus.CANCELLED);
-        var cancellation = new com.ondemandmonitoring.contract.domain.ContractCancellation();
-        cancellation.setContract(contract);
-        cancellation.setResponsibility(com.ondemandmonitoring.contract.enums.CancellationResponsibility.SYSTEM);
-        cancellation.setStatus(com.ondemandmonitoring.contract.enums.ContractCancellationStatus.REFUND_REQUESTED);
-        when(contractCancellations.findByOrderId("order-1")).thenReturn(java.util.Optional.of(cancellation));
-        return cancellation;
+        when(legacyRefunds.hasApprovedSystemRefund("order-1")).thenReturn(true);
     }
 
     private Payment successfulDeposit(String id, String amount, String reference) {

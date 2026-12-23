@@ -2,6 +2,16 @@
 
 Trong màn hình nghiệm thu, bấm **Lấy gợi ý ảnh từ AI** để kiểm tra ảnh đủ điều kiện của checklist đang chọn. Kết quả hiện hành được tái sử dụng, job đang chạy được dùng chung. Kết quả tự cập nhật qua realtime; không tự chọn ảnh, duyệt checklist hoặc công bố cho khách hàng. Không khôi phục UI kiểm tra chất lượng cũ.
 
+## WSL (Ubuntu)
+
+Từ thư mục gốc của dự án, đặt `IMAGE_QUALITY_INTERNAL_TOKEN` trong tệp `.env` trước khi chạy. Chỉ cần tạo môi trường và cài thư viện lần đầu.
+
+```bash
+python3 -m venv .ai-runtime/image-quality/venv
+.ai-runtime/image-quality/venv/bin/python -m pip install -r Python/image-quality/requirements-quality.txt
+bash scripts/wsl-image-quality.sh "$PWD"
+```
+
 ## Chạy worker
 
 Cần Python 3.10+ và cài `pip install -r requirements-quality.txt` trong môi trường riêng.

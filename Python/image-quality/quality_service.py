@@ -1,4 +1,4 @@
-"""Optional metrics-only deployment, without Torch/Open-CD/Paddle dependencies."""
+"""OpenCV image quality service."""
 from fastapi import FastAPI
 from quality_api import router
 

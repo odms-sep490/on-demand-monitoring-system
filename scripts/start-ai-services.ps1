@@ -18,7 +18,6 @@ function Test-PortListening {
 $services = @(
     @{ Name = 'start-description-ai.ps1'; Port = 8002; HealthUrl = 'http://127.0.0.1:8002/conversation/health' }
     @{ Name = 'start-mimi-stt.ps1'; Port = 8766; HealthUrl = 'http://127.0.0.1:8766/health' }
-    @{ Name = 'start-change-ai.ps1'; Port = 8001; HealthUrl = 'http://127.0.0.1:8001/ready' }
     @{ Name = 'start-image-quality.ps1'; Port = 8000; HealthUrl = 'http://127.0.0.1:8000/quality/ready' }
 )
 
@@ -41,7 +40,6 @@ try {
     Write-Host 'Monitoring AI services:'
     Write-Host '  Conversation, voice & report: http://127.0.0.1:8002/conversation/health'
     Write-Host '  MiMi streaming speech recognition: http://127.0.0.1:8766/health'
-    Write-Host '  Open-CD image comparison: http://127.0.0.1:8001/ready'
     Write-Host '  Checklist delivery image quality: http://127.0.0.1:8000/quality/ready'
     Write-Host '  Ollama local runtime: http://127.0.0.1:11434/api/tags'
     Write-Host '  Checklist image assessment: served by the Java backend (see model setup above)'

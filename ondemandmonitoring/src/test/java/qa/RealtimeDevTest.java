@@ -54,6 +54,9 @@ class RealtimeDevTest {
     @org.springframework.boot.persistence.autoconfigure.EntityScan("com.ondemandmonitoring")
     @org.springframework.data.jpa.repository.config.EnableJpaRepositories(basePackageClasses={PaymentRepository.class, com.ondemandmonitoring.user.repository.UserRepository.class})
     static class Server {
+        @Bean com.ondemandmonitoring.user.avatar.AvatarStorageService avatars() {
+            return mock(com.ondemandmonitoring.user.avatar.AvatarStorageService.class);
+        }
         @Bean com.ondemandmonitoring.user.mapper.UserProfileMapper mapper() {
             return org.mapstruct.factory.Mappers.getMapper(com.ondemandmonitoring.user.mapper.UserProfileMapper.class);
         }

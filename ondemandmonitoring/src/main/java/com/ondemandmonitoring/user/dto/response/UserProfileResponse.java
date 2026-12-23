@@ -25,6 +25,7 @@ public class UserProfileResponse {
     RoleCode role;
     List<IdentityProvider> linkedProviders;
     String avatarUrl;
+    java.time.OffsetDateTime avatarUpdatedAt;
     CustomerProfileResponse customerProfile;
     String phoneNumber;
     Boolean emailVerified;

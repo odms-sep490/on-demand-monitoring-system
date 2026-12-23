@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh ODMS demo images
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+User=duc
+WorkingDirectory=/home/duc/odms/release-1215
+ExecStart=/usr/bin/python3 /home/duc/odms/release-1215/update.py
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true

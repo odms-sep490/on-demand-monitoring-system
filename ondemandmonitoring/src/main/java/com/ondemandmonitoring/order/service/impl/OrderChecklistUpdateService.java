@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.order.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.checklist.repository.ChecklistDefinitionRepository;
 import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
@@ -60,6 +61,15 @@ import org.springframework.transaction.annotation.Transactional;
 @org.springframework.stereotype.Service
 @RequiredArgsConstructor
 public class OrderChecklistUpdateService implements IOrderChecklistUpdateService {
+
+    @lombok.experimental.NonFinal
+    private java.util.function.Consumer<OrderChange> orderChanges = ignored -> {};
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void registerOrderEvents(org.springframework.context.ApplicationEventPublisher publisher) {
+        orderChanges = publisher::publishEvent;
+    }
+
     private static final List<QuoteStatus> UNACCEPTED_ACTIVE_QUOTE_STATUSES = List.of(
             QuoteStatus.DRAFT, QuoteStatus.PENDING_REVIEW, QuoteStatus.APPROVED);
 
@@ -186,7 +196,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         order.setChecklistSnapshotAt(Instant.now());
         snapshotService.applySystemPrices(order, saved);
 
-        if (order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope())) {
+        boolean responding = order.getOrderStatus() == OrderStatus.NEEDS_INFO && "CHECKLIST".equals(order.getRequestedUpdateScope());
+        if (responding) {
             order.setInformationSubmittedAt(Instant.now());
             order.setOrderStatus(OrderStatus.UNDER_REVIEW);
             order.setRejectReason(null);
@@ -219,6 +230,8 @@ public class OrderChecklistUpdateService implements IOrderChecklistUpdateService
         }
 
         orderRepository.saveAndFlush(order);
+        orderChanges.accept(new OrderChange(orderId, responding
+                ? OrderChange.Kind.INFORMATION_SUBMITTED : OrderChange.Kind.ORDER_UPDATED));
         return orderService.getOrderById(orderId);
     }
 

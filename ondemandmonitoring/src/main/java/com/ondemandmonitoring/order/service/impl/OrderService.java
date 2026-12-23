@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.order.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot;
 import com.ondemandmonitoring.finance.enums.QuoteStatus;
@@ -58,6 +59,15 @@ import org.springframework.security.access.prepost.PreAuthorize;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class OrderService implements IOrderService {
+
+    @lombok.experimental.NonFinal
+    private java.util.function.Consumer<OrderChange> orderChanges = ignored -> {};
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void registerOrderEvents(org.springframework.context.ApplicationEventPublisher publisher) {
+        orderChanges = publisher::publishEvent;
+    }
+
 
 
     private static final DateTimeFormatter ORDER_CODE_DATE_FORMATTER = DateTimeFormatter.BASIC_ISO_DATE;
@@ -118,6 +128,7 @@ public class OrderService implements IOrderService {
         if (order.getOrderStatus() != OrderStatus.PENDING) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only PENDING orders can enter review");
         }
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setOrderStatus(OrderStatus.UNDER_REVIEW);
         return toResponse(orderRepository.save(order));
     }
@@ -164,6 +175,7 @@ public class OrderService implements IOrderService {
             missionService.cancelUnstartedMissionsForOrder(orderId, cancellationNote);
         }
         order.setOrderStatus(OrderStatus.CANCELLED);
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setCancellationReason(manager
                 ? com.ondemandmonitoring.order.enums.OrderCancellationReason.MANAGER_REQUEST
                 : com.ondemandmonitoring.order.enums.OrderCancellationReason.CUSTOMER_REQUEST);
@@ -197,6 +209,7 @@ public class OrderService implements IOrderService {
         }
 
         order.setOrderStatus(OrderStatus.APPROVED);
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setReviewBy(authenticatedUserResolver.getCurrentUser());
         order.setReviewAt(Instant.now());
         orderRepository.save(order);
@@ -284,6 +297,7 @@ public class OrderService implements IOrderService {
         order.getFlightAreaReview().setFlightAreaReviewNote(request.reason().trim());
         order.getFlightAreaReview().setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
         order.getFlightAreaReview().setFlightAreaReviewedAt(Instant.now());
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setOrderStatus(OrderStatus.CANCELLED);
         order.setCancellationReason(com.ondemandmonitoring.order.enums.OrderCancellationReason.PERMIT_REJECTED);
         order.setCancelledAt(Instant.now());
@@ -300,6 +314,7 @@ public class OrderService implements IOrderService {
         var items = checklistSnapshots.capture(savedOrder, request.getChecklistItems());
         reviewRecords.initialize(savedOrder);
         orderRepository.flush();
+        orderChanges.accept(new OrderChange(savedOrder.getId(), OrderChange.Kind.ORDER_SUBMITTED));
         OrderCreateResponse response = orderMapper.toResponse(savedOrder);
         enrichCustomerProfile(response, savedOrder);
         response.setChecklistItems(items);
@@ -570,6 +585,7 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only UNDER_REVIEW orders can be rejected");
         }
 
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setOrderStatus(OrderStatus.REJECTED);
         order.setRejectReason(reason);
         order.setReviewAt(java.time.Instant.now());
@@ -587,6 +603,7 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only UNDER_REVIEW orders can request more information");
         }
 
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.INFORMATION_REQUESTED));
         order.setOrderStatus(OrderStatus.NEEDS_INFO);
         order.setRejectReason(reason);
         order.setRequestedUpdateScope(
@@ -643,6 +660,7 @@ public class OrderService implements IOrderService {
         order.setRequestedUpdateScope(null);
         order.setReviewAt(null);
         order.setInformationSubmittedAt(Instant.now());
+        orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.INFORMATION_SUBMITTED));
         reviewRecords.reopenFailed(order, request.information());
         return toResponse(orderRepository.save(order));
     }
@@ -834,6 +852,8 @@ public class OrderService implements IOrderService {
         }
         Order saved = orderRepository.save(order);
         if (pricingInputsChanged) checklistSnapshots.recalculate(saved);
+        orderChanges.accept(new OrderChange(orderId, submittingRequestedInformation
+                ? OrderChange.Kind.INFORMATION_SUBMITTED : OrderChange.Kind.ORDER_UPDATED));
         return toResponse(saved);
     }
 

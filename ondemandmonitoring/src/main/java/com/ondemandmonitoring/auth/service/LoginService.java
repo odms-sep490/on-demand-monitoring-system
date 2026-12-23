@@ -27,6 +27,7 @@ import software.amazon.awssdk.services.cognitoidentityprovider.model.UserNotFoun
 import java.util.Locale;
 
 @Service
+@lombok.extern.slf4j.Slf4j
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class LoginService {
@@ -35,6 +36,7 @@ public class LoginService {
     IdentityProviderPort identityProvider;
     RefreshTokenCookieService refreshTokenCookieService;
     AuthenticatedUserMapper authenticatedUserMapper;
+    RefreshedSessionVerifier refreshedSession;
 
     @Transactional
     public AuthResponse login(LoginRequest request, HttpServletResponse response) {
@@ -104,6 +106,7 @@ public class LoginService {
         ensureActive(resolveRefreshUser(cookie.username()));
         try {
             AuthenticationTokens tokens = identityProvider.refresh(cookie.token(), cookie.username());
+            refreshedSession.verify(tokens.accessToken());
             return AuthResponse.builder()
                     .accessToken(tokens.accessToken())
                     .expiresIn(tokens.expiresIn())
@@ -121,13 +124,7 @@ public class LoginService {
                 // Logout remains idempotent when the refresh token is already invalid.
             }
         });
-        if (accessToken != null && !accessToken.isBlank()) {
-            try {
-                identityProvider.globalSignOut(accessToken);
-            } catch (CognitoIdentityProviderException ignored) {
-                // Logout remains idempotent when the access token is already expired.
-            }
-        }
+        log.info("LOGOUT_CURRENT_SESSION");
         refreshTokenCookieService.clear(response);
     }
 

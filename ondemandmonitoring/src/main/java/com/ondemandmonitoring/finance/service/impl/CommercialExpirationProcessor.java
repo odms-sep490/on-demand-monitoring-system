@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.finance.config.PaymentProperties;
 import com.ondemandmonitoring.finance.domain.Invoice;
 import com.ondemandmonitoring.finance.domain.Payment;
@@ -37,6 +38,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class CommercialExpirationProcessor {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher paymentEvents = ignored -> {};
+
+
     private static final String SYSTEM_ACTOR = "SYSTEM_COMMERCIAL_EXPIRATION";
     private final OrderRepository orders;
     private final QuoteRepository quotes;
@@ -100,6 +105,7 @@ public class CommercialExpirationProcessor {
                     p.setFailureReason("Commercial deposit deadline expired without authoritative confirmation");
                 });
         invoice.setStatus(InvoiceStatus.CANCELLED);
+        paymentEvents.publishEvent(OrderChange.payment(order.getId(), invoiceId));
         cancel(order, affected, OrderCancellationReason.DEPOSIT_PAYMENT_EXPIRED, now);
         return true;
     }
@@ -137,6 +143,7 @@ public class CommercialExpirationProcessor {
                         && payment.getStatus() == PaymentStatus.SUCCESS)) return false;
 
         milestone.setStatus(MissionPaymentMilestoneStatus.EXPIRED);
+        paymentEvents.publishEvent(OrderChange.payment(orderId, invoiceId));
         return true;
     }
 

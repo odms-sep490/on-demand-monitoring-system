@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.config.PaymentProperties;
@@ -589,6 +590,7 @@ public class QuoteService implements IQuoteService {
         invoice.setIssuedAt(now);
         invoice.setDepositExpiresAt(now.plus(expirationSettings.current().depositPaymentTimeout()));
         Invoice saved = invoices.saveAndFlush(invoice);
+        eventPublisher.publishEvent(new OrderChange(orderId, OrderChange.Kind.QUOTE_ACCEPTED));
         return invoiceResponse(saved);
     }
 

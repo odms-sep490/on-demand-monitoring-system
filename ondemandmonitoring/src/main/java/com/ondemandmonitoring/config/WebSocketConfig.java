@@ -15,6 +15,15 @@ public class WebSocketConfig
         implements WebSocketMessageBrokerConfigurer {
 
     private final WebSocketAuthInterceptor webSocketAuthInterceptor;
+    private final AccountSockets sockets;
+    @org.springframework.beans.factory.annotation.Value("${app.ws.allowed-origins:http://localhost:5173,http://localhost:3000}")
+    private String origins;
+
+    @Override
+    public void configureWebSocketTransport(
+            org.springframework.web.socket.config.annotation.WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory(sockets::track);
+    }
 
     @Override
     public void configureMessageBroker(
@@ -37,10 +46,7 @@ public class WebSocketConfig
     ) {
 
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns(
-                        "http://localhost:5173",
-                        "http://localhost:3000"
-                );
+                .setAllowedOriginPatterns(origins.split(","));
     }
 
     @Override

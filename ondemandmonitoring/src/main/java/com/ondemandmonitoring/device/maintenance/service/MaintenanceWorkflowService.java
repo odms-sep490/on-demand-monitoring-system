@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.device.maintenance.service;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.audit.enums.AuditAction;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.device.domain.Device;
@@ -1344,7 +1346,7 @@ public class MaintenanceWorkflowService {
             case "image/webp" -> ".webp";
             default -> ".jpg";
         };
-        String storageKey = "maintenance-evidence/" + ticketId + "/" + UUID.randomUUID() + extension;
+        String storageKey = StorageLayout.of(mediaObjectStorage).maintenance() + ticketId + "/" + UUID.randomUUID() + extension;
         String bucket = null;
         if (mediaObjectStorage != null) {
             bucket = mediaObjectStorage.bucket();

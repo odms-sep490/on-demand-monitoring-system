@@ -19,7 +19,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.test.util.ReflectionTestUtils;
+import com.ondemandmonitoring.media.service.StorageLayout;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Dedicated random PostgreSQL schemas; storage operations are mocked, never live AWS. */
@@ -89,7 +89,6 @@ class MediaProbeOutboxPostgresTest {
     void probe() {
         storage = mock(IMediaObjectStorage.class);
         when(storage.bucket()).thenReturn("bucket");
-        when(storage.prefix()).thenReturn("drone-media");
         when(storage.open(any(), any())).thenAnswer(i -> new IMediaObjectStorage.StoredObjectStream(
                 new ByteArrayInputStream(new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff, (byte) 0xd9}),
                 4L, "image/jpeg"));
@@ -105,7 +104,6 @@ class MediaProbeOutboxPostgresTest {
                 MissionResponse.builder().id("mission-1").deviceId("device-1").build());
         service = new MediaProbeServiceImpl(runs, mock(IPersistedPreDeviceCheckService.class),
                 missions, storage, outbox, manager);
-        ReflectionTestUtils.setField(service, "probePrefix", "diagnostics/media-probes");
         guard = new ProbeObjectCleanupGuard();
     }
 
@@ -185,16 +183,15 @@ class MediaProbeOutboxPostgresTest {
     }
 
     @Test
-    void capturedTaskSurvivesStorageAndProbePrefixChangesAfterCrash() {
+    void capturedTaskSurvivesMediaPrefixChangeAfterCrash() {
         probe();
-        String oldKey = "drone-media/diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
+        String oldKey = "diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
         String old = outbox.reserveUpload("bucket", oldKey, "MEDIA_PROBE", "run-1");
-        when(storage.prefix()).thenReturn("new-storage");
-        ReflectionTestUtils.setField(service, "probePrefix", "new-custom-probes");
+        when(storage.layout()).thenReturn(new StorageLayout("", "custom-media", "orders"));
         service.verifyAutomatic("run-1");
         var uploaded = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(storage).put(uploaded.capture(), any(), anyLong(), any(), any());
-        assertTrue(uploaded.getValue().startsWith("new-storage/new-custom-probes/run-1/"));
+        assertTrue(uploaded.getValue().startsWith("diagnostics/media-probes/run-1/"));
         due();
         assertEquals(1, restartedWorker().poll());
         assertEquals("COMPLETED", outbox.status(old));
@@ -204,7 +201,7 @@ class MediaProbeOutboxPostgresTest {
     @Test
     void crashAfterReservationIsRecoverableAndCannotDeleteANewExecutionKey() {
         probe();
-        String oldKey = "drone-media/diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
+        String oldKey = "diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
         String old = outbox.reserveUpload("bucket", oldKey, "MEDIA_PROBE", "run-1");
         service.verifyAutomatic("run-1");
         due();

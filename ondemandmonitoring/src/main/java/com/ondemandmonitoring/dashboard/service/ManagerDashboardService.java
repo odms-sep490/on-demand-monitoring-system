@@ -193,13 +193,6 @@ public class ManagerDashboardService {
                 .forEach(order -> result.add(quoteReadyOrderAction(order)));
         quotes.findCurrentDashboardQuotes(QuoteStatus.DRAFT, Instant.now(clock), PageRequest.of(0, PREVIEW_LIMIT))
                 .forEach(quote -> result.add(quoteAction(quote)));
-        invoices.findContractsAwaitingConfirmation(PageRequest.of(0, PREVIEW_LIMIT)).forEach(invoice -> {
-            Order order = invoice.getOrder();
-            result.add(new ManagerDashboardResponse.ActionItem("contract-" + invoice.getId(), "CONTRACT_REVIEW", "MEDIUM",
-                    order.getId(), order.getOrderCode(), null, null, "Hợp đồng chờ xác nhận",
-                    "Khách hàng đã gửi hợp đồng. Kiểm tra và xác nhận trước khi lập kế hoạch.", "PENDING", null,
-                    invoice.getContractSubmittedAt(), "VIEW_ORDER"));
-        });
         invoices.findOrdersReadyToPlan(PageRequest.of(0, PREVIEW_LIMIT)).forEach(invoice -> {
             Order order = invoice.getOrder();
             result.add(new ManagerDashboardResponse.ActionItem("plan-" + order.getId(), "ORDER_PLANNING", "MEDIUM",

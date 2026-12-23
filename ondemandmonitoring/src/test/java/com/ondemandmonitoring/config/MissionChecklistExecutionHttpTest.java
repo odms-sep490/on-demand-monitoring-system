@@ -106,10 +106,12 @@ class MissionChecklistExecutionHttpTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.lastModifiedBy").value("actor"));
     }
 
-    @Test void postflightAllowsOperatorMutationButLocksSubmittedResults() throws Exception {
+    @Test void postflightLocksOperatorMutationWithoutAnOpenAdjustment() throws Exception {
         mission.setActualEndAt(Instant.now());
         mvc.perform(patch(URL + "/e").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isOk());
+                .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isForbidden());
+        verify(executions, never()).saveAndFlush(any());
+        mission.setActualEndAt(null);
         var submitted = new MissionResult(); submitted.setApprovalStatus(MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL);
         when(results.findByMissionId("m")).thenReturn(Optional.of(submitted));
         mvc.perform(patch(URL + "/e").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf())

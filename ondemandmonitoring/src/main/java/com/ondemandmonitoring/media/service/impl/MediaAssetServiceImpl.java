@@ -1,4 +1,6 @@
 package com.ondemandmonitoring.media.service.impl;
+
+import com.ondemandmonitoring.media.service.StorageLayout;
 import com.ondemandmonitoring.mission.service.IMissionMediaEvidenceGuard;
 
 import com.ondemandmonitoring.common.exception.ApiException;
@@ -283,8 +285,7 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
     }
 
     private String buildS3Key(String missionId, String deviceId, String mediaType) {
-        String prefix = objectStorage.prefix();
-        String normalizedPrefix = prefix == null ? "" : prefix.strip().replaceAll("^/+|/+$", "");
+        String prefix = StorageLayout.of(objectStorage).mediaBase();
         String timestamp = Instant.now().toString().replaceAll("[^0-9A-Za-z]", "");
         boolean video = MEDIA_TYPE_VIDEO.equals(mediaType);
         String fileName = timestamp + "-" + UUID.randomUUID() + (video ? ".mp4" : ".jpg");
@@ -293,11 +294,7 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
         String folder = video ? "videos" : "images";
         String key = "missions/" + missionPath + "/devices/" + devicePath + "/" + folder + "/" + fileName;
 
-        if (normalizedPrefix.isBlank()) {
-            return key;
-        }
-
-        return normalizedPrefix + "/" + key;
+        return prefix + "/" + key;
     }
 
     private String safeFileName(String originalFileName) {
@@ -385,9 +382,8 @@ public class MediaAssetServiceImpl implements IMediaAssetService {
             if (!Files.isRegularFile(localFile)) {
                 return false;
             }
-            String prefix = objectStorage.prefix();
-            String normalizedPrefix = prefix == null ? "" : prefix.strip().replaceAll("^/+|/+$", "");
-            String key = (normalizedPrefix.isBlank() ? "" : normalizedPrefix + "/")
+            String prefix = StorageLayout.of(objectStorage).mediaBase();
+            String key = prefix + "/"
                     + "missions/" + safePathSegment(image.getMissionId()) + "/migrated/" + image.getId() + "/" + UUID.randomUUID() + ".jpg";
             StoredObject stored;
             String reservation = cleanup.reserveUpload(objectStorage.bucket(), key, image.getId());

@@ -93,6 +93,10 @@ public class MediaObjectVerificationServiceImpl implements IMediaObjectVerificat
                 && asset.getCaptureTimeConfirmationReason() != null
                 && !asset.getCaptureTimeConfirmationReason().isBlank();
         if (actual == null) return confirmed ? null : "Capture metadata missing; confirm capture time and provide a reason";
+        // A missing-metadata declaration cannot authorize overriding a timestamp found on the server.
+        if (MediaUploadServiceImpl.ESTIMATED_TIME_REASON.equals(asset.getCaptureTimeConfirmationReason())
+                || MediaUploadServiceImpl.ENTERED_TIME_REASON.equals(asset.getCaptureTimeConfirmationReason()))
+            confirmed = false;
         var instant = actual.instant();
         if (instant.isBefore(java.time.Instant.parse("2000-01-01T00:00:00Z"))
                 || instant.isAfter(java.time.Instant.now().plusSeconds(300))) return "Capture metadata time is invalid";

@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.service.service.impl;
 
+import com.ondemandmonitoring.media.service.StorageLayout;
+
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.media.service.IMediaObjectStorage;
@@ -37,7 +39,7 @@ public class ServiceImageServiceImpl implements IServiceImageService {
             case "image/webp" -> ".webp";
             default -> ".jpg";
         };
-        String key = "service-illustrations/" + serviceId + "/" + UUID.randomUUID() + extension;
+        String key = StorageLayout.of(storage).illustrations() + serviceId + "/" + UUID.randomUUID() + extension;
         String bucket = storage.bucket();
         String reservation = cleanupOutbox.reserveUpload(bucket, key, ServiceImageCleanupGuard.TYPE, serviceId);
         // Reserve without opening an owner transaction for normal controller calls.

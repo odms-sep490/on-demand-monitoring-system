@@ -46,7 +46,6 @@ class MediaDerivativeServiceTest {
         asset.setS3Bucket("bucket");
         asset.setS3Key("original.jpg");
         when(media.findByIdForUpdate("media")).thenReturn(Optional.of(asset));
-        when(storage.prefix()).thenReturn("media");
     }
 
     @Test void generatesBoundedJpegsAndClosesOriginalStream() throws Exception {
@@ -206,7 +205,7 @@ class MediaDerivativeServiceTest {
         }).when(storage).put(eq("bucket"), anyString(), anyString(), anyLong(), any(), anyString());
         assertThat(service.processBatch()).isZero();
         assertThat(asset.getThumbnailKey()).isEqualTo("new-thumbnail");
-        verify(cleanup).reserveUpload("bucket", "media/derived/media/v1/attempt-1/thumbnail.jpg", "MEDIA_DERIVATIVE", "media");
+        verify(cleanup).reserveUpload("bucket", "drone-media/derived/media/v1/attempt-1/thumbnail.jpg", "MEDIA_DERIVATIVE", "media");
         verify(cleanup, never()).cancelReservation(any());
         verify(storage, never()).deleteQuietly(anyString(), anyString());
         verify(storage, never()).deleteQuietly("bucket", "new-thumbnail");
@@ -222,8 +221,8 @@ class MediaDerivativeServiceTest {
         readableImage();
         assertThat(service.processBatch()).isEqualTo(1);
         var ordered = inOrder(cleanup, storage, media);
-        String thumb = "media/derived/media/v1/attempt-1/thumbnail.jpg";
-        String preview = "media/derived/media/v1/attempt-1/preview.jpg";
+        String thumb = "drone-media/derived/media/v1/attempt-1/thumbnail.jpg";
+        String preview = "drone-media/derived/media/v1/attempt-1/preview.jpg";
         ordered.verify(cleanup).reserveUpload("bucket", thumb, "MEDIA_DERIVATIVE", "media");
         ordered.verify(cleanup).reserveUpload("bucket", preview, "MEDIA_DERIVATIVE", "media");
         ordered.verify(cleanup).protectReservation(thumb);
@@ -270,7 +269,7 @@ class MediaDerivativeServiceTest {
     @Test void secondReservationProtectionFailurePreventsBothPutsAndPublication() throws Exception {
         readableImage();
         doThrow(new IllegalStateException("reservation already claimed")).when(cleanup)
-                .protectReservation("media/derived/media/v1/attempt-1/preview.jpg");
+                .protectReservation("drone-media/derived/media/v1/attempt-1/preview.jpg");
         assertThat(service.processBatch()).isZero();
         verify(cleanup, times(2)).reserveUpload(anyString(), anyString(), anyString(), anyString());
         verify(storage, never()).put(anyString(), anyString(), anyString(), anyLong(), any(), anyString());

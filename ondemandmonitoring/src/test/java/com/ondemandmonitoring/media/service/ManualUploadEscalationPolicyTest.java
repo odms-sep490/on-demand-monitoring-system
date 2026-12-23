@@ -141,7 +141,6 @@ class ManualUploadEscalationPolicyTest {
         when(media.findByIdForUpdate(MEDIA_ID)).thenReturn(Optional.of(captured));
 
         when(storage.bucket()).thenReturn("test-bucket");
-        when(storage.prefix()).thenReturn("");
         when(storage.createPresignedPutUrl(any(), any(), anyLong(), any()))
                 .thenReturn(new IMediaObjectStorage.PresignedUpload("https://s3.example/upload", Map.of(), 900));
 

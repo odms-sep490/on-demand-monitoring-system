@@ -45,8 +45,6 @@ class NotificationFeedServiceTest {
     @Mock
     private com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments;
     @Mock
-    private ContractNotificationService contractNotifications;
-    @Mock
     private FeedbackNotificationService feedbackNotifications;
     @Mock
     private com.ondemandmonitoring.finance.repository.InvoiceRepository invoices;

@@ -2084,7 +2084,11 @@ public class MissionService implements IMissionService {
     @Transactional
     @PreAuthorize("@missionAuthorizationService.canControlFlight(#missionId)")
     public MissionResponse markReturning(String missionId) {
-        Mission mission = getRuntimeMissionOrThrow(missionId);
+        // Serialize the final readiness check with checklist changes and media mutations.
+        Mission mission = missionRepository.findByIdForUpdate(missionId)
+                .orElseThrow(() -> new ApiException(ErrorCode.MISSION_NOT_FOUND));
+        MissionRuntimeGate.requireFinalizedStructure(mission);
+        checklistExecutionService.requireMaterialized(mission);
         if (Set.of(MissionStatus.IN_PROGRESS, MissionStatus.AWAITING_REVIEW,
                 MissionStatus.PENDING_REVIEW, MissionStatus.COMPLETED).contains(mission.getStatus())
                 && postDeviceCheckRepository.findFirstByMissionIdOrderByCreatedAtDesc(mission.getId()).isPresent()) {

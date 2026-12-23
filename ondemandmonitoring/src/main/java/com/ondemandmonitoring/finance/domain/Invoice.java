@@ -47,16 +47,6 @@ public class Invoice extends BaseEntity {
     @Column(name = "issued_at", nullable = false)
     private Instant issuedAt;
 
-    @Column(name="contract_required", nullable=false, columnDefinition="boolean default false")
-    private boolean contractRequired;
-    @Column(name="contract_confirmed_at")
-    private Instant contractConfirmedAt;
-    @Column(name="contract_submitted_at")
-    private Instant contractSubmittedAt;
-    public boolean isContractPaymentReady() { return !contractRequired || contractConfirmedAt != null; }
-    public boolean isContractReady() { return !contractRequired || contractConfirmedAt != null; }
-
-    /** The deposit deadline starts when the manager confirms the contract. */
     @Column(name = "deposit_expires_at")
     private Instant depositExpiresAt;
 

@@ -167,7 +167,10 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         if (executionChanged && !canExecute)
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         if (assessmentChanged && !canAssess) throw new ApiException(ErrorCode.ACCESS_DENIED);
-        if (!validTransition(previous, next, rejected))
+        boolean requiresStart = mission.getStatus() == com.ondemandmonitoring.mission.enums.MissionStatus.IN_PROGRESS
+                && execution.getOrderChecklistItem().getEvidencePolicyVersion() > 0
+                && previous == ChecklistExecutionStatus.PENDING && next.isTerminal();
+        if (requiresStart || !validTransition(previous, next, rejected))
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_TRANSITION_INVALID);
         if (next == ChecklistExecutionStatus.UNABLE_TO_VERIFY && reason == null)
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Unable to verify requires a non-blank reason");

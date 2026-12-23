@@ -1,0 +1,10 @@
+[Unit]
+Description=Check ODMS releases every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+Unit=odms-update.service
+
+[Install]
+WantedBy=timers.target

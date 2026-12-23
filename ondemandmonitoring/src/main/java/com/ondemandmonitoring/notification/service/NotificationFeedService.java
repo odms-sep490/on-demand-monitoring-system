@@ -44,7 +44,6 @@ public class NotificationFeedService {
             MissionStatus.COMPLETED,
             MissionStatus.FAILED);
 
-    private final ContractNotificationService contractNotifications;
     private final FeedbackNotificationService feedbackNotifications;
     private final AuthenticatedUserResolver currentUser;
     private final OrderRepository orders;
@@ -60,7 +59,6 @@ public class NotificationFeedService {
 
     public NotificationFeedService(
             com.ondemandmonitoring.mission.service.impl.ManagerMissionActionService missionActions,
-            ContractNotificationService contractNotifications,
             FeedbackNotificationService feedbackNotifications,
             AuthenticatedUserResolver currentUser,
             OrderRepository orders,
@@ -71,7 +69,6 @@ public class NotificationFeedService {
             com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository deviceAssignments,
             com.ondemandmonitoring.delivery.repository.ResultReviewRoundRepository reviewRounds) {
         this.missionActions = missionActions;
-        this.contractNotifications = contractNotifications;
         this.feedbackNotifications = feedbackNotifications;
         this.currentUser = currentUser;
         this.orders = orders;
@@ -100,11 +97,11 @@ public class NotificationFeedService {
     }
 
     private List<NotificationItemResponse> customerItems(String customerId, int limit) {
-        List<NotificationItemResponse> items = new ArrayList<>(contractNotifications.customerItems(customerId, limit));
+        List<NotificationItemResponse> items = new ArrayList<>();
         items.addAll(feedbackNotifications.customerItems(customerId, limit));
         invoices.findCustomerDepositsRequired(customerId, Instant.now(), PageRequest.of(0, limit)).forEach(invoice -> {
             Order order = invoice.getOrder();
-            Instant at = invoice.getContractSubmittedAt() != null ? invoice.getContractSubmittedAt() : invoice.getIssuedAt();
+            Instant at = invoice.getIssuedAt();
             items.add(new NotificationItemResponse("invoice:" + invoice.getId() + ":deposit_required",
                     NotificationType.ORDER_DEPOSIT_REQUIRED, order.getId(), invoice.getId(),
                     order.getOrderCode() == null ? order.getId() : order.getOrderCode(), at, null,
@@ -131,7 +128,7 @@ public class NotificationFeedService {
     }
 
     private List<NotificationItemResponse> managerItems(String managerId, int limit) {
-        List<NotificationItemResponse> items = new ArrayList<>(contractNotifications.managerItems(limit));
+        List<NotificationItemResponse> items = new ArrayList<>();
         items.addAll(feedbackNotifications.managerItems(limit));
         missionActions.list().forEach(action -> items.add(new NotificationItemResponse(
             action.id() + ":" + action.occurredAt(), NotificationType.MANAGER_MISSION_ACTION_REQUIRED,

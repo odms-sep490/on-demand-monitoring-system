@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 // Opt-in loopback server for a disposable copy. No seeders, shared jobs or real Cognito calls.
 @EnabledIfEnvironmentVariable(named="AS20_RUN",matches="as20_[a-z0-9]+")
-class AccountSettingsDevTest {
+class AccountSettingsDevHarness {
     static final Map<String,Jwt> tokens = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Configuration

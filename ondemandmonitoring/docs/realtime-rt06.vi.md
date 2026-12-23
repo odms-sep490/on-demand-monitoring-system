@@ -13,7 +13,7 @@ Giữ cấu hình [RT-05](realtime-rt05.vi.md). FE cần VITE_REALTIME_WORK_EVEN
 
 ## Kiểm thử
 
-Chạy theo RT-05 trên bản sao cục bộ có hóa đơn và giao dịch SUCCESS của đơn được chọn. Bật APP_REALTIME_PAYMENTS=LIVE. Với Playwright thêm RT06_PAYMENTS=true và đặt RT04_EXPECT_WORK=7. RealtimeDevTest chạy với datasource chỉ đọc. Máy chủ thử dùng JWT giả lập, cổng thanh toán giả lập và không gửi yêu cầu đến VNPAY.
+Chạy theo RT-05 trên bản sao cục bộ có hóa đơn và giao dịch SUCCESS của đơn được chọn. Bật APP_REALTIME_PAYMENTS=LIVE. Với Playwright thêm RT06_PAYMENTS=true và đặt RT04_EXPECT_WORK=7. RealtimeDevHarness chạy với datasource chỉ đọc. Máy chủ thử dùng JWT giả lập, cổng thanh toán giả lập và không gửi yêu cầu đến VNPAY.
 
 - Kiểm tra Customer và Manager khi có thanh toán và hoàn cọc. Lặp cùng tín hiệu trong một transaction chỉ nhận một lần. Rollback và hóa đơn không hợp lệ không tạo frame hoặc lượt đọc đơn.
 - Màn hình kết quả mô phỏng phản hồi POST đang chờ rồi đọc GET thật từ Spring và PostgreSQL. Khi chặn WebSocket, kiểm tra không tự gọi GET và nhấn kiểm tra lại bằng POST giả lập. Các API chi tiết đơn và danh sách trong bài đo số lần tải vẫn được mô phỏng.

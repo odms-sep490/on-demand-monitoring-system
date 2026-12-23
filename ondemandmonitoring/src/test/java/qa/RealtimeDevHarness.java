@@ -28,7 +28,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfEnvironmentVariable(named="RT03_URL",matches=".+")
-class RealtimeDevTest {
+class RealtimeDevHarness {
     private static final Map<String, Jwt> tokens = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Configuration

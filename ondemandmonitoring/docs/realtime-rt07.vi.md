@@ -15,6 +15,6 @@
 
 ## Kiểm thử
 
-Chạy theo [RT-06](realtime-rt06.vi.md) với DB PostgreSQL dùng một lần trên loopback, tên rt03_copy_ kèm số, tài khoản rt07. Chỉ bật RT07_WRITE_COPY=true trong RealtimeDevTest trên bản sao riêng. Thêm APP_REALTIME_PLANNING=LIVE cho BE và RT07_PLANNING=true cho Playwright. Fixture cần Mission READY có lịch, thiết bị, Staff hiện tại chưa được giải phóng (is_current=true, released_at trống) và một Staff khác chưa được phân công. Tạo bản sao mới cho mỗi lượt thử ghi.
+Chạy theo [RT-06](realtime-rt06.vi.md) với DB PostgreSQL dùng một lần trên loopback, tên rt03_copy_ kèm số, tài khoản rt07. Chỉ bật RT07_WRITE_COPY=true trong RealtimeDevHarness trên bản sao riêng. Thêm APP_REALTIME_PLANNING=LIVE cho BE và RT07_PLANNING=true cho Playwright. Fixture cần Mission READY có lịch, thiết bị, Staff hiện tại chưa được giải phóng (is_current=true, released_at trống) và một Staff khác chưa được phân công. Tạo bản sao mới cho mỗi lượt thử ghi.
 
 Máy chủ QA dùng Hibernate để đổi lịch, chuyển nhân sự, cập nhật yêu cầu thay thiết bị và rollback. Sự kiện media được kích hoạt trực tiếp qua MissionWorkspaceEvents. Chrome kết nối STOMP thật. Dùng phản hồi giả lập cho các danh sách để đếm lượt gọi. Giữ nguyên nội dung và quyền truy cập REST, kể cả danh sách lịch sử. Không gọi dịch vụ bay hay thanh toán ngoài.

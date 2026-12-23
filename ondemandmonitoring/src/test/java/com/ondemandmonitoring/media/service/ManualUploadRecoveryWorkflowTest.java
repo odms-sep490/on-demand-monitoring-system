@@ -88,7 +88,6 @@ class ManualUploadRecoveryWorkflowTest {
         when(media.findByIdForUpdate(MEDIA_ID)).thenReturn(Optional.of(captured));
         when(media.save(any(MediaAsset.class))).thenAnswer(c -> c.getArgument(0));
         when(storage.bucket()).thenReturn("test-bucket");
-        when(storage.prefix()).thenReturn("");
         when(attempts.countByMediaIdAndManualAttemptFalseAndStatus(eq(MEDIA_ID), eq(UploadAttemptStatus.FAILED)))
                 .thenAnswer(c -> attemptRows.stream()
                         .filter(a -> !a.isManualAttempt() && a.getStatus() == UploadAttemptStatus.FAILED)

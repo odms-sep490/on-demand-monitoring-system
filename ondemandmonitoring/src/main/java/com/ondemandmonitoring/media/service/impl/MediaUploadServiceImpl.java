@@ -461,8 +461,7 @@ public class MediaUploadServiceImpl implements IMediaUploadService {
             default -> ".jpg";
         };
 
-        String base = StorageLayout.of(storage).mediaBase();
-        String prefix = base.isBlank() ? "" : base + "/";
+        String prefix = StorageLayout.of(storage).mediaBase() + "/";
 
         String key = prefix + "staging/missions/" + captured.getMissionId() + "/devices/"
                 + captured.getDeviceId() + "/" + captured.getId() + "/" + number + extension;

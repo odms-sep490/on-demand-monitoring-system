@@ -100,7 +100,6 @@ public class ReportQaServer {
     static Mission mission(String id){var m=new Mission();m.setId(id);m.setMissionCode("QA-REPORT");m.setScopeLabel("Kiểm tra hồ sơ ảnh Mission QA");m.setActualStartAt(Instant.parse("2026-11-24T00:00:00Z"));var customer=User.builder().build();customer.setId("qa-customer");var order=Order.builder().customer(customer).description("Ghi nhận hiện trạng theo ảnh đã được duyệt.").build();order.setId("qa-order");var service=new com.ondemandmonitoring.service.domain.Service();service.setName("Giám sát công trình");order.setService(service);m.setOrder(order);return m;}
     @Bean IMediaObjectStorage storage()throws IOException {
         Files.createDirectories(ROOT);var storage=mock(IMediaObjectStorage.class);
-        when(storage.prefix()).thenReturn("qa");
         when(storage.open(anyString(),anyString())).thenAnswer(i->{Path p=ROOT.resolve((String)i.getArgument(1)).normalize();if(!p.startsWith(ROOT))throw new IOException("Invalid QA path");return new IMediaObjectStorage.StoredObjectStream(Files.newInputStream(p),Files.size(p),p.toString().endsWith("pdf")?"application/pdf":"image/png");});
         when(storage.put(anyString(),anyString(),anyLong(),any(InputStream.class),anyString())).thenAnswer(i->{String key=i.getArgument(0);Path p=ROOT.resolve(key).normalize();if(!p.startsWith(ROOT))throw new IOException();Files.createDirectories(p.getParent());try(InputStream input=i.getArgument(3)){Files.copy(input,p,StandardCopyOption.REPLACE_EXISTING);}return new IMediaObjectStorage.StoredObject("qa",key,"");});return storage;
     }

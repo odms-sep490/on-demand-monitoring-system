@@ -481,9 +481,7 @@ public class MediaDerivativeServiceImpl implements IMediaPreviewService {
     }
 
     private String derivativeKey(Work work, String name) {
-        String prefix = StorageLayout.of(storage).mediaBase();
-        String base = prefix == null || prefix.isBlank() ? "" : prefix.strip().replaceAll("^/+|/+$", "") + "/";
-        return base + "derived/" + work.id() + "/v1/attempt-" + work.attempt() + "/" + name;
+        return StorageLayout.of(storage).mediaBase() + "/derived/" + work.id() + "/v1/attempt-" + work.attempt() + "/" + name;
     }
 
     private boolean ready(MediaAsset asset) {

@@ -41,20 +41,19 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
 
     @Override
     @Transactional
-    public void processObjectCreated(String bucket, String key, String eventIdentity) {
+    public Outcome processObjectCreated(String bucket, String key, String eventIdentity) {
         String eventKey = sha256((bucket + "\n" + key + "\n" + eventIdentity).getBytes());
 
         if (inbox.existsByEventKey(eventKey)) {
-            return;
+            return Outcome.HANDLED;
         }
 
         if (!storage.bucket().equals(bucket)) {
-            return;
+            return Outcome.IGNORED;
         }
         Optional<String> mediaId = attempts.findMediaIdByStorageKey(key);
         if (mediaId.isEmpty()) {
-            log.info("Ignoring unrelated storage event bucket={} key={}", bucket, key);
-            return;
+            return unmatched(key);
         }
         // Lock aggregate first, then attempt; upload callbacks use the same order.
         missionLock.lock(mediaId.get());
@@ -62,14 +61,13 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
         Optional<MediaUploadAttempt> found = attempts.findByStorageKeyForUpdate(key);
 
         if (found.isEmpty()) {
-            log.info("Ignoring unrelated storage event bucket={} key={}", bucket, key);
-            return;
+            return unmatched(key);
         }
 
         MediaUploadAttempt attempt = found.get();
         // SQS and reconciliation can wait on the same row concurrently.
         if (inbox.existsByEventKey(eventKey)) {
-            return;
+            return Outcome.HANDLED;
         }
 
         if (captured.getMediaStatus() == MediaStatus.REMOVED || captured.getStorageStatus() == MediaStorageStatus.DELETED
@@ -81,7 +79,7 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
             // Unique event identity permits cleaning a later PUT even after an earlier deletion completed.
             cleanup.enqueue(bucket, key, eventKey);
             recordEvent(eventKey, bucket, key);
-            return;
+            return Outcome.HANDLED;
         }
         boolean latest = attempts.findFirstByMediaIdOrderByAttemptNumberDesc(captured.getId())
                 .map(current -> current.getId().equals(attempt.getId())).orElse(false);
@@ -89,13 +87,13 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
         if (!latest || attempt.getStatus() == UploadAttemptStatus.FAILED) {
             cleanup.enqueue(bucket, key, eventKey);
             recordEvent(eventKey, bucket, key);
-            return;
+            return Outcome.HANDLED;
         }
 
         if (attempt.getStatus() == UploadAttemptStatus.SUCCEEDED) {
             cleanup.enqueue(bucket, key, eventKey);
             recordEvent(eventKey, bucket, key);
-            return;
+            return Outcome.HANDLED;
         }
 
         String failure = verification.verify(captured, key);
@@ -119,7 +117,7 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
             media.save(captured);
             audit(captured, attempt, MediaAuditAction.VALIDATION_FAILED, failure);
             recordEvent(eventKey, bucket, key);
-            return;
+            return Outcome.HANDLED;
         }
 
         String finalKey = key.replaceFirst("(^|/)staging/", "$1final/" + UUID.randomUUID() + "/");
@@ -155,6 +153,14 @@ public class MediaValidationServiceImpl implements IMediaValidationService {
 
         cleanup.cancelReservation(reservation);
         cleanup.enqueue(bucket, key, eventKey);
+        return Outcome.HANDLED;
+    }
+
+    private Outcome unmatched(String key) {
+        // A staging event can belong to another DB on a shared queue or race a commit.
+        // Never retry notifications for copies to final storage or other S3 features.
+        return key.startsWith("staging/missions/") || key.contains("/staging/missions/")
+                ? Outcome.UNMATCHED_UPLOAD : Outcome.IGNORED;
     }
 
     private long failedAutomaticAttempts(String mediaId) {

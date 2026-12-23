@@ -9,6 +9,7 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import software.amazon.awssdk.services.sqs.model.DeleteMessageRequest;
+import software.amazon.awssdk.services.sqs.model.Message;
 import software.amazon.awssdk.services.sqs.model.ReceiveMessageRequest;
 
 @Component
@@ -44,11 +45,7 @@ public class SqsMediaEventConsumer implements SmartLifecycle {
 
                 for (var message : response.messages()) {
                     try {
-                        processor.process(message.body());
-
-                        sqs.deleteMessage(DeleteMessageRequest.builder()
-                                .queueUrl(queueUrl).receiptHandle(message.receiptHandle()).build());
-
+                        handle(message);
                     } catch (Exception error) {
                         log.error("Media event failed; SQS will retry messageId={}",
                                 message.messageId(), error);
@@ -66,6 +63,18 @@ public class SqsMediaEventConsumer implements SmartLifecycle {
                 }
             }
         }
+    }
+
+    void handle(Message message) throws Exception {
+        if (!processor.process(message.body())) {
+            // Leave visibility timeout and redrive to SQS. Do not spin on an unknown key.
+            log.warn("Media upload missing in this database; leaving SQS message for retry. "
+                    + "Check queue isolation across databases. messageId={}", message.messageId());
+            return;
+        }
+        sqs.deleteMessage(DeleteMessageRequest.builder()
+                .queueUrl(queueUrl).receiptHandle(message.receiptHandle()).build());
+        log.debug("Acknowledged media SQS messageId={}", message.messageId());
     }
 
     @Override

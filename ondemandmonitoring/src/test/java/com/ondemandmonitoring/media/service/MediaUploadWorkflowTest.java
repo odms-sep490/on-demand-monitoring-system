@@ -90,7 +90,6 @@ class MediaUploadWorkflowTest {
         when(deviceAssignments.findByMissionIdAndDeviceIdAndIsCurrentTrue("mission-id", "device-id"))
                 .thenReturn(Optional.of(assignment));
         when(storage.bucket()).thenReturn("test-bucket");
-        when(storage.prefix()).thenReturn("");
     }
 
     @AfterEach

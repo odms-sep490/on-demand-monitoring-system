@@ -49,7 +49,6 @@ class MediaProbeServiceImplTest {
     void setUp() {
         service = new MediaProbeServiceImpl(runs, preDeviceChecks, missions, storage, cleanup, transactions);
         ReflectionTestUtils.setField(service, "maxBytes", 262144L);
-        ReflectionTestUtils.setField(service, "probePrefix", "diagnostics/media-probes");
     }
 
     @Test
@@ -57,7 +56,6 @@ class MediaProbeServiceImplTest {
         byte[] jpeg = jpeg();
         stubContext();
         when(storage.bucket()).thenReturn("probe-bucket");
-        when(storage.prefix()).thenReturn("drone-media");
         when(storage.open(eq("probe-bucket"), any())).thenReturn(
                 new IMediaObjectStorage.StoredObjectStream(
                         new ByteArrayInputStream(jpeg), (long) jpeg.length, "image/jpeg"));
@@ -70,7 +68,7 @@ class MediaProbeServiceImplTest {
         assertThat(response.isCleanupVerified()).isTrue();
         var key = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(storage).put(key.capture(), eq("image/jpeg"), eq((long) jpeg.length), any(), eq("[MEDIA-PROBE]"));
-        assertThat(key.getValue()).startsWith("drone-media/diagnostics/media-probes/run-1/");
+        assertThat(key.getValue()).startsWith("diagnostics/media-probes/run-1/");
         verify(storage).delete(eq("probe-bucket"), any());
 
         verify(preDeviceChecks).recordSystemResult(

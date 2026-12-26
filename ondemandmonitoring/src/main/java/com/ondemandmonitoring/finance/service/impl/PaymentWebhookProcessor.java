@@ -1,5 +1,6 @@
 package com.ondemandmonitoring.finance.service.impl;
 
+import com.ondemandmonitoring.notification.websocket.OrderChange;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.domain.Invoice;
@@ -28,6 +29,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class PaymentWebhookProcessor implements IPaymentWebhookService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.context.ApplicationEventPublisher paymentEvents = ignored -> {};
+
+
     private final PaymentRepository payments;
     private final InvoiceRepository invoices;
     private final AfterCommitTransactions afterCommit;
@@ -52,6 +57,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
             Payment pending = payments.findByTransactionReferenceForUpdate(webhook.transactionReference())
                     .orElseThrow(() -> new ApiException(ErrorCode.PAYMENT_NOT_FOUND));
             pending.setStatus(PaymentStatus.REQUIRES_REVIEW);
+            notifyPaymentChange(pending, orderId);
             pending.setProviderTransactionId(webhook.providerTransactionId());
             pending.setPaidAt(Instant.now());
             pending.setFailureReason("Provider confirmed payment after a Deposit refund request; manual reconciliation required");
@@ -73,7 +79,10 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
                 Invoice settled = invoices.findByIdForUpdate(payment.getInvoice().getId())
                         .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
                 if (payment.getPaymentType() == PaymentType.DEPOSIT) {
+                    var previous = settled.getDepositStatus();
                     settled.refreshDepositStatus();
+                    if (previous != settled.getDepositStatus())
+                        paymentEvents.publishEvent(OrderChange.payment(orderId, settled.getId()));
                     missionActivation.activateIfEligible(settled.getOrder().getId());
                 }
                 if (isFullyPaid(settled)) transitionAfterSettlement(settled.getOrder().getId());
@@ -83,6 +92,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
         if (payment.getStatus() == PaymentStatus.REQUIRES_REVIEW) return PaymentWebhookResult.ALREADY_CONFIRMED;
         if (webhook.successful() && order.getOrderStatus() == OrderStatus.CANCELLED) {
             payment.setStatus(PaymentStatus.REQUIRES_REVIEW);
+            notifyPaymentChange(payment, orderId);
             payment.setProviderTransactionId(webhook.providerTransactionId());
             payment.setPaidAt(Instant.now());
             payment.setFailureReason("Provider confirmed payment after order cancellation; manual refund/reconciliation required");
@@ -96,6 +106,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
         if (!webhook.successful()) {
             if (payment.getStatus() == PaymentStatus.PENDING || payment.getStatus() == PaymentStatus.PROCESSING) {
                 payment.setStatus(PaymentStatus.FAILED);
+                notifyPaymentChange(payment, orderId);
                 payment.setProviderTransactionId(webhook.providerTransactionId());
                 payment.setFailureReason("VNPAY response=" + webhook.responseCode()
                         + ", transactionStatus=" + webhook.transactionStatus());
@@ -109,6 +120,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
         if (payment.getPaymentType() == PaymentType.MISSION_PAYMENT) {
             if (payment.getMissionPaymentMilestone() == null) {
                 payment.setStatus(PaymentStatus.REQUIRES_REVIEW);
+                notifyPaymentChange(payment, orderId);
                 payment.setProviderTransactionId(webhook.providerTransactionId());
                 payment.setPaidAt(Instant.now());
                 payment.setFailureReason("Mission payment has no linked milestone; manual review required");
@@ -120,6 +132,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
                     milestone.getId(), PaymentStatus.SUCCESS);
             if (anotherSucceeded || milestone.getStatus() == MissionPaymentMilestoneStatus.PAID) {
                 payment.setStatus(PaymentStatus.REQUIRES_REVIEW);
+                notifyPaymentChange(payment, orderId);
                 payment.setProviderTransactionId(webhook.providerTransactionId());
                 payment.setPaidAt(Instant.now());
                 payment.setFailureReason("Provider confirmed a duplicate Mission payment; manual review required");
@@ -129,6 +142,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
                     || milestone.getAmount().compareTo(payment.getAmount()) != 0
                     || !milestone.getInvoice().getId().equals(invoice.getId())) {
                 payment.setStatus(PaymentStatus.REQUIRES_REVIEW);
+                notifyPaymentChange(payment, orderId);
                 payment.setProviderTransactionId(webhook.providerTransactionId());
                 payment.setPaidAt(Instant.now());
                 payment.setFailureReason("Mission payment amount or state does not match its milestone; manual review required");
@@ -137,6 +151,7 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
             milestone.setStatus(MissionPaymentMilestoneStatus.PAID);
         }
         payment.setStatus(PaymentStatus.SUCCESS);
+        notifyPaymentChange(payment, orderId);
         payment.setProviderTransactionId(webhook.providerTransactionId());
         payment.setPaidAt(Instant.now());
         payments.flush();
@@ -153,6 +168,11 @@ public class PaymentWebhookProcessor implements IPaymentWebhookService {
         if (isFullyPaid(invoice))
             transitionAfterSettlement(invoice.getOrder().getId());
         return PaymentWebhookResult.PROCESSED;
+    }
+
+    private void notifyPaymentChange(Payment payment, String orderId) {
+        if (payment.getInvoice() != null)
+            paymentEvents.publishEvent(OrderChange.payment(orderId, payment.getInvoice().getId()));
     }
 
     private void resetMissionPayment(Payment payment) {

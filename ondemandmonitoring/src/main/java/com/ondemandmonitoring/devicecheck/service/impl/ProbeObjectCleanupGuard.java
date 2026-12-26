@@ -36,17 +36,4 @@ public class ProbeObjectCleanupGuard implements ObjectCleanupGuard {
         // it until that transaction finishes; after a crash the database releases the lock.
         return Decision.DELETE;
     }
-
-    static String objectPrefix(String storage, String diagnostic) {
-        String storagePrefix = normalize(storage);
-        String diagnosticPrefix = normalize(diagnostic);
-        if (diagnosticPrefix.isBlank()) diagnosticPrefix = "diagnostics/media-probes";
-        if (storagePrefix.isBlank() || diagnosticPrefix.equals(storagePrefix)
-                || diagnosticPrefix.startsWith(storagePrefix + "/")) return diagnosticPrefix;
-        return storagePrefix + "/" + diagnosticPrefix;
-    }
-
-    private static String normalize(String value) {
-        return value == null ? "" : value.strip().replaceAll("^/+|/+$", "");
-    }
 }

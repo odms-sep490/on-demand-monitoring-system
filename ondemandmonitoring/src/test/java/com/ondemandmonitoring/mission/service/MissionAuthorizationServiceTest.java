@@ -33,6 +33,8 @@ class MissionAuthorizationServiceTest {
 
     @BeforeEach
     void setup() {
+        org.springframework.test.util.ReflectionTestUtils.setField(policy, "deviceAssignments",
+                mock(com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository.class));
         var handoff = mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
         when(handoff.editable(anyString())).thenReturn(true);
         when(handoff.reviewable(anyString())).thenReturn(true);
@@ -181,7 +183,9 @@ class MissionAuthorizationServiceTest {
         assertThat(policy.canMaintainDevice("mission-1")).isTrue();
 
         mission.setStatus(MissionStatus.IN_PROGRESS); mission.setActualEndAt(Instant.now());
-        assertThat(policy.canUploadMissionMedia("mission-1")).isTrue();
+        assertThat(policy.canUploadMissionMedia("mission-1")).isFalse();
+        assertThat(policy.canAttachChecklistEvidence("mission-1")).isFalse();
+        assertThat(policy.canDetachChecklistEvidence("mission-1")).isFalse();
         assertThat(policy.canCompleteMission("mission-1")).isTrue();
         mission.setCompletedAt(Instant.now());
         allRoles.forEach(entry -> { entry.setIsCurrent(false); entry.setReleasedAt(Instant.now()); entry.setReleaseReason("MISSION_COMPLETE"); });
@@ -218,7 +222,7 @@ class MissionAuthorizationServiceTest {
     }
 
     @Test
-    void historicalCrewCanReadAndOnlyReportingCrewCanFinishUploads() {
+    void historicalCrewCanReadButUploadsRequireOpenAdjustment() {
         mission.setStatus(MissionStatus.COMPLETED);
         var entry = MissionStaffAssignment.builder().staff(staff).assignedRole(MissionStaffRole.INSPECTOR)
                 .responseStatus(MissionStaffAssignmentStatus.ACCEPTED).isCurrent(true)
@@ -229,6 +233,10 @@ class MissionAuthorizationServiceTest {
         assertThat(policy.canUploadMissionMedia("mission-1")).isFalse();
         assertThat(policy.canControlFlight("mission-1")).isFalse();
         entry.setAssignedRole(MissionStaffRole.OPERATOR); entry.setIsCurrent(false);
+        assertThat(policy.canUploadMissionMedia("mission-1")).isFalse();
+        var handoff = (com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy)
+                org.springframework.test.util.ReflectionTestUtils.getField(policy, "evidenceHandoff");
+        when(handoff.hasOpenAdjustment("mission-1")).thenReturn(true);
         assertThat(policy.canUploadMissionMedia("mission-1")).isTrue();
         assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isTrue();
     }
@@ -441,13 +449,13 @@ class MissionAuthorizationServiceTest {
         assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isTrue();
         assertThat(policy.canAssessMonitoringChecklist("mission-1")).isFalse();
         mission.setActualEndAt(Instant.now());
-        assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isTrue();
+        assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isFalse();
         assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
         mission.setStatus(MissionStatus.COMPLETED); mission.setCompletedAt(Instant.now());
         for (var entry : List.of(operator, inspector)) {
             entry.setIsCurrent(false); entry.setReleasedAt(Instant.now()); entry.setReleaseReason("MISSION_COMPLETE");
         }
-        assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isTrue();
+        assertThat(policy.canExecuteMonitoringChecklist("mission-1")).isFalse();
         assertThat(policy.canAssessMonitoringChecklist("mission-1")).isTrue();
         assertThat(policy.canSubmitMissionResult("mission-1")).isTrue();
         operator.setReleaseReason("REPLACED");

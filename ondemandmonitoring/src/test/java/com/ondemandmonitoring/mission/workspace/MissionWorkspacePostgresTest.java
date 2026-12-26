@@ -216,8 +216,8 @@ class MissionWorkspacePostgresTest {
                 if (existing.isEmpty()) { role.setCode(code); role.setName(code.name()); role.setActive(true); em.persist(role); }
                 roles.put(code, role);
             }
-            String revokedId = null;
-            for (String label : List.of("manager", "admin", "current", "history", "unrelated", "customer", "disabled", "revoked")) {
+            var previousViewers = new HashSet<String>();
+            for (String label : List.of("manager", "admin", "current", "history", "unrelated", "customer", "disabled", "former", "revoked")) {
                 var code = switch (label) {
                     case "manager" -> com.ondemandmonitoring.role.enumeration.RoleCode.MANAGER;
                     case "admin" -> com.ondemandmonitoring.role.enumeration.RoleCode.ADMIN;
@@ -236,15 +236,16 @@ class MissionWorkspacePostgresTest {
                     if (label.equals("history")) { staff.setReleasedAt(Instant.now()); staff.setReleaseReason("QA history"); }
                     persist(staff);
                 }
-                if (label.equals("revoked")) revokedId = user.getId();
+                if (label.equals("former") || label.equals("revoked")) previousViewers.add(user.getId());
             }
             em.flush();
             var messaging = mock(org.springframework.messaging.simp.SimpMessagingTemplate.class);
             var notifier = new MissionWorkspaceNotifier(new NamedParameterJdbcTemplate(jdbc), messaging);
-            notifier.notify(new MissionWorkspaceEvents.Changed(missionId, Set.of("permissions"), Set.of(revokedId)));
+            notifier.notify(new MissionWorkspaceEvents.Changed(missionId, Set.of("permissions"), previousViewers));
             var subjects = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(messaging, times(5)).convertAndSendToUser(subjects.capture(), eq("/queue/mission-events"), any(Object.class));
-            assertEquals(Set.of("subject-manager", "subject-admin", "subject-current", "subject-history", "subject-revoked"),
+            assertFalse(subjects.getAllValues().contains("subject-revoked"), "Viewer hints must not bypass account deactivation");
+            assertEquals(Set.of("subject-manager", "subject-admin", "subject-current", "subject-history", "subject-former"),
                     new HashSet<>(subjects.getAllValues()));
             status.setRollbackOnly();
         });

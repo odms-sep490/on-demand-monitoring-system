@@ -208,7 +208,15 @@ public class MissionAuthorizationServiceImpl implements IMissionAuthorizationSer
     }
 
     private boolean reportEditable(Mission mission) {
-        return evidenceHandoff.editable(mission.getId()) && results.findByMissionId(mission.getId()).map(result ->
+        // Mission stays IN_PROGRESS during postflight and inspection. Only an open
+        // dossier correction may reopen crew edits, never a supplemental flight.
+        boolean ended = mission.getStatus() == MissionStatus.COMPLETED || mission.getCompletedAt() != null
+                || mission.getActualEndAt() != null || mission.getCockpitUsageEndedAt() != null
+                || hasCurrentMainDeviceAssignmentIn(mission, MissionDeviceAssignmentStatus.RETURNING,
+                        MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING, MissionDeviceAssignmentStatus.COMPLETED);
+        boolean editable = ended ? evidenceHandoff.hasOpenAdjustment(mission.getId())
+                : evidenceHandoff.editable(mission.getId());
+        return editable && results.findByMissionId(mission.getId()).map(result ->
                 result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.APPROVED
                         && result.getApprovalStatus() != com.ondemandmonitoring.mission.enums.MissionResultApprovalStatus.PENDING_MANAGER_APPROVAL)
                 .orElse(true);

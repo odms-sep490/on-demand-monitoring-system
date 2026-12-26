@@ -70,8 +70,7 @@ public final class FinanceMapper {
                 invoice.getPaidAmount(), invoice.getRemainingAmount(), invoice.getStatus(),
                 invoice.effectiveDepositStatus(), invoice.getIssuedAt(),
                 invoice.getDepositExpiresAt(),
-                invoice.getOrder().getCancellationReason() == null ? null : invoice.getOrder().getCancellationReason().name(),
-                invoice.isContractRequired(), invoice.getContractConfirmedAt(), invoice.getContractSubmittedAt());
+                invoice.getOrder().getCancellationReason() == null ? null : invoice.getOrder().getCancellationReason().name());
     }
 
     public static PaymentResponse payment(Payment payment) {

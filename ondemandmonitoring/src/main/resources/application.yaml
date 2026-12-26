@@ -66,12 +66,9 @@ aws:
     access-key-bao: ${AWS_ACCESS_KEY_ID}
     secret-key-bao: ${AWS_SECRET_ACCESS_KEY}
     bucket: ${AWS_S3_BUCKET}
-    prefix: ${AWS_S3_PREFIX}
-    layout-version: ${AWS_S3_LAYOUT_VERSION:V1}
     root-prefix: ${AWS_S3_ROOT_PREFIX:}
     media-prefix: ${AWS_S3_MEDIA_PREFIX:drone-media}
     order-prefix: ${AWS_S3_ORDER_PREFIX:orders}
-    contract-prefix: ${AWS_S3_CONTRACT_PREFIX:contracts}
   cognito:
     region: ${AWS_COGNITO_REGION}
     user-pool-id: ${AWS_COGNITO_USER_POOL_ID:}

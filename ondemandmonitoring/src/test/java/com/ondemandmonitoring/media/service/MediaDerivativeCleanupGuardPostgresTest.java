@@ -22,7 +22,7 @@ class MediaDerivativeCleanupGuardPostgresTest {
     ObjectCleanupOutbox outbox;
     MediaDerivativeCleanupGuard guard;
     ObjectCleanupProperties properties;
-    final String key = "media/derived/media/v1/attempt-2/thumbnail.jpg";
+    final String key = "drone-media/derived/media/v1/attempt-2/thumbnail.jpg";
 
     @BeforeEach void setup() throws Exception {
         String url = System.getenv("ODMS_TEST_JDBC_URL");
@@ -163,7 +163,6 @@ class MediaDerivativeCleanupGuardPostgresTest {
         asset.setId("media");asset.setType("IMAGE");asset.setS3Bucket("bucket");asset.setS3Key("original.jpg");
         when(media.findByIdForUpdate("media")).thenReturn(Optional.of(asset));
         when(media.findDerivativeCandidates(eq("IMAGE"),any(),any(),anyInt(),any())).thenReturn(List.of("media"));
-        when(storage.prefix()).thenReturn("media");
         var bytes=new java.io.ByteArrayOutputStream();
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(20,10,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",bytes);
         when(storage.open("bucket","original.jpg")).thenReturn(new IMediaObjectStorage.StoredObjectStream(

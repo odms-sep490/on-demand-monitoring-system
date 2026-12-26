@@ -53,10 +53,7 @@ public class ChecklistEvidencePolicy {
         return "MEDIA_NOT_VALIDATED";
     }
     public boolean attachable(MediaAsset media) {
-        return isEligibleSource(media)
-                && media.getStorageStatus() == com.ondemandmonitoring.media.enums.MediaStorageStatus.AVAILABLE
-                && Set.of("IMAGE", "VIDEO").contains(media.getType() == null ? "" : media.getType())
-                && media.getMediaStatus() != null && media.getMediaStatus() != MediaStatus.REJECTED;
+        return ineligibilityReason(media, false) == null;
     }
 
     private boolean isEligibleSource(MediaAsset media) {

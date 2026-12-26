@@ -147,6 +147,12 @@ public class CognitoIdentityProviderAdapter implements IdentityProviderPort {
     }
 
     @Override
+    public void signOutLinkedUser(String username) {
+        client.adminUserGlobalSignOut(AdminUserGlobalSignOutRequest.builder()
+                .userPoolId(properties.userPoolId()).username(username).build());
+    }
+
+    @Override
     public void globalSignOut(String accessToken) {
         client.globalSignOut(GlobalSignOutRequest.builder()
                 .accessToken(accessToken)

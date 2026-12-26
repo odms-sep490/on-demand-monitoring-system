@@ -47,7 +47,7 @@ class ServiceImageServiceTest {
         var response = images.upload("service-1", png());
         assertThat(response.getImageUrl()).isEqualTo("signed-url");
         String key = service.getImageS3Key();
-        assertThat(key).startsWith("service-illustrations/service-1/");
+        assertThat(key).startsWith("services/illustrations/service-1/");
         var ordered = inOrder(repository, outbox, storage, transactionManager);
         ordered.verify(outbox).reserveUpload("bucket", key, "SERVICE_IMAGE", "service-1");
         ordered.verify(transactionManager).getTransaction(argThat(definition ->
@@ -65,7 +65,7 @@ class ServiceImageServiceTest {
     void failedDatabaseSaveRetainsDurableUploadCandidate() {
         when(repository.saveAndFlush(any())).thenThrow(new IllegalStateException("DB unavailable"));
         assertThatThrownBy(() -> images.upload("service-1", png())).isInstanceOf(IllegalStateException.class);
-        verify(outbox).reserveUpload(eq("bucket"), startsWith("service-illustrations/"), eq("SERVICE_IMAGE"), eq("service-1"));
+        verify(outbox).reserveUpload(eq("bucket"), startsWith("services/illustrations/"), eq("SERVICE_IMAGE"), eq("service-1"));
         verify(outbox, never()).cancelReservation(any());
         verify(storage, never()).deleteQuietly(any(), any());
     }

@@ -88,7 +88,6 @@ class ManualUploadRecoveryWorkflowTest {
         when(media.findByIdForUpdate(MEDIA_ID)).thenReturn(Optional.of(captured));
         when(media.save(any(MediaAsset.class))).thenAnswer(c -> c.getArgument(0));
         when(storage.bucket()).thenReturn("test-bucket");
-        when(storage.prefix()).thenReturn("");
         when(attempts.countByMediaIdAndManualAttemptFalseAndStatus(eq(MEDIA_ID), eq(UploadAttemptStatus.FAILED)))
                 .thenAnswer(c -> attemptRows.stream()
                         .filter(a -> !a.isManualAttempt() && a.getStatus() == UploadAttemptStatus.FAILED)
@@ -343,8 +342,12 @@ class ManualUploadRecoveryWorkflowTest {
 
     @Test
     void mediaUploadedManuallyIsOfficialEvidenceOnceItPassesTheSameChecks() {
-        // Manual upload is the fallback when the drone cannot upload; it is reviewed like any other media.
         captured.setSourceType("MANUAL_UPLOAD");
+        assertThat(evidencePolicy.attachable(captured)).isFalse();
+        assertThat(evidencePolicy.ineligibilityReason(captured, false)).isEqualTo("MEDIA_NOT_VALIDATED");
+
+        captured.setMediaStatus(MediaStatus.AVAILABLE);
+        captured.setValidatedAt(Instant.now());
         assertThat(evidencePolicy.attachable(captured)).isTrue();
         assertThat(evidencePolicy.ineligibilityReason(captured, false)).isNotEqualTo("EVIDENCE_SOURCE_NOT_ELIGIBLE");
     }

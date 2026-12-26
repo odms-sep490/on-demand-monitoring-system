@@ -55,7 +55,7 @@ class UserProfileServiceImplTest {
                 customerProfileRepository,
                 userRepository,
                 Mappers.getMapper(UserProfileMapper.class),
-                userIdentityRepository);
+                userIdentityRepository, org.mockito.Mockito.mock(com.ondemandmonitoring.user.avatar.AvatarStorageService.class));
     }
 
     @Test

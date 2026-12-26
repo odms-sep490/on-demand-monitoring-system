@@ -23,6 +23,12 @@ public class EvidenceHandoffPolicy {
             .anyMatch(c -> c.getStatus() == InspectionCorrectionStatus.OPEN);
     }
 
+    public boolean hasOpenAdjustment(String missionId) {
+        return corrections.findByMission_IdOrderByRequestedAtDescIdDesc(missionId).stream()
+                .anyMatch(c -> c.getStatus() == InspectionCorrectionStatus.OPEN
+                        && c.getMode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT);
+    }
+
     public boolean submitted(String missionId) {
         return submissions.findFirstByMission_IdOrderByRevisionDesc(missionId).isPresent();
     }

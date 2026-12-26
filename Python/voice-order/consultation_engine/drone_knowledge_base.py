@@ -148,11 +148,11 @@ DRONE_KNOWLEDGE_DOCS: tuple[KnowledgeDocument, ...] = (
         keywords=('quy trinh', '4 buoc', 'vong doi', 'cac buoc', 'theo doi', 'trang thai', 'hoat dong'),
         content_vi=(
             'Quy trình gồm 4 bước: (1) Khách tạo yêu cầu, chọn dịch vụ và khoanh vùng trên bản đồ; '
-            '(2) Quản lý duyệt phạm vi, gửi báo giá, ký hợp đồng, khách đặt cọc trực tuyến (VNPAY/PayOS) và phân công đội bay; '
+            '(2) Quản lý duyệt phạm vi, gửi báo giá, khách đặt cọc trực tuyến (VNPAY/PayOS) và phân công đội bay; '
             '(3) Đội bay kiểm tra 11 hạng mục trước bay, thực hiện bay và kiểm tra sau bay; '
             '(4) AI kiểm duyệt ảnh, khách xem báo cáo, nghiệm thu và tải dữ liệu gốc.'
         ),
-        content_en='4-step lifecycle: request & map area -> manager quote/contract/deposit -> 11-item preflight & flight -> AI QA & handover.',
+        content_en='4-step lifecycle: request & map area -> manager quote/deposit -> 11-item preflight & flight -> AI QA & handover.',
     ),
     KnowledgeDocument(
         doc_id='scheduling_and_lead_time',
@@ -190,7 +190,7 @@ DRONE_KNOWLEDGE_DOCS: tuple[KnowledgeDocument, ...] = (
         keywords=('trach nhiem', 'quyen giam sat', 'thanh toan', 'vnpay', 'payos', 'dat coc', 'hoan tien', 'huy don', 'chinh sua', 'bay lai', 'bao mat'),
         content_vi=(
             'Khách hàng cần xác nhận quyền hợp pháp đối với khu vực giám sát (chủ sở hữu/được ủy quyền/nhà thầu...) và cung cấp người liên hệ hiện trường. '
-            'Đặt cọc trực tuyến qua VNPAY hoặc PayOS sau khi duyệt báo giá/hợp đồng. Hủy trước khi triển khai được hoàn cọc theo điều khoản hợp đồng. '
+            'Đặt cọc trực tuyến qua VNPAY hoặc PayOS sau khi duyệt báo giá. Hủy trước khi triển khai được hoàn cọc theo điều khoản hợp đồng. '
             'Nếu kết quả chưa đạt, khách bấm "Yêu cầu chỉnh sửa" theo từng hạng mục để đội ngũ xử lý lại. Dữ liệu được bảo mật riêng tư theo đơn.'
         ),
         content_en='Customers confirm monitoring authorization and site contact, pay deposit via VNPAY/PayOS, and can request item-level revisions.',

@@ -10,7 +10,7 @@ class ProbeObjectCleanupGuardTest {
     @Test
     void acceptsOnlyTheCapturedOwnersUniqueProbe() {
         var guard = new ProbeObjectCleanupGuard();
-        String key = "drone-media/diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
+        String key = "diagnostics/media-probes/run-1/" + UUID.randomUUID() + ".jpg";
         assertThat(guard.type()).isEqualTo("MEDIA_PROBE");
         assertThat(guard.inspect("bucket", key, "run-1")).isEqualTo(ObjectCleanupGuard.Decision.DELETE);
         assertThatThrownBy(() -> guard.inspect("bucket", key, "run-2")).isInstanceOf(IllegalArgumentException.class);

@@ -1,0 +1,19 @@
+-- Run outside a transaction. Keep the shared extension.
+DROP INDEX CONCURRENTLY IF EXISTS gs_orders_customer;
+DROP INDEX CONCURRENTLY IF EXISTS gs_mission_order;
+DROP INDEX CONCURRENTLY IF EXISTS gs_staff_mission;
+DROP INDEX CONCURRENTLY IF EXISTS gs_device_mission;
+DROP INDEX CONCURRENTLY IF EXISTS gs_order_code_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_order_code_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_address_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_address_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_mission_code_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_mission_code_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_full_name_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_full_name_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_email_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_email_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_device_code_prefix;
+DROP INDEX CONCURRENTLY IF EXISTS gs_device_code_trgm;
+DROP INDEX CONCURRENTLY IF EXISTS gs_orders_recent;
+DROP INDEX CONCURRENTLY IF EXISTS gs_missions_recent;

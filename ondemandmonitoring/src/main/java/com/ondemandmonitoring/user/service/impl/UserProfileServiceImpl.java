@@ -29,6 +29,7 @@ public class UserProfileServiceImpl implements IUserProfileService {
     UserRepository userRepository;
     UserProfileMapper userProfileMapper;
     UserIdentityRepository userIdentityRepository;
+    com.ondemandmonitoring.user.avatar.AvatarStorageService avatars;
 
     @Override
     @Transactional(readOnly = true)
@@ -65,6 +66,7 @@ public class UserProfileServiceImpl implements IUserProfileService {
 
     private UserProfileResponse toProfileResponse(User user, CustomerProfile customerProfile) {
         UserProfileResponse response = userProfileMapper.toResponse(user, customerProfile);
+        response.setAvatarUrl(avatars.url(user.getId(), user.getAvatarS3Key()));
         response.setLinkedProviders(userIdentityRepository.findAllByUserId(user.getId()).stream()
                 .map(identity -> identity.getProvider()).distinct().sorted().toList());
         return response;

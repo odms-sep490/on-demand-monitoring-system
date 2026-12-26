@@ -87,6 +87,10 @@ class MediaCaptureMetadataVerificationTest {
         assertThat(verification.verify(asset, "key")).contains("differs from declared");
         asset.setCaptureTimeSource("STAFF_CONFIRMED"); asset.setCaptureTimeConfirmedBy("staff");
         assertThat(verification.verify(asset, "key")).contains("differs from declared");
+        for (var reason : List.of(MediaUploadServiceImpl.ESTIMATED_TIME_REASON, MediaUploadServiceImpl.ENTERED_TIME_REASON)) {
+            asset.setCaptureTimeConfirmationReason(reason);
+            assertThat(verification.verify(asset, "key")).contains("differs from declared");
+        }
         asset.setCaptureTimeConfirmationReason("Camera clock adjustment checked against flight log");
         assertThat(verification.verify(asset, "key")).isNull();
     }

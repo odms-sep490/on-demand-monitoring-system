@@ -88,9 +88,10 @@ class ChecklistEvidenceServiceTest {
         asset.setSourceType(null);
         error(ErrorCode.EVIDENCE_NOT_ELIGIBLE,()->service.attach("m",request()));
     }
-    @Test void permitsPreValidationLinkButDoesNotCount() {
+    @Test void rejectsPreValidationLinkAndDoesNotCount() {
         asset.setMediaStatus(MediaStatus.UPLOAD_PENDING); asset.setValidatedAt(null);
-        assertEquals(1,service.attach("m",request()).size()); assertFalse(service.ready(execution,List.of(link()),false));
+        assertThrows(com.ondemandmonitoring.common.exception.ApiException.class, () -> service.attach("m",request()));
+        assertFalse(service.ready(execution,List.of(link()),false));
     }
     MissionChecklistExecution secondExecution() {
         var second=new MissionChecklistExecution(); second.setId("e2"); second.setMissionId("m"); second.setOrderId("o"); second.setOrderChecklistItem(execution.getOrderChecklistItem()); second.setVersion(0L);

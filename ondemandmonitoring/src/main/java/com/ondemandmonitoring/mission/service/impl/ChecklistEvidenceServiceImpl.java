@@ -271,6 +271,7 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
                     .findFirst().orElseThrow(() -> new ApiException(ErrorCode.EVIDENCE_ALREADY_ATTACHED));
             return List.of(toResponse(sameTarget));
         }
+        requireStarted(mission, execution);
         version(execution, target.expectedVersion());
         if (orphanCleanup != null) orphanCleanup.cancel(asset.getId());
         return List.of(toResponse(attachLink(execution, asset, trimmed(request.note()))));
@@ -297,8 +298,16 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
         if (owners.size() > 1) throw new ApiException(ErrorCode.EVIDENCE_ALREADY_ATTACHED);
         var link = owners.stream().filter(e -> source.getId().equals(e.getMissionChecklistExecution().getId())).findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.EVIDENCE_NOT_FOUND));
+        requireStarted(mission, target);
         detachLink(source, link, "Transferred to " + target.getId());
         attachLink(target, asset, null);
+    }
+
+    private void requireStarted(Mission mission, MissionChecklistExecution execution) {
+        if (mission.getStatus() == MissionStatus.IN_PROGRESS
+                && execution.getExecutionStatus() == ChecklistExecutionStatus.PENDING
+                && execution.getOrderChecklistItem().getEvidencePolicyVersion() > 0)
+            throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_TRANSITION_INVALID);
     }
 
     private boolean invalidExecution(String id, Long expectedVersion) {
@@ -364,7 +373,14 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
 
     private void detachLink(MissionChecklistExecution execution, MissionChecklistEvidence link, String reason) {
         link.setDetachedBy(currentUser.getCurrentUserId()); link.setDetachedAt(Instant.now());
-        link.setDetachReason(reason); evidence.saveAndFlush(link); touch(execution);
+        link.setDetachReason(reason);
+        evidence.saveAndFlush(link);
+        if (execution.getExecutionStatus() == ChecklistExecutionStatus.COMPLETED
+                && !evidenceRequirementsSatisfied(execution, active(link.getMissionId()), false)) {
+            execution.setExecutionStatus(ChecklistExecutionStatus.IN_PROGRESS);
+            execution.setCompletedAt(null);
+        }
+        touch(execution);
     }
 
     @Override

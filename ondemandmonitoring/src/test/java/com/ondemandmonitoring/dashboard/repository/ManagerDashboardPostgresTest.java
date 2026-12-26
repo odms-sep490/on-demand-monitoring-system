@@ -50,7 +50,6 @@ class ManagerDashboardPostgresTest {
         jdbc.execute("create table quotes(id varchar primary key, order_id varchar, quote_version int, checklist_revision bigint, status varchar, expires_at timestamptz, updated_at timestamptz, created_at timestamptz, total_amount numeric)");
         jdbc.execute("create table order_checklist_items(id varchar primary key, order_id varchar, checklist_revision bigint, pricing_status varchar, source_type varchar, created_at timestamptz)");
         jdbc.execute("create table invoices(id varchar primary key, order_id varchar, quote_id varchar, status varchar, deposit_status varchar, paid_amount numeric, deposit_amount numeric, contract_required boolean, contract_confirmed_at timestamptz, contract_submitted_at timestamptz, deposit_expires_at timestamptz, updated_at timestamptz)");
-        jdbc.execute("create table order_contracts(id varchar primary key, invoice_id varchar, status varchar)");
         jdbc.execute("create table payments(id varchar primary key, invoice_id varchar, status varchar, payment_type varchar, currency varchar, amount numeric, paid_at timestamptz)");
         jdbc.execute("create table deposit_refunds(id varchar primary key, order_id varchar, status varchar, refunded_amount numeric, completed_at timestamptz)");
         factory = new LocalContainerEntityManagerFactoryBean();
@@ -63,7 +62,7 @@ class ManagerDashboardPostgresTest {
     }
 
     @BeforeEach void fixtures() {
-        jdbc.execute("truncate orders, missions, quotes, order_checklist_items, invoices, order_contracts, payments, deposit_refunds");
+        jdbc.execute("truncate orders, missions, quotes, order_checklist_items, invoices, payments, deposit_refunds");
         em = emf.createEntityManager();
         analytics = new ManagerDashboardAnalyticsRepository(em);
     }
@@ -120,24 +119,14 @@ class ManagerDashboardPostgresTest {
         assertThat(q.getSingleResult()).isZero();
     }
 
-    @Test void depositWorkloadExcludesUnverifiedExpiredPaidAndCancelledCases() {
+    @Test void depositWorkloadIncludesUnsignedInvoicesButExcludesExpiredPaidAndCancelledCases() {
         order("open", "APPROVED"); order("cancel", "CANCELLED");
         jdbc.execute("insert into invoices(id,order_id,status,deposit_status,paid_amount,deposit_amount,contract_required,contract_confirmed_at,deposit_expires_at) values ('eligible','open','ISSUED','WAITING_DEPOSIT',0,100,true,'2026-12-01','2026-12-09'),('unsigned','open','ISSUED','WAITING_DEPOSIT',0,100,true,null,null),('expired','open','ISSUED','WAITING_DEPOSIT',0,100,false,null,'2026-11-30'),('paid','open','ISSUED','WAITING_DEPOSIT',100,100,false,null,null),('cancelled','cancel','ISSUED','WAITING_DEPOSIT',0,100,false,null,null)");
         var count = em.createQuery(query(InvoiceRepository.class, "countWaitingDeposit"), Long.class)
                 .setParameter("openStatuses", List.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID))
                 .setParameter("now", from).getSingleResult();
-        assertThat(count).isEqualTo(1);
+        assertThat(count).isEqualTo(2);
         assertThat(em.createQuery(query(InvoiceRepository.class, "countOrdersWithDepositPaid"), Long.class).getSingleResult()).isEqualTo(1);
-    }
-
-    @Test void rejectedContractDoesNotRemainInTheManagersVerificationQueue() {
-        order("open", "APPROVED");
-        jdbc.execute("insert into invoices(id,order_id,status,contract_required,contract_submitted_at,updated_at) values ('i','open','ISSUED',true,now(),now())");
-        jdbc.execute("insert into order_contracts values ('c','i','CHANGES_REQUESTED')");
-        String hql = query(InvoiceRepository.class, "findContractsAwaitingConfirmation").replace("select i from", "select i.id from");
-        assertThat(em.createQuery(hql, String.class).getResultList()).isEmpty();
-        jdbc.execute("update order_contracts set status = 'PENDING_VERIFICATION'");
-        assertThat(em.createQuery(hql, String.class).getResultList()).containsExactly("i");
     }
 
     @Test void dailyCashFlowRetainsTheFirstPartialWeekAndRefundedPayments() {

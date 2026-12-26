@@ -1,0 +1,34 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ODMSDevStorage",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::odms-monitoring-media-dev/orders/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/contracts/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/services/illustrations/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/devices/illustrations/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/devices/maintenance/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/payments/refund-receipts/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/reports/inspections/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/diagnostics/media-probes/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/e2e/*"
+      ]
+    },
+    {
+      "Sid": "AbortDevVideoUploads",
+      "Effect": "Allow",
+      "Action": "s3:AbortMultipartUpload",
+      "Resource": [
+        "arn:aws:s3:::odms-monitoring-media-dev/drone-media/staging/missions/*",
+        "arn:aws:s3:::odms-monitoring-media-dev/e2e/*"
+      ]
+    }
+  ]
+}

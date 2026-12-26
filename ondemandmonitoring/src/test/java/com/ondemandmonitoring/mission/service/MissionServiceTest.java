@@ -1093,12 +1093,8 @@ class MissionServiceTest {
         });
         org.springframework.test.util.ReflectionTestUtils.setField(missionService, "missionResultService", results);
         org.springframework.test.util.ReflectionTestUtils.setField(missionService, "checklistExecutionService", checklist);
-        var maintainer = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.MAINTAINER).findFirst().orElseThrow();
-        when(authenticatedUserResolver.getCurrentUser()).thenReturn(maintainer.getStaff());
-        // Actual postflight service path; result must not exist before Inspector acceptance.
-        missionService.updatePostFlightStatus(mission.getId(), DeviceStatus.AVAILABLE, "Inspection passed");
-        assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
-        assertThat(deviceAssignment.getReleasedAt()).isNull(); verify(resultRepo, never()).save(any());
+        ReflectionTestUtils.setField(policy, "deviceAssignments", missionDeviceAssignmentRepository);
+        deviceAssignment.setStatus(MissionDeviceAssignmentStatus.IN_PROGRESS);
         // The operator owns the reporting checklist; the inspector owns final acceptance.
         var operator = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.OPERATOR).findFirst().orElseThrow();
         var checklistActor = operator;
@@ -1109,6 +1105,13 @@ class MissionServiceTest {
         update.setAssessmentStatus(com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.NOT_ASSESSED);
         checklist.update(mission.getId(), execution.getId(), update);
         assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
+        deviceAssignment.setStatus(MissionDeviceAssignmentStatus.POSTFLIGHT_CHECKING);
+        var maintainer = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.MAINTAINER).findFirst().orElseThrow();
+        when(authenticatedUserResolver.getCurrentUser()).thenReturn(maintainer.getStaff());
+        // Actual postflight service path; result must not exist before Inspector acceptance.
+        missionService.updatePostFlightStatus(mission.getId(), DeviceStatus.AVAILABLE, "Inspection passed");
+        assertThat(mission.getStatus()).isEqualTo(MissionStatus.IN_PROGRESS);
+        assertThat(deviceAssignment.getReleasedAt()).isNull(); verify(resultRepo, never()).save(any());
         var inspector = crew.stream().filter(entry -> entry.getAssignedRole() == MissionStaffRole.INSPECTOR).findFirst().orElseThrow();
         when(authenticatedUserResolver.getCurrentUser()).thenReturn(inspector.getStaff());
         when(authenticatedUserResolver.getCurrentUserId()).thenReturn(inspector.getStaff().getId());

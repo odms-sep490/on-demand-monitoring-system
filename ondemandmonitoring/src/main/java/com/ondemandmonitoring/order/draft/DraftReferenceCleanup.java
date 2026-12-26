@@ -65,8 +65,8 @@ public class DraftReferenceCleanup implements ObjectCleanupGuard {
     for (var row : rows) {
       var id = (UUID) row.get("file_id");
       var key = (String) row.get("object_key");
-      if (!StorageLayout.of(storage).drafts().matches(key, DraftReferenceRepository.suffix(
-              (UUID) row.get("draft_id"), (UUID) row.get("object_id"), id))) continue;
+      if (!(StorageLayout.of(storage).drafts() + DraftReferenceRepository.suffix(
+              (UUID) row.get("draft_id"), (UUID) row.get("object_id"), id)).equals(key)) continue;
       // FK RESTRICT also prevents a concurrent revision pin racing the outbox handoff.
       db.update("delete from order_draft_references where file_id=?", id);
       outbox.enqueue(storage.bucket(), key, type(), id.toString());
@@ -74,8 +74,8 @@ public class DraftReferenceCleanup implements ObjectCleanupGuard {
   }
 
   public Decision inspect(String bucket, String key, String ownerId) {
-    var start = StorageLayout.of(storage).drafts().baseOf(key);
-    if (!bucket.equals(storage.bucket()) || start == null) return Decision.DEFER;
+    var start = StorageLayout.of(storage).drafts();
+    if (!bucket.equals(storage.bucket()) || key == null || !key.startsWith(start)) return Decision.DEFER;
     var parts = key.substring(start.length()).split("/", -1);
     var id = UUID.fromString(ownerId);
     if (parts.length != 5

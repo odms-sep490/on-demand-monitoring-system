@@ -64,6 +64,9 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
             Jwt jwt = jwtDecoder.decode(token);
 
+            if (accessor.getSessionAttributes() != null && jwt.getExpiresAt() != null) {
+                accessor.getSessionAttributes().put(AccountSockets.AUTH, jwt.getExpiresAt());
+            }
             String userId = jwt.getSubject();
 
             UsernamePasswordAuthenticationToken authentication =
@@ -96,6 +99,7 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
             boolean userQueue = StompCommand.SUBSCRIBE.equals(command) && (
                     "/user/queue/mission-events".equals(destination)
                     || "/user/queue/order-events".equals(destination)
+                    || ("/user" + com.ondemandmonitoring.notification.websocket.WorkEventSender.WORK).equals(destination)
                     || "/user/queue/image-quality-events".equals(destination)
                     || "/topic/notifications/refresh".equals(destination));
             if (!userQueue)

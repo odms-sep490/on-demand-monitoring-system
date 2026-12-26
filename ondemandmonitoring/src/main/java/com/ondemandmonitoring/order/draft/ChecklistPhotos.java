@@ -107,7 +107,7 @@ final class ChecklistPhotos {
     for(var fid:distinct) {
       var f=files.get(fid);
       require(f!=null && f.bucket().equals(storage.bucket()) &&
-          StorageLayout.of(storage).drafts().matches(f.key(), DraftReferenceRepository.suffix(id,f.object(),fid))
+          (StorageLayout.of(storage).drafts() + DraftReferenceRepository.suffix(id,f.object(),fid)).equals(f.key())
           && f.size()<=Math.min(limits.photoMb()*DraftReferenceRepository.MB,LIMITS.referenceBytes()),
           "Ảnh tham khảo không hợp lệ.");
       total+=f.size();

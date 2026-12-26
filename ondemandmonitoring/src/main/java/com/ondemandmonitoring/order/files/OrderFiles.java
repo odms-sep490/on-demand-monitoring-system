@@ -310,7 +310,7 @@ public class OrderFiles implements ObjectCleanupGuard {
     }
 
     private String base(UUID id) {
-        return StorageLayout.of(storage).files().write()+id+"/";
+        return StorageLayout.of(storage).files()+id+"/";
     }
 
     public String type() { return "ORDER_FILE"; }
@@ -318,10 +318,9 @@ public class OrderFiles implements ObjectCleanupGuard {
     public Decision inspect(String bucket,String key,String ownerId) {
         try {
             UUID id=UUID.fromString(ownerId);
-            String root = StorageLayout.of(storage).files().baseOf(key);
-            if (root == null) return Decision.DEFER;
+            String root = StorageLayout.of(storage).files();
             String prefix = root + id + "/";
-            if (!storage.bucket().equals(bucket) || !key.startsWith(prefix)) return Decision.DEFER;
+            if (!storage.bucket().equals(bucket) || key == null || !key.startsWith(prefix)) return Decision.DEFER;
             UUID lease=UUID.fromString(key.substring(prefix.length()));
             if (!key.equals(prefix+lease)) return Decision.DEFER;
             if (!db.queryForList("select id from order_files where bucket=? and object_key=?",bucket,key).isEmpty())

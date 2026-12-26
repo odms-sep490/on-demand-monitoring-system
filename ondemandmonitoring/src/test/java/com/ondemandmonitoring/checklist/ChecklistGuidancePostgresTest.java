@@ -130,6 +130,25 @@ class ChecklistGuidancePostgresTest {
         finally { if (previous == null) actor.remove(); else actor.set(previous); }
     }
 
+    private com.ondemandmonitoring.finance.record.PreparedPayment startDeposit(String invoiceId) {
+        var payments = GuidanceConfig.repository(fixture.entityManagerFactory,
+                com.ondemandmonitoring.finance.repository.PaymentRepository.class);
+        var checkout = new com.ondemandmonitoring.finance.service.impl.PaymentPersistenceService(
+                invoices, null, payments, fixture.resolver, null,
+                new com.ondemandmonitoring.finance.util.PaymentReferenceGenerator(), fixture.orders,
+                java.time.Clock.systemUTC());
+        return as(customer, () -> fixture.transaction.execute(tx -> checkout.prepareDeposit(invoiceId)));
+    }
+
+    @Test void quoteAcceptanceStartsDepositDeadlineAndAllowsCheckoutWithoutDocuments() {
+        String quoteId = approved();
+        var invoice = as(customer, () -> finance.accept(orderId, quoteId));
+        assertTrue(invoice.depositExpiresAt().isAfter(invoice.issuedAt()));
+        var deposit = startDeposit(invoice.id());
+        assertEquals(0, invoice.depositAmount().compareTo(deposit.amount()));
+        assertEquals("PENDING", jdbc.queryForObject("select status from payments where id = ?", String.class, deposit.id()));
+    }
+
     @Test void duplicateOriginalAndCustomerDecisionSnapshotRoundTrip() {
         String originalId = fixture.transaction.execute(tx -> {
             var original = new OrderChecklistItem();
@@ -344,7 +363,7 @@ class ChecklistGuidancePostgresTest {
                             java.time.Clock.systemUTC()),
                     mock(IOrderReadinessService.class), pricing.engine, policies,
                     mock(ChecklistPricingAuditRepository.class), mock(org.springframework.context.ApplicationEventPublisher.class),
-                    java.time.Clock.systemUTC(), mock(com.ondemandmonitoring.contract.service.QuoteContractPolicy.class));
+                    java.time.Clock.systemUTC());
         }
         @Bean OrderChecklistUpdateService guidanceCustomerEdits(OrderRepository orders,
                 com.ondemandmonitoring.service.repository.ServiceRepository services,

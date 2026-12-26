@@ -38,7 +38,7 @@ class LoginServiceTest {
         identityProvider = mock(IdentityProviderPort.class);
         cookies = mock(RefreshTokenCookieService.class);
         service = new LoginService(users, identityProvider, cookies,
-                Mappers.getMapper(AuthenticatedUserMapper.class));
+                Mappers.getMapper(AuthenticatedUserMapper.class), mock(RefreshedSessionVerifier.class));
     }
 
     @ParameterizedTest
@@ -162,7 +162,7 @@ class LoginServiceTest {
     }
 
     @Test
-    void logoutRevokesBothTokenTypesAndClearsCookie() {
+    void logoutOnlyRevokesCurrentRefreshTokenAndClearsCookie() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpServletResponse response = mock(HttpServletResponse.class);
         when(cookies.read(request)).thenReturn(Optional.of(
@@ -171,7 +171,7 @@ class LoginServiceTest {
         service.logout("access", request, response);
 
         verify(identityProvider).revoke("refresh");
-        verify(identityProvider).globalSignOut("access");
+        verify(identityProvider, never()).globalSignOut(anyString());
         verify(cookies).clear(response);
     }
 

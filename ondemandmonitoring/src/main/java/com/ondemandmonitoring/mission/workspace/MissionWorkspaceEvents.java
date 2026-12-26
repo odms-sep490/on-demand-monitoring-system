@@ -17,7 +17,29 @@ public class MissionWorkspaceEvents {
     public static final Set<String> ALL = Set.of("checklist", "result", "permissions", "media", "corrections");
     private final ApplicationEventPublisher publisher;
 
-    public record Changed(String missionId, Set<String> components, Set<String> previousViewers) {}
+    public enum Kind { MISSION_CREATED, PLANNING_CHANGED, ASSIGNMENT_CHANGED, SCHEDULE_CHANGED, DEVICE_CHANGED, REMOVED }
+    public record Window(Instant start, Instant end) {}
+    public record Planning(Set<Kind> kinds, String orderId, Window before, Window after) {}
+    public record Changed(String missionId, Set<String> components, Set<String> previousViewers, Planning planning) {
+        public Changed(String id, Set<String> components, Set<String> previous) {
+            this(id, components, previous, null);
+        }
+    }
+    public void plan(String id, Kind kind, String orderId, Window before, Window after) {
+        if (id == null || !TransactionSynchronizationManager.isActualTransactionActive()
+                || !TransactionSynchronizationManager.isSynchronizationActive()) return;
+        // The corresponding workspace write has already registered its synchronization.
+        TransactionSynchronizationManager.getSynchronizations().stream().filter(Batch.class::isInstance)
+                .map(Batch.class::cast).findFirst().ifPresent(batch -> {
+                    var prior = batch.plans.get(id);
+                    var kinds = EnumSet.of(kind);
+                    if (prior != null) kinds.addAll(prior.kinds());
+                    batch.plans.put(id, new Planning(Set.copyOf(kinds),
+                            orderId != null || prior == null ? orderId : prior.orderId(),
+                            prior != null && prior.orderId() != null ? prior.before() : before,
+                            orderId != null || prior == null ? after : prior.after()));
+                });
+    }
     public record Message(UUID eventId, String missionId, List<String> components, Instant occurredAt) {}
 
     public void changed(String missionId, Set<String> components) { changed(missionId, components, Set.of()); }
@@ -40,13 +62,14 @@ public class MissionWorkspaceEvents {
     }
 
     private class Batch implements TransactionSynchronization {
+        final Map<String, Planning> plans = new HashMap<>();
         final Map<String, Set<String>> components = new LinkedHashMap<>();
         final Map<String, Set<String>> viewers = new HashMap<>();
 
         @Override public void afterCommit() {
             components.forEach((missionId, changed) -> {
                 try {
-                    publisher.publishEvent(new Changed(missionId, Set.copyOf(changed), Set.copyOf(viewers.get(missionId))));
+                    publisher.publishEvent(new Changed(missionId, Set.copyOf(changed), Set.copyOf(viewers.get(missionId)), plans.get(missionId)));
                 } catch (RuntimeException failure) {
                     // Delivery is a hint. A broker outage must not turn a committed command into an error.
                     log.warn("Mission workspace notification delivery failed for {}", missionId, failure);

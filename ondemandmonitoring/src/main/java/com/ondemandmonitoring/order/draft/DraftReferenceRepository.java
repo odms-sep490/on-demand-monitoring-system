@@ -56,7 +56,7 @@ public class DraftReferenceRepository {
   }
 
   static String key(String prefix, UUID draft, UUID object, UUID file) {
-    return StorageLayout.legacy(prefix).drafts().write() + suffix(draft, object, file);
+    return StorageLayout.DEFAULT.drafts() + suffix(draft, object, file);
   }
 
   static String suffix(UUID draft, UUID object, UUID file) {
@@ -71,7 +71,7 @@ public class DraftReferenceRepository {
   @Transactional
   public File reserve(
       UUID id, UUID object, UUID request, String bucket, String prefix, DraftPhoto photo) {
-    return reserve(id, object, request, bucket, StorageLayout.legacy(prefix), photo);
+    return reserve(id, object, request, bucket, StorageLayout.DEFAULT, photo);
   }
 
   @Transactional
@@ -113,7 +113,7 @@ public class DraftReferenceRepository {
             f.hash.equals(photo.hash())
                 && Set.of("UPLOADED", "LINKED").contains(f.status)
                 && f.bucket.equals(bucket)
-                && layout.drafts().matches(f.key, suffix(id, object, f.id)),
+                && (layout.drafts() + suffix(id, object, f.id)).equals(f.key),
             "Yêu cầu tải ảnh đang xử lý hoặc đã hết hiệu lực.");
         return f;
       }
@@ -140,7 +140,7 @@ public class DraftReferenceRepository {
                 <= (v3?Math.min(100,limits.totalMb())+Math.min(10,limits.photoMb()):limits.totalMb()) * MB,
         "Vượt dung lượng ảnh tham khảo.");
     var file = UUID.randomUUID();
-    var key = layout.drafts().write() + suffix(id, object, file);
+    var key = layout.drafts() + suffix(id, object, file);
     db.update(
         "insert into"
             + " order_draft_references(file_id,draft_id,object_id,request_id,bucket,object_key,size_bytes,width,height,sha256,status)"

@@ -51,6 +51,23 @@ class MediaValidationServiceImplTest {
     }
 
     @Test
+    void distinguishesUnmatchedStagingUploadsFromUnrelatedNotifications() {
+        when(storage.bucket()).thenReturn("dev");
+        for (String prefix : new String[]{"", "drone-media/", "e2e/test/drone-media/"}) {
+            assertThat(service.processObjectCreated("dev", prefix + "staging/missions/m/devices/d/a/1.jpg", "seq"))
+                    .isEqualTo(IMediaValidationService.Outcome.UNMATCHED_UPLOAD);
+        }
+        for (String path : new String[]{"drone-media/final/missions/m", "staging/orders/o", "other/file"}) {
+            assertThat(service.processObjectCreated("dev", path, "seq"))
+                    .isEqualTo(IMediaValidationService.Outcome.IGNORED);
+        }
+        assertThat(service.processObjectCreated("other", "staging/missions/m", "seq"))
+                .isEqualTo(IMediaValidationService.Outcome.IGNORED);
+        verify(inbox, never()).save(any());
+        org.mockito.Mockito.verifyNoInteractions(cleanup);
+    }
+
+    @Test
     void failedManualValidationKeepsManualTaskAndLocksAggregateFirst() {
         var asset = new MediaAsset();
         asset.setId("media-manual");

@@ -6,7 +6,7 @@ import java.util.Map;
 
 public interface IMediaObjectStorage {
 
-    default StorageLayout layout() { return StorageLayout.legacy(prefix()); }
+    default StorageLayout layout() { return StorageLayout.DEFAULT; }
 
     StoredObject put(String key, String contentType, long contentLength,
                      InputStream inputStream, String diagnosticPrefix);
@@ -46,7 +46,6 @@ public interface IMediaObjectStorage {
 
     String bucket();
 
-    String prefix();
 
     long presignedUrlExpiresSeconds();
 

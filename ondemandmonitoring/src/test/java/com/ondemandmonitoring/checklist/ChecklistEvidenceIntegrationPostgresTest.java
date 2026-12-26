@@ -81,6 +81,32 @@ class ChecklistEvidenceIntegrationPostgresTest extends OrderMissionPostgresTest 
         executionService.update(mission,row.getId(),request);
     }
     BatchChecklistEvidenceRequest attachRequest(String mission,String asset) {var row=row(mission);return new BatchChecklistEvidenceRequest(asset,List.of(new BatchChecklistEvidenceRequest.Target(row.getId(),row.getVersion())),null);}
+    @Test void flightRequiresStartAndLinkedEvidenceAndReopensOnDetach() {
+        String mission = mission(1);
+        setStatus(mission, MissionStatus.IN_PROGRESS);
+        String media = asset(mission, MediaStatus.AVAILABLE);
+        assertEquals(ErrorCode.CHECKLIST_EXECUTION_TRANSITION_INVALID,
+                assertThrows(ApiException.class, () -> complete(mission)).getErrorCode());
+        assertEquals(ErrorCode.CHECKLIST_EXECUTION_TRANSITION_INVALID,
+                assertThrows(ApiException.class, () -> evidenceService.attach(mission, attachRequest(mission, media))).getErrorCode());
+        var item = row(mission);
+        var start = new ChecklistExecutionUpdateRequest();
+        start.setExpectedVersion(item.getVersion());
+        start.setAssessmentStatus(item.getAssessmentStatus());
+        start.setExecutionStatus(ChecklistExecutionStatus.IN_PROGRESS);
+        executionService.update(mission, item.getId(), start);
+        assertEquals(ErrorCode.CHECKLIST_NOT_READY,
+                assertThrows(ApiException.class, () -> complete(mission)).getErrorCode());
+        var link = evidenceService.attach(mission, attachRequest(mission, media)).getFirst();
+        assertEquals(ChecklistExecutionStatus.IN_PROGRESS, row(mission).getExecutionStatus());
+        complete(mission);
+        var done = row(mission);
+        assertEquals(ChecklistExecutionStatus.COMPLETED, done.getExecutionStatus());
+        evidenceService.detach(mission, done.getId(), link.getEvidenceId(), done.getVersion(), null);
+        assertEquals(ChecklistExecutionStatus.IN_PROGRESS, row(mission).getExecutionStatus());
+        assertNull(row(mission).getCompletedAt());
+    }
+
     @Test void lastDetachWaitsReattachmentCancelsAndWorkerOnlyDeletesTheUnusedFile() {
         String mission=mission(2), shared=asset(mission,MediaStatus.AVAILABLE);
         String reserve=asset(mission,MediaStatus.AVAILABLE);

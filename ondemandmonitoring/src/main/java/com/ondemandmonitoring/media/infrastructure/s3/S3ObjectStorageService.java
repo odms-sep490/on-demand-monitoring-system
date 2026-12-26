@@ -228,12 +228,6 @@ public class S3ObjectStorageService implements IMediaObjectStorage {
     }
 
     @Override
-    public String prefix() {
-        String prefix = clean(awsS3Properties.getPrefix());
-        return prefix == null ? "" : prefix.replaceAll("^/+|/+$", "");
-    }
-
-    @Override
     public long presignedUrlExpiresSeconds() {
         return PRESIGNED_URL_EXPIRES_SECONDS;
     }

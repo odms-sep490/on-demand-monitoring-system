@@ -102,7 +102,7 @@ class OrderDraftPostgresTest {
     IMediaObjectStorage storage() {
       var s = mock(IMediaObjectStorage.class);
       when(s.bucket()).thenReturn("test-bucket");
-      when(s.prefix()).thenReturn("test-only");
+      when(s.layout()).thenReturn(com.ondemandmonitoring.media.service.StorageLayout.DEFAULT);
       return s;
     }
 

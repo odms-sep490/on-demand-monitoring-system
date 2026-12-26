@@ -26,6 +26,8 @@ public interface IdentityProviderPort {
 
     void revoke(String refreshToken);
 
+    void signOutLinkedUser(String username);
+
     void globalSignOut(String accessToken);
 
     void addUserToGroup(String username, String role);

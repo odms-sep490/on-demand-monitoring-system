@@ -50,8 +50,6 @@ public class MediaProbeServiceImpl implements IMediaProbeService {
     @Value("${app.device-check.media-probe.max-bytes:262144}")
     private long maxBytes;
 
-    @Value("${app.device-check.media-probe.prefix:diagnostics/media-probes}")
-    private String probePrefix;
 
     @Override
     public MediaProbeResponse verify(String runId, MediaProbeRequest request) {
@@ -94,8 +92,7 @@ public class MediaProbeServiceImpl implements IMediaProbeService {
             return fail(runId, "S3 bucket is not configured");
         }
 
-        String key = (StorageLayout.of(storage).v2() ? StorageLayout.of(storage).probes()
-                : ProbeObjectCleanupGuard.objectPrefix(storage.prefix(), probePrefix))
+        String key = StorageLayout.of(storage).probes()
                 + "/" + runId + "/" + UUID.randomUUID() + ".jpg";
         boolean cleanupVerified;
         try {

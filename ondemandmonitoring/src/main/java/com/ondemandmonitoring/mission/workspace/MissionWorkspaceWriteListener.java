@@ -2,6 +2,9 @@ package com.ondemandmonitoring.mission.workspace;
 
 import com.ondemandmonitoring.common.entity.BaseEntity;
 import java.util.*;
+import java.time.Instant;
+import com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents.Kind;
+import com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents.Window;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.event.spi.*;
 import org.hibernate.proxy.HibernateProxy;
@@ -22,6 +25,8 @@ public class MissionWorkspaceWriteListener implements PostInsertEventListener, P
     private static final Set<String> CHECKLIST = Set.of("checklist", "result", "permissions", "corrections");
     private static final Set<String> RESULT = Set.of("result", "permissions");
     private static final Set<String> PERMISSIONS = Set.of("permissions");
+    @org.springframework.beans.factory.annotation.Value("${app.realtime.planning:LEGACY}")
+    private MissionWorkspaceNotifier.Mode planning = MissionWorkspaceNotifier.Mode.LEGACY;
     private final JdbcTemplate db;
     private final MissionWorkspaceEvents events;
 
@@ -33,7 +38,7 @@ public class MissionWorkspaceWriteListener implements PostInsertEventListener, P
                 state(e.getPersister().getPropertyNames(), e.getOldState()));
     }
     @Override public boolean onPreDelete(PreDeleteEvent e) {
-        changed(e.getPersister().getEntityName(), e.getId(), state(e.getPersister().getPropertyNames(), e.getDeletedState()), Map.of());
+        changed(e.getPersister().getEntityName(), e.getId(), state(e.getPersister().getPropertyNames(), e.getDeletedState()), Map.of(), true);
         return false;
     }
     @Override public void onPostUpdateCollection(PostCollectionUpdateEvent e) { collection(e); }
@@ -47,6 +52,14 @@ public class MissionWorkspaceWriteListener implements PostInsertEventListener, P
     }
 
     void changed(String type, Object id, Map<String, Object> s, Map<String, Object> old) {
+        changed(type, id, s, old, false);
+    }
+
+    private static Window window(Map<String, Object> state) {
+        return state.isEmpty() ? null : new Window((Instant) state.get("scheduledStartAt"), (Instant) state.get("scheduledEndAt"));
+    }
+
+    private void changed(String type, Object id, Map<String, Object> s, Map<String, Object> old, boolean deleting) {
         if (!type.startsWith("com.ondemandmonitoring.")) return;
         String name = type.substring(type.lastIndexOf('.') + 1);
         switch (name) {
@@ -55,13 +68,24 @@ public class MissionWorkspaceWriteListener implements PostInsertEventListener, P
                 Set<String> previous = new HashSet<>(db.queryForList("""
                         select u.id from users u join roles r on r.role_id=u.role_id
                         where u.is_active and r.is_active and (r.code in ('MANAGER','ADMIN') or
-                        (r.code='STAFF' and exists(select 1 from mission_staff_assignments a where a.mission_id=? and a.staff_id=u.id)))
-                        """, String.class, id));
+                        (r.code='STAFF' and exists(select 1 from mission_staff_assignments a where a.mission_id=? and a.staff_id=u.id
+                            and (? or (a.is_current and a.released_at is null)))))
+                        """, String.class, id, planning != MissionWorkspaceNotifier.Mode.LIVE));
                 record(Objects.toString(id, null), MissionWorkspaceEvents.ALL, previous);
+                Window before = window(deleting ? s : old);
+                Window after = deleting ? null : window(s);
+                Kind kind = deleting ? Kind.REMOVED : old.isEmpty() ? Kind.MISSION_CREATED
+                        : !Objects.equals(before, after) ? Kind.SCHEDULE_CHANGED : Kind.PLANNING_CHANGED;
+                events.plan(id.toString(), kind, stringId(s.get("order")), before, after);
                 Object correction = id(s.get("inspectionCorrection"));
                 if (correction != null) query("select mission_id from mission_inspection_corrections where id=?", correction, CHECKLIST, Set.of());
             }
-            case "MissionChecklistExecution", "MissionChecklistAssignment", "MissionChecklistEvidence" ->
+            case "MissionChecklistAssignment" -> {
+                String missionId = (String) s.get("missionId");
+                record(missionId, CHECKLIST, Set.of());
+                events.plan(missionId, Kind.PLANNING_CHANGED, null, null, null);
+            }
+            case "MissionChecklistExecution", "MissionChecklistEvidence" ->
                 record((String) s.get("missionId"), CHECKLIST, Set.of());
             case "MissionEvidenceSubmission" -> record(stringId(s.get("mission")), CHECKLIST, Set.of());
             case "MissionResult" -> record(stringId(s.get("mission")), RESULT, Set.of());
@@ -74,9 +98,24 @@ public class MissionWorkspaceWriteListener implements PostInsertEventListener, P
                 query("select mission_id from drone_media where id=?", id(s.get("media")), MissionWorkspaceEvents.ALL, Set.of());
             case "MissionStaffAssignment" -> {
                 String staff = stringId(s.get("staff"));
-                record(stringId(s.get("mission")), PERMISSIONS, staff == null ? Set.of() : Set.of(staff));
+                String missionId = stringId(s.get("mission"));
+                Set<String> previous = new HashSet<>();
+                if (planning != MissionWorkspaceNotifier.Mode.LIVE) {
+                    record(missionId, PERMISSIONS, staff == null ? Set.of() : Set.of(staff));
+                    break;
+                }
+                if (staff != null && (deleting || !Boolean.FALSE.equals(old.get("isCurrent")))) previous.add(staff);
+                String former = stringId(old.get("staff"));
+                if (former != null && !Boolean.FALSE.equals(old.get("isCurrent"))) previous.add(former);
+                record(missionId, PERMISSIONS, previous);
+                events.plan(missionId, Kind.ASSIGNMENT_CHANGED, null, null, null);
             }
-            case "MissionDeviceAssignment", "MissionWeatherCheck", "PersistedPreDeviceCheck", "PersistedPostDeviceCheck" ->
+            case "MissionDeviceAssignment" -> {
+                String missionId = stringId(s.get("mission"));
+                record(missionId, PERMISSIONS, Set.of());
+                events.plan(missionId, Kind.DEVICE_CHANGED, null, null, null);
+            }
+            case "MissionWeatherCheck", "PersistedPreDeviceCheck", "PersistedPostDeviceCheck" ->
                 record(stringId(s.get("mission")), PERMISSIONS, Set.of());
             case "ControlHandover" -> query("select mission_id from mission_staff_assignments where id=?", id(s.get("staffAssignment")), PERMISSIONS, Set.of());
             case "PersistedPreDeviceCheckItem" -> query("select mission_id from persisted_pre_device_check where id=?", id(s.get("preDeviceCheck")), PERMISSIONS, Set.of());

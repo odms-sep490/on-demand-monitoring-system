@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class OrderPolicyService {
-    public static final String CURRENT_VERSION = "2026-12-06";
+    public static final String CURRENT_VERSION = "2026-12-23";
     public record Section(String heading, List<String> paragraphs) {}
     public record Document(String title, List<Section> sections) {}
     public record Translation(Document terms, Document privacy) {}

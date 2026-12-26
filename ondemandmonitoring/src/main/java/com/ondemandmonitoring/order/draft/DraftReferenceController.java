@@ -75,8 +75,7 @@ public class DraftReferenceController {
             .filter(
                 f ->
                     f.bucket().equals(storage.bucket())
-                        && StorageLayout.of(storage).drafts().matches(
-                            f.key(), DraftReferenceRepository.suffix(id, f.object(), fileId)))
+                        && (StorageLayout.of(storage).drafts() + DraftReferenceRepository.suffix(id, f.object(), fileId)).equals(f.key()))
             .findFirst()
             .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
     try (var in = storage.open(ref.bucket(), ref.key()).inputStream()) {

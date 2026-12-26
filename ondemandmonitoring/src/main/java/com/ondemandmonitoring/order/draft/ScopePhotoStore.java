@@ -60,7 +60,7 @@ from order_scope_files s join order_draft_references r on r.file_id=s.file_id
   }
 
   private String destination(Photo p) {
-    return StorageLayout.of(storage).references().write() + suffix(p);
+    return StorageLayout.of(storage).references() + suffix(p);
   }
 
   private String suffix(Photo p) {
@@ -73,10 +73,10 @@ from order_scope_files s join order_draft_references r on r.file_id=s.file_id
   }
 
   private boolean valid(Photo p) {
+    var layout = StorageLayout.of(storage);
     return p.bucket.equals(storage.bucket())
-        && StorageLayout.of(storage).drafts().matches(
-            p.source, DraftReferenceRepository.suffix(p.draft, p.object, p.file))
-        && (p.permanent == null || StorageLayout.of(storage).references().matches(p.permanent, suffix(p)));
+        && (layout.drafts() + DraftReferenceRepository.suffix(p.draft, p.object, p.file)).equals(p.source)
+        && (p.permanent == null || (layout.references() + suffix(p)).equals(p.permanent));
   }
 
   private byte[] verified(Photo p, String key) {

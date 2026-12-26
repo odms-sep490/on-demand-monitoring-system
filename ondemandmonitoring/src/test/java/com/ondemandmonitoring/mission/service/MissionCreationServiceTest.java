@@ -109,6 +109,8 @@ class MissionCreationServiceTest {
         var handoff = mock(com.ondemandmonitoring.mission.service.impl.EvidenceHandoffPolicy.class);
         when(handoff.editable("m")).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(auth, "evidenceHandoff", handoff);
+        org.springframework.test.util.ReflectionTestUtils.setField(auth, "deviceAssignments",
+                mock(com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentRepository.class));
         assertFalse(auth.canViewMission("m"));
         mission.setOrder(new com.ondemandmonitoring.order.domain.Order());
         mission.getOrder().setExecutionPlan(null);

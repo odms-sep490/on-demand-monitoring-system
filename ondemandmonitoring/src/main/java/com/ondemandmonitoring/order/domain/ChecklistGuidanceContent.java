@@ -56,6 +56,15 @@ public record ChecklistGuidanceContent(String description, List<String> executio
         return missingSections(content).isEmpty();
     }
 
+    public static boolean hasAnyContent(ChecklistGuidanceContent content) {
+        if (content == null) return false;
+        ChecklistGuidanceContent normalized = normalize(content);
+        return normalized.description() != null
+                || !normalized.executionSteps().isEmpty()
+                || !normalized.inputRequirements().isEmpty()
+                || !normalized.expectedOutputs().isEmpty();
+    }
+
     private static List<String> normalizeSection(String name, List<String> lines) {
         LinkedHashSet<String> values = new LinkedHashSet<>();
         if (lines != null) {

@@ -87,7 +87,7 @@ public final class ChecklistContract {
       30, // referencesPerOrder
       5, // referencesPerObject
       3, // referencesPerRequest
-      20, // objectsPerOrder
+      10, // objectsPerOrder
       5, // servicesPerObject
       50, // applicationsPerOrder
       3, // customServicesPerObject

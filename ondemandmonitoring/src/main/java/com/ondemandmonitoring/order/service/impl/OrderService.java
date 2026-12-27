@@ -118,6 +118,10 @@ public class OrderService implements IOrderService {
     @org.springframework.beans.factory.annotation.Autowired
     com.ondemandmonitoring.mission.repository.MissionRepository missionRepository;
 
+    @lombok.experimental.NonFinal
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
+
     MonitoringAreaService monitoringAreas;
 
     private String validateServiceArea(Point point, Polygon area) {
@@ -133,6 +137,9 @@ public class OrderService implements IOrderService {
     public OrderCreateResponse startReview(String orderId) {
         Order order = orderRepository.findByIdForUpdate(orderId).or(() -> orderRepository.findById(orderId))
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
+        if (reviewRecords != null) {
+            reviewRecords.initialize(order);
+        }
         if (order.getOrderStatus() == OrderStatus.UNDER_REVIEW) {
             return toResponse(order);
         }
@@ -141,7 +148,18 @@ public class OrderService implements IOrderService {
         }
         orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setOrderStatus(OrderStatus.UNDER_REVIEW);
-        return toResponse(orderRepository.save(order));
+        OrderCreateResponse saved = toResponse(orderRepository.save(order));
+        if (workflow != null) {
+            workflow.syncReviewStarted(orderId, currentActorId());
+        }
+        return saved;
+    }
+
+    private String currentActorId() {
+        String id = authenticatedUserResolver.getCurrentUserId();
+        if (id != null) return id;
+        User current = authenticatedUserResolver.getCurrentUser();
+        return current != null ? current.getId() : null;
     }
 
     @Override
@@ -195,7 +213,12 @@ public class OrderService implements IOrderService {
         if (manager) {
             refunds.requestDepositRefundOnOrderCancellation(orderId, cancellationNote);
         }
-        return toResponse(orderRepository.save(order));
+        OrderCreateResponse saved = toResponse(orderRepository.save(order));
+        if (workflow != null) {
+            String actorId = customer != null ? customer.getId() : currentActorId();
+            workflow.syncFinished(orderId, actorId, cancellationNote != null ? cancellationNote : "Order cancelled");
+        }
+        return saved;
     }
 
     @Override
@@ -212,9 +235,9 @@ public class OrderService implements IOrderService {
         if (order.getOrderStatus() != OrderStatus.UNDER_REVIEW) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Only UNDER_REVIEW orders can be approved");
         }
-        if (order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.NOT_REQUIRED
-                && order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.APPROVED
-                && order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.PENDING_PERMIT) {
+        if (order.ensureFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.NOT_REQUIRED
+                && order.ensureFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.APPROVED
+                && order.ensureFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.PENDING_PERMIT) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Order legal review is not ready for approval");
         }
@@ -248,14 +271,15 @@ public class OrderService implements IOrderService {
         if (request.status() == LegalReviewStatus.REJECTED && reason == null) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "A reason is required for an unsuitable area");
         }
-        order.getFlightAreaReview().setLegalReviewStatus(request.status());
-        order.getFlightAreaReview().setFlightAreaReviewReason(reason);
-        order.getFlightAreaReview().setFlightAreaReviewNote(note);
+        var areaReview = order.ensureFlightAreaReview();
+        areaReview.setLegalReviewStatus(request.status());
+        areaReview.setFlightAreaReviewReason(reason);
+        areaReview.setFlightAreaReviewNote(note);
         if (request.requestedScopeFeasible() != null) {
-            order.getFlightAreaReview().setRequestedScopeFeasible(request.requestedScopeFeasible());
+            areaReview.setRequestedScopeFeasible(request.requestedScopeFeasible());
         }
-        order.getFlightAreaReview().setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
-        order.getFlightAreaReview().setFlightAreaReviewedAt(Instant.now());
+        areaReview.setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
+        areaReview.setFlightAreaReviewedAt(Instant.now());
         return toResponse(orderRepository.save(order));
     }
 
@@ -266,10 +290,11 @@ public class OrderService implements IOrderService {
         Order order = orderRepository.findByIdForUpdate(orderId).or(() -> orderRepository.findById(orderId))
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
         // The permit may still be pending after the order was approved and invoiced.
+        var areaReview = order.ensureFlightAreaReview();
         if ((order.getOrderStatus() != OrderStatus.PENDING
                 && order.getOrderStatus() != OrderStatus.UNDER_REVIEW
                 && order.getOrderStatus() != OrderStatus.APPROVED)
-                || order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.PENDING_PERMIT) {
+                || areaReview.getLegalReviewStatus() != LegalReviewStatus.PENDING_PERMIT) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Only an order pending external permit verification can be resolved");
         }
@@ -277,12 +302,12 @@ public class OrderService implements IOrderService {
                 && request.status() != LegalReviewStatus.REJECTED) {
             throw new ApiException(ErrorCode.INVALID_REQUEST, "Resolution must be APPROVED or REJECTED");
         }
-        order.getFlightAreaReview().setLegalReviewStatus(request.status());
-        order.getFlightAreaReview().setFlightAreaReviewNote(trimToNull(request.note()));
-        order.getFlightAreaReview().setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
-        order.getFlightAreaReview().setFlightAreaReviewedAt(Instant.now());
+        areaReview.setLegalReviewStatus(request.status());
+        areaReview.setFlightAreaReviewNote(trimToNull(request.note()));
+        areaReview.setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
+        areaReview.setFlightAreaReviewedAt(Instant.now());
         if (request.status() == LegalReviewStatus.REJECTED) {
-            order.getFlightAreaReview().setFlightAreaReviewReason("Permit verification was rejected");
+            areaReview.setFlightAreaReviewReason("Permit verification was rejected");
         }
         return toResponse(orderRepository.save(order));
     }
@@ -300,19 +325,24 @@ public class OrderService implements IOrderService {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "A cancellation proposal cannot be created for a terminal order");
         }
-        if (order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.REJECTED) {
+        var areaReview = order.ensureFlightAreaReview();
+        if (areaReview.getLegalReviewStatus() != LegalReviewStatus.REJECTED) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "A permit cancellation proposal requires a rejected permit");
         }
-        order.getFlightAreaReview().setFlightAreaReviewReason("PERMIT_REJECTED_ORDER_CANCELLED");
-        order.getFlightAreaReview().setFlightAreaReviewNote(request.reason().trim());
-        order.getFlightAreaReview().setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
-        order.getFlightAreaReview().setFlightAreaReviewedAt(Instant.now());
+        areaReview.setFlightAreaReviewReason("PERMIT_REJECTED_ORDER_CANCELLED");
+        areaReview.setFlightAreaReviewNote(request.reason().trim());
+        areaReview.setFlightAreaReviewedBy(authenticatedUserResolver.getCurrentUser());
+        areaReview.setFlightAreaReviewedAt(Instant.now());
         orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.ORDER_STATUS_CHANGED));
         order.setOrderStatus(OrderStatus.CANCELLED);
         order.setCancellationReason(com.ondemandmonitoring.order.enums.OrderCancellationReason.PERMIT_REJECTED);
         order.setCancelledAt(Instant.now());
-        return toResponse(orderRepository.save(order));
+        OrderCreateResponse saved = toResponse(orderRepository.save(order));
+        if (workflow != null) {
+            workflow.syncFinished(orderId, currentActorId(), request.reason());
+        }
+        return saved;
     }
 
     @Override
@@ -606,6 +636,9 @@ public class OrderService implements IOrderService {
         order.setRejectReason(reason);
         order.setReviewAt(java.time.Instant.now());
         orderRepository.save(order);
+        if (workflow != null) {
+            workflow.syncFinished(orderId, currentActorId(), reason);
+        }
     }
 
     @Override
@@ -626,6 +659,9 @@ public class OrderService implements IOrderService {
                 "LOCATION".equalsIgnoreCase(requestedUpdateScope) ? "LOCATION" : "ADDITIONAL_INFORMATION");
         order.setReviewAt(java.time.Instant.now());
         orderRepository.save(order);
+        if (workflow != null) {
+            workflow.syncInformationRequested(orderId, currentActorId());
+        }
     }
 
     @Override
@@ -649,25 +685,26 @@ public class OrderService implements IOrderService {
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone());
         if (request.accessNotes() != null) order.setAccessNotes(request.accessNotes());
+        var compliance = order.ensureFlightCompliance();
         if (request.monitoringRelationship() != null) {
-            order.getFlightCompliance().setMonitoringRelationship(request.monitoringRelationship());
+            compliance.setMonitoringRelationship(request.monitoringRelationship());
         }
         if (request.monitoringAuthorizationConfirmed() != null) {
-            order.getFlightCompliance().setMonitoringAuthorizationConfirmed(request.monitoringAuthorizationConfirmed());
+            compliance.setMonitoringAuthorizationConfirmed(request.monitoringAuthorizationConfirmed());
         }
         if (request.monitoringAuthorizationDocuments() != null
                 && !request.monitoringAuthorizationDocuments().isEmpty()) {
             List<OrderAuthorizationDocument> uploaded =
                     validateAuthorizationDocuments(request.monitoringAuthorizationDocuments());
             List<OrderAuthorizationDocument> combined = new ArrayList<>(
-                    order.getFlightCompliance().getMonitoringAuthorizationDocuments() == null
-                            ? List.of() : order.getFlightCompliance().getMonitoringAuthorizationDocuments());
+                    compliance.getMonitoringAuthorizationDocuments() == null
+                            ? List.of() : compliance.getMonitoringAuthorizationDocuments());
             combined.addAll(uploaded);
             if (combined.size() > 10) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
                         "At most 10 authorization documents are allowed");
             }
-            order.getFlightCompliance().setMonitoringAuthorizationDocuments(combined);
+            compliance.setMonitoringAuthorizationDocuments(combined);
         }
         order.setDescription((order.getDescription() == null ? "" : order.getDescription().strip())
                 + "\n\nThông tin khách bổ sung: " + request.information().strip());
@@ -679,7 +716,11 @@ public class OrderService implements IOrderService {
         orderChanges.accept(new OrderChange(orderId, OrderChange.Kind.INFORMATION_SUBMITTED));
         reviewRecords.reopenFailed(order, request.information());
         if (scopeHistory != null) scopeHistory.updated(orderId, null, true, false, null);
-        return toResponse(orderRepository.save(order));
+        OrderCreateResponse saved = toResponse(orderRepository.save(order));
+        if (workflow != null) {
+            workflow.syncInformationSubmitted(orderId);
+        }
+        return saved;
     }
 
     @Override
@@ -771,6 +812,8 @@ public class OrderService implements IOrderService {
         }
         if (request.address() != null) order.setAddress(request.address().strip());
         boolean monitoringAreaChanged = false;
+        var areaReview = order.ensureFlightAreaReview();
+        var compliance = order.ensureFlightCompliance();
         if (request.longitude() != null || request.latitude() != null || request.coverageArea() != null) {
             if (request.longitude() == null || request.latitude() == null || request.coverageArea() == null) {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
@@ -781,7 +824,7 @@ public class OrderService implements IOrderService {
             monitoringAreaChanged = !java.util.Objects.equals(point, order.getPoint())
                     || !java.util.Objects.equals(targetArea, order.getTargetArea());
             if (monitoringAreaChanged || submittingLocationCorrection) {
-                order.getFlightAreaReview().setMonitoringAreaWarning(validateServiceArea(point, targetArea));
+                areaReview.setMonitoringAreaWarning(validateServiceArea(point, targetArea));
                 order.setPoint(MonitoringAreaService.representativePoint(targetArea));
                 order.setTargetArea(targetArea);
             }
@@ -799,12 +842,12 @@ public class OrderService implements IOrderService {
         if (request.siteContactName() != null) order.setSiteContactName(request.siteContactName().strip());
         if (request.siteContactPhone() != null) order.setSiteContactPhone(request.siteContactPhone().strip());
         if (request.accessNotes() != null) order.setAccessNotes(request.accessNotes().strip());
-        if (request.monitoringRelationship() != null) order.getFlightCompliance().setMonitoringRelationship(request.monitoringRelationship());
-        if (request.monitoringAuthorizationConfirmed() != null) order.getFlightCompliance().setMonitoringAuthorizationConfirmed(request.monitoringAuthorizationConfirmed());
+        if (request.monitoringRelationship() != null) compliance.setMonitoringRelationship(request.monitoringRelationship());
+        if (request.monitoringAuthorizationConfirmed() != null) compliance.setMonitoringAuthorizationConfirmed(request.monitoringAuthorizationConfirmed());
         if (request.removedAuthorizationDocumentIds() != null || request.monitoringAuthorizationDocuments() != null) {
             List<OrderAuthorizationDocument> combined = new ArrayList<>(
-                    order.getFlightCompliance().getMonitoringAuthorizationDocuments() == null
-                            ? List.of() : order.getFlightCompliance().getMonitoringAuthorizationDocuments());
+                    compliance.getMonitoringAuthorizationDocuments() == null
+                            ? List.of() : compliance.getMonitoringAuthorizationDocuments());
             if (request.removedAuthorizationDocumentIds() != null) {
                 combined.removeIf(document -> request.removedAuthorizationDocumentIds().contains(document.id()));
             }
@@ -815,11 +858,11 @@ public class OrderService implements IOrderService {
                 throw new ApiException(ErrorCode.INVALID_REQUEST,
                         "At most 10 authorization documents are allowed");
             }
-            order.getFlightCompliance().setMonitoringAuthorizationDocuments(combined);
+            compliance.setMonitoringAuthorizationDocuments(combined);
         }
-        if (request.permitStatus() != null) order.getFlightCompliance().setPermitStatus(request.permitStatus());
-        if (request.permitNumber() != null) order.getFlightCompliance().setPermitNumber(request.permitNumber().strip());
-        if (request.permitExpiresOn() != null) order.getFlightCompliance().setPermitExpiresOn(request.permitExpiresOn());
+        if (request.permitStatus() != null) compliance.setPermitStatus(request.permitStatus());
+        if (request.permitNumber() != null) compliance.setPermitNumber(request.permitNumber().strip());
+        if (request.permitExpiresOn() != null) compliance.setPermitExpiresOn(request.permitExpiresOn());
         if (request.preferredDateFrom() != null) order.setPreferredDateFrom(request.preferredDateFrom());
         if (request.startTime() != null || request.endTime() != null) {
             validateTimeWindow(request.startTime(), request.endTime());
@@ -859,19 +902,19 @@ public class OrderService implements IOrderService {
             // The previous legal review belongs to the old coordinates and must
             // never be shown as the verdict for the newly submitted area,
             // whatever state the order was edited from.
-            order.getFlightAreaReview().setLegalReviewStatus(LegalReviewStatus.NOT_REVIEWED);
-            order.getFlightAreaReview().setRequestedScopeFeasible(null);
-            order.getFlightAreaReview().setFlightAreaReviewReason(null);
-            order.getFlightAreaReview().setFlightAreaReviewNote(null);
-            order.getFlightAreaReview().setFlightAreaReviewedBy(null);
-            order.getFlightAreaReview().setFlightAreaReviewedAt(null);
-            order.getFlightCompliance().setPermitRequired(null);
-            order.getFlightCompliance().setPermitZoneName(null);
+            areaReview.setLegalReviewStatus(LegalReviewStatus.NOT_REVIEWED);
+            areaReview.setRequestedScopeFeasible(null);
+            areaReview.setFlightAreaReviewReason(null);
+            areaReview.setFlightAreaReviewNote(null);
+            areaReview.setFlightAreaReviewedBy(null);
+            areaReview.setFlightAreaReviewedAt(null);
+            compliance.setPermitRequired(null);
+            compliance.setPermitZoneName(null);
             reviewRecords.reopenFailed(order, "Khách hàng đã cập nhật lại khu vực giám sát");
         }
         if (scopeHistory != null) {
             scopeHistory.updated(orderId, request, submittingRequestedInformation,
-                    submittingLocationCorrection, order.getFlightAreaReview().getMonitoringAreaWarning());
+                    submittingLocationCorrection, areaReview.getMonitoringAreaWarning());
         }
         Order saved = orderRepository.save(order);
         if (pricingInputsChanged) checklistSnapshots.recalculate(saved);
@@ -921,17 +964,26 @@ public class OrderService implements IOrderService {
 
     private OrderCreateResponse toResponse(Order order) {
         var response = toResponses(List.of(order)).getFirst();
-        if (OrderServiceReader.multiple(order)) return response;
+        if (OrderServiceReader.multiple(order)) {
+            if (objectChecklistBridge != null && (response.getChecklistItems() == null || response.getChecklistItems().isEmpty())) {
+                var ctx = objectChecklistBridge.syncAndResolve(order, true);
+                var synced = checklistSnapshots.getByOrders(List.of(order.getId())).getOrDefault(order.getId(), List.of());
+                response.setChecklistItems(synced);
+                applyPublishedGuidance(response, publishedGuidanceByOrder(List.of(order)).get(order.getId()));
+                synced.forEach(item -> objectChecklistBridge.enrichCustomer(item, ctx));
+            }
+            return response;
+        }
         checklistSnapshots.enrichOrderResponse(order, response, true);
         return response;
     }
 
 
     private List<OrderCreateResponse> toResponses(List<Order> orders) {
-        var single = orders.stream().filter(o -> !OrderServiceReader.multiple(o)).toList();
         var views = serviceReader == null ? Map.<String,OrderServiceReader.View>of() : serviceReader.read(orders);
-        var snapshots = checklistSnapshots.getByOrders(single.stream().map(Order::getId).toList());
-        var publishedGuidance = publishedGuidanceByOrder(single);
+        var snapshots = checklistSnapshots.getByOrders(orders.stream().map(Order::getId).toList());
+        var publishedGuidance = publishedGuidanceByOrder(orders);
+        var single = orders.stream().filter(o -> !OrderServiceReader.multiple(o)).toList();
         var heads = scopeHistory != null && serviceReader != null
                 ? serviceReader.singleHeads(single) : Map.<String, java.util.UUID>of();
         var responses = orders.stream().map(order -> {
@@ -939,14 +991,21 @@ public class OrderService implements IOrderService {
             enrichCustomerProfile(response, order);
             if (OrderServiceReader.multiple(order)) {
                 OrderServiceReader.apply(response, views.get(order.getId()));
-                response.setChecklistItems(List.of());
-                return response;
+                response.setChecklistRevision(order.getChecklistRevision());
+                var orderItems = snapshots.getOrDefault(order.getId(), List.of());
+                response.setChecklistItems(orderItems);
+                applyPublishedGuidance(response, publishedGuidance.get(order.getId()));
+                if (objectChecklistBridge != null && !orderItems.isEmpty()) {
+                    var bridgeCtx = objectChecklistBridge.syncAndResolve(order, false);
+                    orderItems.forEach(item -> objectChecklistBridge.enrichCustomer(item, bridgeCtx));
+                }
+            } else {
+                response.setScopeRevisionId(heads.get(order.getId()));
+                OrderServiceReader.single(response);
+                response.setChecklistItems(snapshots.getOrDefault(order.getId(), List.of()));
+                applyPublishedGuidance(response, publishedGuidance.get(order.getId()));
+                checklistSnapshots.enrichOrderResponse(order, response, false);
             }
-            response.setScopeRevisionId(heads.get(order.getId()));
-            OrderServiceReader.single(response);
-            response.setChecklistItems(snapshots.getOrDefault(order.getId(), List.of()));
-            applyPublishedGuidance(response, publishedGuidance.get(order.getId()));
-            checklistSnapshots.enrichOrderResponse(order, response, false);
             if (order.getOrderStatus() == OrderStatus.APPROVED) {
                 invoiceRepository.findByOrderId(order.getId()).ifPresentOrElse(invoice -> {
                     response.setDepositSatisfied(
@@ -995,7 +1054,7 @@ public class OrderService implements IOrderService {
         var guidanceByItem = snapshot.items().stream().collect(Collectors.toMap(
                 ChecklistGuidanceSnapshot.Item::itemId, g -> g));
         for (var item : response.getChecklistItems()) {
-            if (item.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM) continue;
+            if (item.getSourceType() == OrderChecklistSourceType.SERVICE_TEMPLATE) continue;
             var guidance = guidanceByItem.get(item.getId());
             if (guidance == null || guidance.checklistRevision() != item.getChecklistRevision()) continue;
             item.setDescription(guidance.description());

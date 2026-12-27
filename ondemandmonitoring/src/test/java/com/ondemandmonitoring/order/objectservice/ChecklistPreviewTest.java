@@ -204,4 +204,33 @@ class ChecklistPreviewTest {
     assertTrue(result.tasks().stream().flatMap(x->x.sources().stream())
         .anyMatch(s->s.conditional() && s.outcome()==Outcome.REQUIRED));
   }
+  @Test void allowsCustomWorkToOverrideRequiredSuggestionAndCoverService() {
+    var draft=body(a);
+    var custom=new Request(UUID.randomUUID(),Kind.WORK,"Custom overview","Fly 40m above entrance","Clear view",
+        null,4,0,null,List.of(),List.of(new Target(Level.SERVICE,alpha,a.applicationId(),null,null,null)),
+        null,"Top-down","GEN01");
+    var overrides=ChecklistRequests.customOverrides(draft,List.of(custom));
+    var drop=new Choice(a.applicationId(),"GEN01",DESELECTED,null);
+    var result=calculate(draft,rules,List.of(drop),List.of(),overrides);
+    var uncovered=new ArrayList<>(result.uncovered());
+    var snapshots=ChecklistRequests.validate(draft,result,List.of(custom));
+    ChecklistRequests.applyCoverage(draft,snapshots,uncovered);
+    assertTrue(uncovered.isEmpty());
+    assertEquals(0,result.order().totals().images());
+    assertEquals("GEN01",snapshots.getFirst().original().sourceCode());
+    assertEquals("Top-down",snapshots.getFirst().original().angles());
+    var freeDrop=calculate(draft,rules,List.of(drop),List.of(),Set.of(),true);
+    assertTrue(freeDrop.uncovered().contains(a.applicationId()));
+  }
+  @Test void freeEditSelectsAllSuggestionsRegardlessOfLegacyMode() {
+    var mixed=List.of(
+        rule(first,"GEN01",Mode.REQUIRED,null),
+        rule(first,"GEN02",Mode.RECOMMENDED,null),
+        rule(first,"GEN07",Mode.OPTIONAL,null));
+    var result=calculate(body(a),mixed,List.of(),List.of(),Set.of(),true);
+    assertEquals(3,result.tasks().size());
+    assertTrue(result.tasks().stream().flatMap(t->t.sources().stream()).allMatch(Source::selected));
+    assertTrue(result.tasks().stream().flatMap(t->t.sources().stream())
+        .allMatch(s->s.outcome()==Outcome.RECOMMENDED));
+  }
 }

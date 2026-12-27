@@ -44,7 +44,12 @@ public class ChecklistDraftService {
       @Size(max=64) String confirmation,boolean ready,boolean acceptWarnings,
       @Size(max=60) List<@NotNull @Valid Request> requests,
       @Size(max=250) List<@NotNull @Valid Poi> pois,
-      @Size(max=30) List<@NotNull @Valid Photo> photos,@Valid Action action) {
+      @Size(max=30) List<@NotNull @Valid Photo> photos,@Valid Action action,
+      @Size(max=50) Map<@NotNull UUID, @NotNull @Size(max=60) List<@NotBlank @Size(max=48) String>> checklistOrder) {
+    public Command(long version,UUID operationId,List<Choice> choices,String confirmation,
+                   boolean ready,boolean acceptWarnings,List<Request> requests,List<Poi> pois,List<Photo> photos,Action action) {
+      this(version,operationId,choices,confirmation,ready,acceptWarnings,requests,pois,photos,action,null);
+    }
     public Command(long version,UUID operationId,List<Choice> choices,String confirmation,
                    boolean ready,boolean acceptWarnings,List<Request> requests,List<Poi> pois,List<Photo> photos) {
       this(version,operationId,choices,confirmation,ready,acceptWarnings,requests,pois,photos,null);
@@ -225,6 +230,7 @@ public class ChecklistDraftService {
     var previous=scope.remove("checklistRequests");
     var storedPois=scope.remove("pois");
     var oldPhotos=scope.remove("checklistPhotos");
+    var storedOrder=scope.remove("checklistOrder");
     scope.remove("photoFileIds");
     scope.remove("poiCoverage");
     if(row.schema()==3) {
@@ -258,18 +264,27 @@ public class ChecklistDraftService {
     var coverage=ChecklistPois.validate(db,body,pois,prior,poiWarnings);
     scope.set("pois",JSON.valueToTree(pois));
     scope.set("poiCoverage",JSON.valueToTree(coverage));
-    var result=published.load(body,choices,pois);
+    var requests=command.requests();
+    if(requests==null) requests=previous==null ? List.of() :
+        Arrays.stream(JSON.convertValue(previous,ChecklistRequests.Snapshot[].class))
+            .map(ChecklistRequests.Snapshot::original).toList();
+    var customWorkOverrides=ChecklistRequests.customOverrides(body,requests);
+    var result=published.load(body,choices,pois,customWorkOverrides,true);
     ChecklistPois.checkLinks(pois,result,poiWarnings);
     var names=scope.putObject("serviceNames");
     catalog.profiles().stream().filter(p->body.serviceApplications().stream().anyMatch(a->p.id().equals(a.serviceId())))
         .forEach(p->names.putObject(p.id().toString()).put("vi",p.nameVi()).put("en",p.nameEn()));
     // Older clients omit requests. Only an explicit empty list clears saved originals.
-    var requests=command.requests();
-    if(requests==null) requests=previous==null ? List.of() :
-        Arrays.stream(JSON.convertValue(previous,ChecklistRequests.Snapshot[].class))
-            .map(ChecklistRequests.Snapshot::original).toList();
     var snapshots=ChecklistRequests.validate(body,result,requests,pois);
     if(!snapshots.isEmpty()) scope.set("checklistRequests",JSON.valueToTree(snapshots));
+    var uncovered=new ArrayList<>(result.uncovered());
+    ChecklistRequests.applyCoverage(body,snapshots,uncovered);
+    Map<UUID,List<String>> orderMap=command.checklistOrder();
+    if(orderMap==null && storedOrder!=null) {
+      orderMap=JSON.convertValue(storedOrder,new com.fasterxml.jackson.core.type.TypeReference<Map<UUID,List<String>>>(){});
+    }
+    if(orderMap!=null && !orderMap.isEmpty()) scope.set("checklistOrder",JSON.valueToTree(orderMap));
+    result=new ChecklistPreview.Result(sortTasks(result.tasks(),orderMap),List.copyOf(uncovered),result.advice());
     var complete=result;
     if(filter!=null && (!filter.paused().isEmpty() || filter.boundary()!=null)) {
       scope.set("checklistFilter",JSON.valueToTree(filter));
@@ -279,7 +294,10 @@ public class ChecklistDraftService {
       var active=new OrderDraft.Body(body.step(),body.catalogVersion(),body.area(),body.objects(),body.reasons(),
           body.schemaVersion(),body.serviceConfigVersion(),body.serviceApplications().stream()
           .filter(a->!suspended.contains(a.applicationId())).toList(),body.customServiceRequests(),body.pairReasons());
-      result=published.load(active,choices.stream().filter(c->!suspended.contains(c.applicationId())).toList(),pois);
+      var sub=published.load(active,choices.stream().filter(c->!suspended.contains(c.applicationId())).toList(),pois,customWorkOverrides,true);
+      var subUncovered=new ArrayList<>(sub.uncovered());
+      ChecklistRequests.applyCoverage(active,snapshots,subUncovered);
+      result=new ChecklistPreview.Result(sortTasks(sub.tasks(),orderMap),List.copyOf(subUncovered),sub.advice());
     }
     var blocking=result.blocking();
     if(!suspended.isEmpty()) blocking.add("SUSPENDED_APPLICATIONS");
@@ -335,11 +353,31 @@ public class ChecklistDraftService {
       count(overrides,"durationSeconds","seconds",main,main==null?null:main.seconds());
     }
     var previewView=new Row(row.id(),row.version(),3,scope).view(digest(List.of(user,row.id(),command.version(),
-        command.operationId(),digest(action),choices,rules,body.catalogVersion(),body.serviceConfigVersion(),command.ready(),command.acceptWarnings(),snapshots,pois,coverage,photos,suspended)));
+        command.operationId(),digest(action),choices,rules,body.catalogVersion(),body.serviceConfigVersion(),command.ready(),command.acceptWarnings(),snapshots,pois,coverage,photos,suspended,orderMap==null?Map.of():orderMap)));
     if(batch==null) return previewView;
     boolean allowed=batch.applicable() && blocking.stream().allMatch("SUSPENDED_APPLICATIONS"::equals)
         && complete.blocking().isEmpty();
     return new View(row.id(),row.version(),previewView.body(),allowed?previewView.confirmation():null,1,1,1,1,batch.lines());
+  }
+
+  private static List<Task> sortTasks(List<Task> tasks, Map<UUID,List<String>> orderMap) {
+    if(orderMap==null || orderMap.isEmpty()) return tasks;
+    var indexed=new ArrayList<Task>(tasks);
+    var originalIndex=new HashMap<Task,Integer>();
+    for(int i=0;i<tasks.size();i++) originalIndex.put(tasks.get(i),i);
+    indexed.sort((a,b)->{
+      int objCmp=a.objectId().compareTo(b.objectId());
+      if(objCmp!=0) return Integer.compare(originalIndex.get(a),originalIndex.get(b));
+      var list=orderMap.get(a.objectId());
+      if(list==null || list.isEmpty()) return Integer.compare(originalIndex.get(a),originalIndex.get(b));
+      int ia=list.indexOf(a.code());
+      int ib=list.indexOf(b.code());
+      if(ia>=0 && ib>=0) return Integer.compare(ia,ib);
+      if(ia>=0) return -1;
+      if(ib>=0) return 1;
+      return Integer.compare(originalIndex.get(a),originalIndex.get(b));
+    });
+    return List.copyOf(indexed);
   }
 
   private static void count(ObjectNode node,String key,String name,EvidencePlan.Input main,Integer value) {
@@ -431,5 +469,34 @@ public class ChecklistDraftService {
         VALUES (?,?,?,?)
         """,id,command.operationId(),hash,result.version());
     return result.view(null);
+  }
+
+  @Transactional
+  public OrderDraft reopenServices(UUID id, long version) {
+    String user = actor.getCurrentUserId();
+    var row = load(user, id, true);
+    if (row.version() != version) throw stale();
+    var scope = row.body().deepCopy();
+    scope.retain("area", "objects", "reasons", "catalogVersion", "serviceConfigVersion",
+        "serviceApplications", "customServiceRequests", "pairReasons");
+    scope.put("schemaVersion", 2).put("step", "SERVICES");
+    String encoded = JSON.valueToTree(scope).toString();
+    if (db.update("""
+        UPDATE order_drafts SET schema_version=2, version=version+1, body=?::jsonb,
+          updated_at=now(), expires_at=now()+interval '30 days'
+        WHERE id=? AND user_id=? AND version=? AND status='ACTIVE' AND order_id IS NULL
+          AND expires_at>clock_timestamp()
+        """, encoded, id, user, version) != 1) throw stale();
+    return db.query("""
+        SELECT id,version,updated_at,expires_at,body FROM order_drafts WHERE id=? AND user_id=?
+        """, (r, i) -> {
+          try {
+            return new OrderDraft(r.getObject(1, UUID.class), r.getLong(2),
+                r.getTimestamp(3).toInstant(), r.getTimestamp(4).toInstant(),
+                JSON.readValue(r.getString(5), OrderDraft.Body.class));
+          } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+          }
+        }, id, user).stream().findFirst().orElseThrow(ChecklistDraftService::stale);
   }
 }

@@ -30,4 +30,7 @@ public class ChecklistDraftController {
   @PutMapping public ApiResponse<View> save(@PathVariable UUID id,@Valid @RequestBody Command command) {
     return ApiResponse.ok(service.save(id,command));
   }
+  @PostMapping("/reopen-services") public ApiResponse<OrderDraft> reopenServices(@PathVariable UUID id, @RequestParam long version) {
+    return ApiResponse.ok(service.reopenServices(id, version));
+  }
 }

@@ -222,6 +222,72 @@ public class OrderWorkflowService {
         return result;
     }
 
+    private boolean hasWorkflowTable() {
+        return Boolean.TRUE.equals(db.queryForObject(
+                "select to_regclass('order_workflows') is not null", Boolean.class));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void syncReviewStarted(String orderId, String reviewerId) {
+        if (reviewerId == null || !hasWorkflowTable()) return;
+        db.update("""
+            UPDATE order_workflows
+            SET stage='INITIAL_REVIEW', workflow_version=workflow_version+1,
+                manager_id=coalesce(manager_id, ?), entered_at=greatest(clock_timestamp(), entered_at),
+                due_at=null, stage_clock_version=null
+            WHERE order_id=? AND stage='SUBMITTED'
+            """, reviewerId, orderId);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void syncInformationRequested(String orderId, String actorId) {
+        if (!hasWorkflowTable()) return;
+        db.update("""
+            UPDATE order_workflows
+            SET stage='WAITING_CUSTOMER_RESPONSE', workflow_version=workflow_version+1,
+                manager_id=coalesce(manager_id, ?),
+                resume_stage=CASE WHEN stage IN ('INITIAL_REVIEW','FEASIBILITY_REVIEW','SURVEY','SCOPE_PREPARATION')
+                  THEN stage ELSE 'INITIAL_REVIEW' END,
+                request_kind='INFORMATION', request_id=?,
+                entered_at=greatest(clock_timestamp(), entered_at),
+                due_at=null, stage_clock_version=null
+            WHERE order_id=? AND (manager_id IS NOT NULL OR ? IS NOT NULL)
+              AND stage NOT IN ('FINISHED','WAITING_CUSTOMER_RESPONSE','SCOPE_CONFIRMATION','READY_FOR_QUOTATION')
+            """, actorId, UUID.randomUUID(), orderId, actorId);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void syncInformationSubmitted(String orderId) {
+        if (!hasWorkflowTable()) return;
+        db.update("""
+            UPDATE order_workflows
+            SET stage=CASE WHEN resume_stage IN ('INITIAL_REVIEW','FEASIBILITY_REVIEW','SURVEY','SCOPE_PREPARATION')
+                  THEN resume_stage ELSE 'INITIAL_REVIEW' END,
+                workflow_version=workflow_version+1,
+                resume_stage=null, request_kind=null, request_id=null,
+                entered_at=greatest(clock_timestamp(), entered_at),
+                due_at=null, stage_clock_version=null
+            WHERE order_id=? AND stage='WAITING_CUSTOMER_RESPONSE' AND request_kind='INFORMATION'
+              AND manager_id IS NOT NULL
+            """, orderId);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void syncFinished(String orderId, String actorId, String reason) {
+        if (actorId == null || !hasWorkflowTable()) return;
+        String safeReason = (reason == null || reason.isBlank()) ? "Order closed" : reason.strip();
+        if (safeReason.length() > 500) safeReason = safeReason.substring(0, 500);
+        db.update("""
+            UPDATE order_workflows
+            SET stage='FINISHED', workflow_version=workflow_version+1,
+                entered_at=t.ts, finished_at=t.ts, finished_by=?, finish_reason=?,
+                due_at=null, stage_clock_version=null,
+                resume_stage=null, request_kind=null, request_id=null
+            FROM (SELECT greatest(clock_timestamp(), entered_at) AS ts FROM order_workflows WHERE order_id=?) t
+            WHERE order_workflows.order_id=? AND order_workflows.stage<>'FINISHED'
+            """, actorId, safeReason, orderId, orderId);
+    }
+
     private static Timestamp timestamp(Instant instant) {
         return instant==null ? null : Timestamp.from(instant);
     }

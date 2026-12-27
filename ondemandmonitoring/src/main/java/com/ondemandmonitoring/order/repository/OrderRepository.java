@@ -1,6 +1,6 @@
 package com.ondemandmonitoring.order.repository;
 
-import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 
 import com.ondemandmonitoring.order.domain.Order;
 import com.ondemandmonitoring.order.enums.ChecklistPricingStatus;
@@ -30,7 +30,7 @@ public interface OrderRepository extends JpaRepository<Order, String>, com.ondem
     @Override
     default Optional<Order> findByIdForUpdate(String id) {
         var locked = lockOrderRow(id);
-        locked.ifPresent(OrderServiceReader::requireSingle);
+        // Allow both single-service and object-services orders to enter Manager review/quote mutations.
         return locked;
     }
 

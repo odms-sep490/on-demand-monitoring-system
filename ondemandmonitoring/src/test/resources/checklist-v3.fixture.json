@@ -108,7 +108,7 @@
       "referencesPerOrder": 30,
       "referencesPerObject": 5,
       "referencesPerRequest": 3,
-      "objectsPerOrder": 20,
+      "objectsPerOrder": 10,
       "servicesPerObject": 5,
       "applicationsPerOrder": 50,
       "customServicesPerObject": 3,

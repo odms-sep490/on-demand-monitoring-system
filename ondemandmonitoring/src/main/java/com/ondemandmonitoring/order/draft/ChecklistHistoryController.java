@@ -44,6 +44,8 @@ public class ChecklistHistoryController {
     if(entry.scopeId()==null) {
       var legacy=rows("""
           select jsonb_build_object('id',id,'key',coalesce(source_checklist_id,id),'title',content,
+            'description',description_snapshot,
+            'expectedOutputs',coalesce(nullif(expected_outputs_snapshot,'')::jsonb,'[]'::jsonb),
             'images',minimum_image_count,'videos',minimum_video_count,'sources','[]'::jsonb)
           from order_checklist_items where order_id=? and checklist_revision=? order by display_order,id
           """,order,revision);
@@ -51,7 +53,12 @@ public class ChecklistHistoryController {
     }
     var items=rows("""
         select jsonb_build_object('id',i.id,'key',i.item_key,'title',i.content,'objectId',i.object_id,
-          'objectName',v.item->>'name','images',i.minimum_image_count,'videos',i.minimum_video_count,
+          'objectName',v.item->>'name','sourceType',i.source_type,
+          'description',i.description_snapshot,
+          'expectedOutputs',coalesce(nullif(i.expected_outputs_snapshot,'')::jsonb,'[]'::jsonb),
+          'images',i.minimum_image_count,'videos',i.minimum_video_count,
+          'seconds',(select sum((g.requirement->'totals'->>'seconds')::int)
+             from order_checklist_evidence_requirements g where g.scope_id=i.scope_revision_id and g.item_key=i.item_key),
           'sources',(select jsonb_agg(jsonb_build_object('applicationId',s.application_id,'code',s.code,
              'intent',s.source->>'intent','name',r.snapshot->'serviceNames'->(s.source->>'serviceId'),
              'notes',s.source->>'notes') order by s.application_id)
@@ -67,7 +74,8 @@ public class ChecklistHistoryController {
         """,order,entry.scopeId());
     var requests=rows("""
         select jsonb_build_object('id',request_id,'name',request#>>'{original,name}',
-           'description',request#>>'{original,description}','location',request#>>'{original,location}',
+           'description',request#>>'{original,description}','angles',request#>>'{original,angles}',
+           'location',request#>>'{original,location}',
            'kind',request#>>'{original,kind}','targets',request#>'{original,targets}',
            'expectedResult',request#>>'{original,expectedResult}','priority',request#>>'{original,priority}',
            'images',request#>'{original,images}','videos',request#>'{original,videos}',

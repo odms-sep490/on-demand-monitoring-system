@@ -48,29 +48,64 @@ public class OrderSubmission {
 
     private static ApiException conflict(){return new ApiException(ErrorCode.CONCURRENT_UPDATE);}
 
-    @PostMapping("/api/orders/{order}/pending-revision")
-    @Transactional
-    public ApiResponse<Edit> edit(@PathVariable String order,@RequestParam long version) {
-        var rows=db.queryForList("""
-            select d.id,d.status,d.version from orders o join order_workflows w on w.order_id=o.id
+    private record PendingDraft(UUID id,String status,long version,String submittedBody) {}
+
+    private PendingDraft lockPendingDraft(String order,long version) {
+        var rows=db.query("""
+            select d.id,d.status,d.version,r.snapshot->>'body' as submitted_body
+            from orders o join order_workflows w on w.order_id=o.id
              join order_submission_sources s on s.order_id=o.id join order_drafts d on d.id=s.draft_id
              join order_scope_heads h on h.order_id=o.id
+             left join order_submission_receipts r
+               on r.order_id=o.id and r.draft_id=d.id and r.scope_id=h.current_id
             where o.id=? and o.user_id=? and d.user_id=o.user_id and d.order_id=o.id and o.version=?
               and h.current_id=d.base_scope_revision_id and o.order_status='PENDING' and w.stage='SUBMITTED'
               and w.manager_id is null and d.status in ('CONVERTED','ACTIVE') for update of o,w,d
-            """,order,actor.getCurrentUserId(),version);
+            """,(rs,i)->new PendingDraft(
+                rs.getObject("id",UUID.class),
+                rs.getString("status"),
+                rs.getLong("version"),
+                rs.getString("submitted_body")),
+            order,actor.getCurrentUserId(),version);
         if(rows.size()!=1) throw conflict();
-        var row=rows.getFirst();
-        UUID id=(UUID)row.get("id");
-        long next=(Long)row.get("version");
-        if("CONVERTED".equals(row.get("status"))) {
+        return rows.getFirst();
+    }
+
+    @PostMapping("/api/orders/{order}/pending-revision")
+    @Transactional
+    public ApiResponse<Edit> edit(@PathVariable String order,@RequestParam long version) {
+        var draft=lockPendingDraft(order,version);
+        long next=draft.version();
+        boolean hasSnapshot=draft.submittedBody()!=null;
+        if("CONVERTED".equals(draft.status()) || hasSnapshot) {
             db.update("""
-                update order_drafts set status='ACTIVE',version=version+1,updated_at=now(),
-                    expires_at=now()+interval '30 days' where id=?
-                """,id);
+                update order_drafts set status='ACTIVE',
+                    body=coalesce(?::jsonb,body),
+                    schema_version=case when ?::jsonb is not null then 3 else schema_version end,
+                    version=version+1,updated_at=now(),expires_at=now()+interval '30 days'
+                where id=?
+                """,draft.submittedBody(),draft.submittedBody(),draft.id());
             next++;
         }
-        return ApiResponse.ok(new Edit(id,next));
+        return ApiResponse.ok(new Edit(draft.id(),next));
+    }
+
+    @DeleteMapping("/api/orders/{order}/pending-revision")
+    @Transactional
+    public ApiResponse<Edit> cancelEdit(@PathVariable String order,@RequestParam long version) {
+        var draft=lockPendingDraft(order,version);
+        long next=draft.version();
+        if("ACTIVE".equals(draft.status())) {
+            db.update("""
+                update order_drafts set status='CONVERTED',
+                    body=coalesce(?::jsonb,body),
+                    schema_version=case when ?::jsonb is not null then 3 else schema_version end,
+                    version=version+1,updated_at=now()
+                where id=?
+                """,draft.submittedBody(),draft.submittedBody(),draft.id());
+            next++;
+        }
+        return ApiResponse.ok(new Edit(draft.id(),next));
     }
 
     @GetMapping("/api/order-drafts/{id}/receipt/{operation}")
@@ -142,6 +177,16 @@ public class OrderSubmission {
             db.update("""
                 insert into order_execution_plans(id,order_id,status,revision,version,created_at)
                 values (?,?,'DRAFT',0,0,now())
+                """,UUID.randomUUID().toString(),order);
+            db.update("""
+                insert into order_flight_area_reviews(id,order_id,created_at,version,legal_review_status)
+                values (?,?,now(),0,'NOT_REVIEWED')
+                on conflict(order_id) do nothing
+                """,UUID.randomUUID().toString(),order);
+            db.update("""
+                insert into order_flight_compliance(id,order_id,created_at,version,monitoring_authorization_confirmed)
+                values (?,?,now(),0,false)
+                on conflict(order_id) do nothing
                 """,UUID.randomUUID().toString(),order);
         }
         long revision=db.queryForObject("select checklist_revision+1 from orders where id=?",Long.class,order);

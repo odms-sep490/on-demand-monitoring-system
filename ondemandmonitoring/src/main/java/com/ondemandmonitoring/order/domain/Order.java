@@ -227,6 +227,22 @@ public class Order extends BaseEntity {
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<OrderDeliverable> deliverables = new ArrayList<>();
 
+    public OrderFlightAreaReview ensureFlightAreaReview() {
+        if (flightAreaReview == null) {
+            flightAreaReview = new OrderFlightAreaReview();
+        }
+        flightAreaReview.setOrder(this);
+        return flightAreaReview;
+    }
+
+    public OrderFlightCompliance ensureFlightCompliance() {
+        if (flightCompliance == null) {
+            flightCompliance = new OrderFlightCompliance();
+        }
+        flightCompliance.setOrder(this);
+        return flightCompliance;
+    }
+
     /** Gắn ngược đơn này vào các bản ghi con trước khi lưu hoặc cập nhật. */
     @PrePersist
     @PreUpdate

@@ -32,7 +32,7 @@ class OrderServiceReaderTest {
     }
 
     @Test
-    void readsWithoutLegacyServiceButRejectsLegacyWriteLock() {
+    void readsAndLocksWithoutLegacyServiceWhileLegacyLabelRemainsSingleOnly() {
         var order = Order.builder().serviceModel(Model.OBJECT_SERVICES).build();
         var dto = mapper.toResponse(order);
         assertEquals(Model.OBJECT_SERVICES, dto.getServiceModel());
@@ -40,6 +40,8 @@ class OrderServiceReaderTest {
         var repository = mock(OrderRepository.class);
         when(repository.lockOrderRow("order")).thenReturn(Optional.of(order));
         when(repository.findByIdForUpdate("order")).thenCallRealMethod();
-        assertThrows(ApiException.class, () -> repository.findByIdForUpdate("order"));
+        assertEquals(Optional.of(order), repository.findByIdForUpdate("order"));
+        assertThrows(ApiException.class, () -> OrderServiceReader.legacyLabel(order));
+        assertEquals("Dịch vụ theo đối tượng", OrderServiceReader.serviceLabel(order, null));
     }
 }

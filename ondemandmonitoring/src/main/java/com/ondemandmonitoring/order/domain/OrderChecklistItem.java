@@ -44,6 +44,10 @@ public class OrderChecklistItem extends BaseEntity {
         private Order order;
         @Column(name = "checklist_revision", nullable = false, updatable = false)
         private long checklistRevision = 1;
+        @Column(name = "scope_revision_id", updatable = false)
+        private java.util.UUID scopeRevisionId;
+        @Column(name = "object_id", updatable = false)
+        private java.util.UUID objectId;
         @Column(name = "item_key", updatable = false)
         private java.util.UUID itemKey;
         @ManyToOne(fetch = FetchType.LAZY)
@@ -85,32 +89,54 @@ public class OrderChecklistItem extends BaseEntity {
         @Column(name = "guidance_updated_at")
         private java.time.Instant guidanceUpdatedAt;
 
+        public boolean isCustomerAuthored() {
+                return sourceType == OrderChecklistSourceType.CUSTOMER_SELECTED
+                        || sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM;
+        }
+
+        public boolean hasCustomGuidanceContent() {
+                return ChecklistGuidanceContent.hasAnyContent(customGuidance);
+        }
+
         /** Current order guidance only; accepted quote consumers must resolve the quote snapshot. */
         public String getEffectiveDescription() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.description()) : descriptionSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.description();
+                }
+                return descriptionSnapshot;
         }
 
         public java.util.List<String> getEffectiveExecutionSteps() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.executionSteps()) : executionStepsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.executionSteps();
+                }
+                return executionStepsSnapshot;
         }
 
         public java.util.List<String> getEffectiveInputRequirements() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.inputRequirements()) : inputRequirementsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.inputRequirements();
+                }
+                return inputRequirementsSnapshot;
         }
 
         public java.util.List<String> getEffectiveExpectedOutputs() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.expectedOutputs()) : expectedOutputsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.expectedOutputs();
+                }
+                return expectedOutputsSnapshot;
         }
 
-        /** Custom guidance is ready only when complete and explicitly confirmed at its current version. */
+        /**
+         * Optional Manager guidance: items without Manager-authored guidance are immediately ready
+         * (Staff receives the customer request directly); any drafted Manager guidance must be
+         * confirmed at its current version.
+         */
         public boolean isGuidanceReady() {
-                return sourceType != OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        || (guidanceConfirmedVersion != null && guidanceConfirmedVersion == guidanceVersion
-                                && ChecklistGuidanceContent.isComplete(customGuidance));
+                if (!isCustomerAuthored() || !hasCustomGuidanceContent()) {
+                        return true;
+                }
+                return guidanceConfirmedVersion != null && guidanceConfirmedVersion == guidanceVersion;
         }
         @Column(name = "display_order", nullable = false, updatable = false)
         private int displayOrder;

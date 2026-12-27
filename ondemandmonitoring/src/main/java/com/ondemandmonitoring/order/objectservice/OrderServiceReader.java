@@ -36,6 +36,20 @@ public class OrderServiceReader {
         return order.getService().getName();
     }
 
+    public static String serviceLabel(Order order, OrderServiceReader reader) {
+        if (order == null) return "";
+        if (!multiple(order)) {
+            return order.getService() == null ? "" : order.getService().getName();
+        }
+        if (reader != null) {
+            var view = reader.read(List.of(order)).get(order.getId());
+            if (view != null && view.label() != null && !view.label().isBlank()) {
+                return view.label();
+            }
+        }
+        return "Dịch vụ theo đối tượng";
+    }
+
     public static void single(OrderCreateResponse response) {
         var name = response.getServiceName();
         int count = response.getServiceId() == null ? 0 : 1;

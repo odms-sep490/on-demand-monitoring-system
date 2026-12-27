@@ -25,14 +25,22 @@ public final class ChecklistRequests {
   public record Request(@NotNull UUID requestId, @NotNull Kind kind,
       @NotBlank @Size(max=150) String name, @NotBlank @Size(max=2000) String description,
       @Size(max=1000) String expectedResult, Priority priority,
-      @Positive @Max(50) Integer images, @Positive @Max(5) Integer videos,
-      @Positive @Max(300) Integer seconds, @NotNull List<@NotNull Field> adviceFields,
+      @Min(0) @Max(50) Integer images, @Min(0) @Max(5) Integer videos,
+      @Min(0) @Max(300) Integer seconds, @NotNull List<@NotNull Field> adviceFields,
       @NotEmpty @Size(max=20) List<@NotNull @Valid Target> targets,
       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
-      @Size(max=500) String location) {
+      @Size(max=500) String location,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+      @Size(max=500) String angles,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+      @Size(max=20) String sourceCode) {
+    public Request(UUID requestId,Kind kind,String name,String description,String expectedResult,Priority priority,
+        Integer images,Integer videos,Integer seconds,List<Field> adviceFields,List<Target> targets,String location) {
+      this(requestId,kind,name,description,expectedResult,priority,images,videos,seconds,adviceFields,targets,location,null,null);
+    }
     public Request(UUID requestId,Kind kind,String name,String description,String expectedResult,Priority priority,
         Integer images,Integer videos,Integer seconds,List<Field> adviceFields,List<Target> targets) {
-      this(requestId,kind,name,description,expectedResult,priority,images,videos,seconds,adviceFields,targets,null);
+      this(requestId,kind,name,description,expectedResult,priority,images,videos,seconds,adviceFields,targets,null,null,null);
     }
   }
 
@@ -56,9 +64,9 @@ public final class ChecklistRequests {
     var snapshots = new ArrayList<Snapshot>();
     int count = 0;
     for (var r : requests) {
-      check(ids.add(r.requestId()) && r.name().strip().length() >= 5 && r.description().strip().length() >= 10);
+      check(ids.add(r.requestId()) && r.name().strip().length() >= 3 && r.description().strip().length() >= 5);
       check(r.adviceFields().stream().distinct().count() == r.adviceFields().size());
-      check(r.seconds() == null || r.videos() != null || r.adviceFields().contains(Field.VIDEOS));
+      check(r.seconds() == null || r.seconds() == 0 || (r.videos() != null && r.videos() > 0) || r.adviceFields().contains(Field.VIDEOS));
       var objects = new HashSet<UUID>();
       for (var t : r.targets()) {
         boolean order = t.level() == Level.ORDER;
@@ -104,6 +112,41 @@ public final class ChecklistRequests {
     if (counts.values().stream().anyMatch(n -> n > LIMITS.itemsPerObject().max())
         || counts.values().stream().mapToInt(Integer::intValue).sum() > LIMITS.itemsPerOrder().max())
       blocking.add("TASK_LIMIT");
+  }
+
+  public static Set<ChecklistPreview.Origin> customOverrides(OrderDraft.Body body, List<Request> requests) {
+    var set = new HashSet<ChecklistPreview.Origin>();
+    if (requests == null) return set;
+    for (var r : requests) {
+      if (r.kind() != Kind.WORK || r.sourceCode() == null || r.sourceCode().isBlank()) continue;
+      for (var t : r.targets()) {
+        if (t.level() == Level.SERVICE && t.applicationId() != null) {
+          set.add(new ChecklistPreview.Origin(t.applicationId(), r.sourceCode()));
+        } else if (t.level() == Level.OBJECT && t.objectId() != null) {
+          for (var app : body.serviceApplications()) {
+            if (app.objectId().equals(t.objectId())) set.add(new ChecklistPreview.Origin(app.applicationId(), r.sourceCode()));
+          }
+        }
+      }
+    }
+    return set;
+  }
+
+  public static void applyCoverage(OrderDraft.Body body, List<Snapshot> snapshots, List<UUID> uncovered) {
+    if (snapshots == null || uncovered == null || uncovered.isEmpty()) return;
+    for (var s : snapshots) {
+      var r = s.original();
+      if (r.kind() != Kind.WORK) continue;
+      for (var t : r.targets()) {
+        if (t.level() == Level.SERVICE && t.applicationId() != null) {
+          uncovered.remove(t.applicationId());
+        } else if (t.level() == Level.OBJECT && t.objectId() != null) {
+          for (var app : body.serviceApplications()) {
+            if (app.objectId().equals(t.objectId())) uncovered.remove(app.applicationId());
+          }
+        }
+      }
+    }
   }
 
   private static void threshold(Map<UUID,Integer> counts, ChecklistContract.Threshold object,

@@ -35,6 +35,12 @@ public class ChecklistPreview {
     public Result load(OrderDraft.Body body,List<Choice> choices,List<ChecklistPois.Poi> pois) {
       return calculate(body,rules,choices,pois);
     }
+    public Result load(OrderDraft.Body body,List<Choice> choices,List<ChecklistPois.Poi> pois,Set<Origin> overrides) {
+      return calculate(body,rules,choices,pois,overrides,false);
+    }
+    public Result load(OrderDraft.Body body,List<Choice> choices,List<ChecklistPois.Poi> pois,Set<Origin> overrides,boolean allowFreeEdit) {
+      return calculate(body,rules,choices,pois,overrides,allowFreeEdit);
+    }
     public Result baseline(OrderDraft.Body body) {
       return calculate(body,rules,List.of());
     }
@@ -75,12 +81,31 @@ public class ChecklistPreview {
     public Request(long version,List<Choice> choices) { this(version,choices,null); }
   }
   record Rule(long id, UUID profile, String type, String code, int revision, String titleVi,
-              String titleEn, String media, Policy policy) {}
+              String titleEn, String media, Policy policy,
+              String acceptanceVi, String acceptanceEn, String imageCriterionVi) {
+    Rule(long id, UUID profile, String type, String code, int revision, String titleVi,
+         String titleEn, String media, Policy policy) {
+      this(id, profile, type, code, revision, titleVi, titleEn, media, policy, null, null, null);
+    }
+  }
   public record Source(UUID applicationId,UUID serviceId,long ruleId,Outcome outcome,boolean conditional,
                        Selection intent,boolean selected,String splitReason,Library library,
                        boolean allowException,String exceptionReason,String notes) {}
   public record Task(UUID objectId,String code,int revision,String titleVi,String titleEn,
-                     String media,List<Source> sources,boolean similar,EvidencePlan.Plan evidence) {}
+                     String media,List<Source> sources,boolean similar,EvidencePlan.Plan evidence,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     String descriptionVi,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     String descriptionEn,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     String acceptanceVi,
+                     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                     String acceptanceEn) {
+    public Task(UUID objectId,String code,int revision,String titleVi,String titleEn,
+                String media,List<Source> sources,boolean similar,EvidencePlan.Plan evidence) {
+      this(objectId,code,revision,titleVi,titleEn,media,sources,similar,evidence,null,null,null,null);
+    }
+  }
   public record Summary(EvidencePlan.Totals totals,List<String> issues) {}
   public record Result(List<Task> tasks,List<UUID> uncovered,List<UUID> advice) {
     @com.fasterxml.jackson.annotation.JsonProperty("blocking")
@@ -123,7 +148,7 @@ public class ChecklistPreview {
       return new Summary(total,total.limits("ORDER"));
     }
   }
-  private record Origin(UUID application,String code) {}
+  public record Origin(UUID application,String code) {}
   private record Scope(UUID object,String code,int revision,String purpose,String focus,String result,
                        String notes,List<?> points,Set<UUID> files,Set<UUID> outputs,UUID separate) {}
 
@@ -142,14 +167,16 @@ public class ChecklistPreview {
 
   private List<Rule> published(Collection<UUID> ids) {
     List<Rule> rules = ids.isEmpty()?List.of():jdbc.query("""
-        SELECT r.id,r.profile_id,r.type_code,r.code,r.revision,v.title_vi,v.title_en,v.media_type,r.policy
+        SELECT r.id,r.profile_id,r.type_code,r.code,r.revision,v.title_vi,v.title_en,v.media_type,r.policy,
+               v.acceptance_vi,v.acceptance_en,v.image_criterion_vi
         FROM published_service_checklist_rules r JOIN checklist_definition_versions v USING(code,revision)
         WHERE r.profile_id IN (:ids) AND v.stage='PROPOSED'
         ORDER BY r.profile_id,r.code,r.type_code
         """, Map.of("ids",ids), (r,i)->{
           try {
             return new Rule(r.getLong(1),r.getObject(2,UUID.class),r.getString(3),r.getString(4),
-                r.getInt(5),r.getString(6),r.getString(7),r.getString(8),JSON.readValue(r.getString(9),Policy.class));
+                r.getInt(5),r.getString(6),r.getString(7),r.getString(8),JSON.readValue(r.getString(9),Policy.class),
+                r.getString(10),r.getString(11),r.getString(12));
           } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
             throw new IllegalStateException("Invalid published checklist rule",ex);
           }
@@ -204,6 +231,14 @@ public class ChecklistPreview {
   }
 
   static Result calculate(OrderDraft.Body body,List<Rule> rules,List<Choice> choices,List<ChecklistPois.Poi> pois) {
+    return calculate(body,rules,choices,pois,Set.of());
+  }
+
+  static Result calculate(OrderDraft.Body body,List<Rule> rules,List<Choice> choices,List<ChecklistPois.Poi> pois,Set<Origin> overrides) {
+    return calculate(body,rules,choices,pois,overrides,false);
+  }
+
+  static Result calculate(OrderDraft.Body body,List<Rule> rules,List<Choice> choices,List<ChecklistPois.Poi> pois,Set<Origin> overrides,boolean allowFreeEdit) {
     Map<Origin,Choice> pending = new HashMap<>();
     for (var c:choices) {
       require(c.splitReason()==null || !c.splitReason().isBlank());
@@ -228,27 +263,30 @@ public class ChecklistPreview {
         var r=match.rule();
         var condition=r.policy().condition();
         var outcome=match.outcome();
+        var effectiveOutcome=allowFreeEdit?Outcome.RECOMMENDED:outcome;
+        var effectiveLibrary=allowFreeEdit?Library.SERVICE_ONLY:r.policy().library();
         require(++sourceCount<=ChecklistContract.LIMITS.sourcesPerOrder().max());
         var choice=pending.remove(new Origin(id,r.code()));
         Selection intent=choice==null?Selection.DEFAULT:choice.intent();
         String split=choice==null?null:choice.splitReason();
-        if (outcome==Outcome.CONSULT) {
+        if (!allowFreeEdit && effectiveOutcome==Outcome.CONSULT) {
           advice.add(id);
           require(intent==Selection.DEFAULT);
         }
-        require(outcome!=Outcome.REQUIRED || intent!=Selection.DESELECTED);
+        boolean overridden = overrides != null && overrides.contains(new Origin(id, r.code()));
+        require(allowFreeEdit || overridden || outcome!=Outcome.REQUIRED || intent!=Selection.DESELECTED);
         String reason=choice==null?null:choice.exceptionReason();
-        boolean allowed=outcome==Outcome.REQUIRED && r.policy().allowException();
+        boolean allowed=!allowFreeEdit && effectiveOutcome==Outcome.REQUIRED && r.policy().allowException();
         require(reason==null || allowed && !reason.isBlank());
-        if(reason!=null || (r.policy().library()==Library.REVIEW_REQUIRED && intent==Selection.SELECTED))
+        if(!allowFreeEdit && (reason!=null || (effectiveLibrary==Library.REVIEW_REQUIRED && intent==Selection.SELECTED)))
           advice.add(id);
         boolean selected=intent==Selection.SELECTED || intent==Selection.DEFAULT
-            && (outcome==Outcome.REQUIRED || outcome==Outcome.RECOMMENDED);
+            && (effectiveOutcome==Outcome.REQUIRED || effectiveOutcome==Outcome.RECOMMENDED);
         if (selected) uncovered.remove(id);
         var bindings=ChecklistPois.bindings(pois,id,r.code());
         var scope=new Scope(item.id(),r.code(),r.revision(),app.purpose(),app.focusArea(),app.expectedResult(),
             app.notes(),bindings,Set.copyOf(app.referenceIds()),Set.copyOf(app.outputIds()),
-            split!=null || outcome==Outcome.CONSULT?id:null);
+            split!=null || (!allowFreeEdit && effectiveOutcome==Outcome.CONSULT)?id:null);
         definitions.put(scope,r);
         var evidenceGroups=EvidencePlan.groups(r.policy(),r.media());
         var available=knownKeys.computeIfAbsent(scope,k->new HashSet<>());
@@ -263,7 +301,7 @@ public class ChecklistPreview {
         if(choice!=null && choice.evidence()!=null && !choice.evidence().isEmpty())
           require(edits.put(scope,choice.evidence())==null);
         groups.computeIfAbsent(scope,k->new ArrayList<>()).add(new Source(id,app.serviceId(),r.id(),
-            outcome,condition!=null,intent,selected,split,r.policy().library(),allowed,reason,
+            effectiveOutcome,condition!=null,intent,selected,split,effectiveLibrary,allowed,reason,
             choice==null?null:choice.notes()));
       }
     }
@@ -283,9 +321,11 @@ public class ChecklistPreview {
       for(var edit:requested)
         require(edit!=null && knownKeys.get(scope).contains(edit.key()) && seen.add(edit.key()));
       var retained=requested.stream().filter(e->keys.contains(e.key())).toList();
+      String descriptionVi = rule.imageCriterionVi() != null && !rule.imageCriterionVi().isBlank()
+          ? rule.imageCriterionVi() : rule.acceptanceVi();
       tasks.add(new Task(scope.object(),rule.code(),rule.revision(),rule.titleVi(),rule.titleEn(),
           rule.media(),List.copyOf(entry.getValue()),similar,
-          EvidencePlan.resolve(active,retained)));
+          EvidencePlan.resolve(active,retained),descriptionVi,rule.acceptanceEn(),rule.acceptanceVi(),rule.acceptanceEn()));
     }
     return new Result(tasks,List.copyOf(uncovered),List.copyOf(advice));
   }

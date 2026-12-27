@@ -53,10 +53,10 @@ public class RuleBasedPricingEngine implements PricingEngine {
     @Override
     @Transactional(readOnly = true)
     public PricingBreakdown calculate(Order order, List<OrderChecklistItem> checklistItems) {
-        OrderServiceReader.requireSingle(order);
         List<PricingBreakdownItem> result = new ArrayList<>();
         // Checklists are the price. Only legacy orders with version-0 checklist snapshots keep a PACKAGE line.
-        boolean legacyOrder = checklistItems.stream().anyMatch(i -> i.getPricingSnapshotVersion() == 0);
+        boolean legacyOrder = order.getService() != null
+                && checklistItems.stream().anyMatch(i -> i.getPricingSnapshotVersion() == 0);
         boolean hasAreaPricedChecklist = checklistItems.stream()
                 .anyMatch(i -> i.getPricingSnapshotVersion() >= 2 && i.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM);
         boolean allCatalogItemsAreaPriced = checklistItems.stream()
@@ -79,7 +79,7 @@ public class RuleBasedPricingEngine implements PricingEngine {
 
         BigDecimal areaHa = polygonHectares(order);
         BigDecimal altitudeM = decimal(order.getAltitudeM());
-        boolean legacyDimensions = checklistItems.stream().allMatch(i -> i.getPricingSnapshotVersion() == 0);
+        boolean legacyDimensions = order.getService() != null && checklistItems.stream().allMatch(i -> i.getPricingSnapshotVersion() == 0);
         if (legacyDimensions) {
             BigDecimal legacyArea = areaHa;
             ranged(policy, PricingCategory.AREA, legacyArea).ifPresent(rule -> applyRule(result, rule, legacyArea, base));
@@ -90,7 +90,14 @@ public class RuleBasedPricingEngine implements PricingEngine {
             if (item.getReviewStatus() == ChecklistReviewStatus.REJECTED || item.getReviewStatus() == ChecklistReviewStatus.DUPLICATE) continue;
             if (item.getPricingSnapshotVersion() == 0) {
                 String key = Optional.ofNullable(item.getDifficultySnapshot()).orElse(ChecklistDifficulty.BASIC).name();
-                keyed(policy, PricingCategory.CHECKLIST, key).ifPresent(rule -> addFixed(result, rule, BigDecimal.ONE));
+                if (item.getScopeRevisionId() != null) {
+                    keyed(policy, PricingCategory.CHECKLIST, key).ifPresent(rule -> add(result, rule.getCategory(),
+                            shorten(item.getContent()) + " · " + rule.getDescription(),
+                            BigDecimal.ONE, money(nz(rule.getFixedAmount())), money(nz(rule.getFixedAmount())),
+                            item.getId()));
+                } else {
+                    keyed(policy, PricingCategory.CHECKLIST, key).ifPresent(rule -> addFixed(result, rule, BigDecimal.ONE));
+                }
                 continue;
             }
             if (item.getPricingSnapshotVersion() >= 2

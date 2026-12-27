@@ -58,11 +58,13 @@ public class OrderLevelPriceCalculator {
                     .filter(item -> item.getReviewStatus() != ChecklistReviewStatus.REJECTED
                             && item.getReviewStatus() != ChecklistReviewStatus.DUPLICATE)
                     .toList();
+            var compliance = order.getFlightCompliance();
             return new Context(outputsFor(billable.stream().anyMatch(item -> item.getRequestedImageCount() > 0),
                             billable.stream().anyMatch(item -> item.getRequestedVideoCount() > 0)), quantities,
                     requestedQualityQuantity(order, "IMAGE", "4K"),
                     requestedQualityQuantity(order, "VIDEO", "4K"),
-                    Boolean.TRUE.equals(order.getFlightCompliance().getPermitRequired()) || order.getFlightCompliance().getPermitStatus() == OrderPermitStatus.NEED_SUPPORT,
+                    compliance != null && (Boolean.TRUE.equals(compliance.getPermitRequired())
+                            || compliance.getPermitStatus() == OrderPermitStatus.NEED_SUPPORT),
                     TerrainType.FLAT);
         }
     }

@@ -49,12 +49,16 @@ public class MissionPaymentMilestoneController {
     public ResponseEntity<ApiResponse<MissionPaymentAllocationResponse>> getForCustomer(
             @PathVariable String orderId) {
         var response = milestones.getForCustomer(orderId);
-        boolean needsHandoverReconciliation = response.allocationTargetAmount() != null
+        boolean zeroRemainingBalance = response.allocationTargetAmount() != null
+                && response.allocationTargetAmount().signum() == 0
+                && (response.milestones() == null || response.milestones().isEmpty());
+        boolean needsHandoverReconciliation = (response.allocationTargetAmount() != null
                 && response.allocationTargetAmount().signum() > 0
                 && (!response.allocationComplete()
-                    || response.milestones().stream().noneMatch(item -> item.handedOverAt() != null));
+                    || response.milestones().stream().noneMatch(item -> item.handedOverAt() != null)))
+                || zeroRemainingBalance;
         if (needsHandoverReconciliation) {
-            milestones.ensureConfiguredFromChecklistPrices(orderId);
+            if (!zeroRemainingBalance) milestones.ensureConfiguredFromChecklistPrices(orderId);
             delivery.completeAcceptedRevisionCase(orderId);
             response = milestones.getForCustomer(orderId);
         }

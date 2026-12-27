@@ -49,26 +49,41 @@ class MissionChecklistExecutionMapperGuidanceTest {
         assertNull(mapper.toResponse(execution).getDescription());
     }
 
-    @Test void newSnapshotRequiresCustomItemAndMatchingChecklistRevision() {
+    @Test void newSnapshotAllowsOptionalAbsenceButRejectsMissingAuthoredOrMismatchedRevision() {
+        var withoutGuidance = customExecution();
+        var emptyCtx = new MissionChecklistGuidanceContext(new ChecklistGuidanceSnapshot(1, List.of()));
+        var optionalRes = mapper.toResponse(withoutGuidance, emptyCtx);
+        assertEquals("Order snapshot", optionalRes.getCustomerRequestDescription());
+        assertEquals(List.of("Order output"), optionalRes.getCustomerExpectedOutputs());
+        assertNull(optionalRes.getDescription());
+
+        var authored = customExecution();
+        authored.getOrderChecklistItem().setCustomGuidance(
+                new ChecklistGuidanceContent("Manager note", List.of(), List.of(), List.of()));
         for (var entries : List.of(List.<ChecklistGuidanceSnapshot.Item>of(),
                 List.of(acceptedItem("other", 1)), List.of(acceptedItem("custom", 2)))) {
             var context = new MissionChecklistGuidanceContext(new ChecklistGuidanceSnapshot(1, entries));
-            var error = assertThrows(ApiException.class, () -> mapper.toResponse(customExecution(), context));
+            var error = assertThrows(ApiException.class, () -> mapper.toResponse(authored, context));
             assertEquals(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID, error.getErrorCode());
             assertTrue(error.getMessage().contains("custom"));
         }
     }
 
-    @Test void catalogSourcesRetainOrderSnapshotRegardlessOfAcceptedQuoteEntries() {
-        for (var source : List.of(OrderChecklistSourceType.SERVICE_TEMPLATE, OrderChecklistSourceType.CUSTOMER_SELECTED)) {
-            var execution = customExecution(); execution.getOrderChecklistItem().setSourceType(source);
-            var context = new MissionChecklistGuidanceContext(new ChecklistGuidanceSnapshot(1, List.of(acceptedItem("custom", 1))));
-            var response = mapper.toResponse(execution, context);
-            assertEquals("Order snapshot", response.getDescription());
-            assertEquals(List.of("Order step"), response.getExecutionSteps());
-            assertEquals(List.of("Order input"), response.getInputRequirements());
-            assertEquals(List.of("Order output"), response.getExpectedOutputs());
-        }
+    @Test void templateRetainsSnapshotWhileCustomerSelectedUsesOptionalAcceptedGuidanceAndCustomerRequest() {
+        var templateExec = customExecution();
+        templateExec.getOrderChecklistItem().setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        var context = new MissionChecklistGuidanceContext(new ChecklistGuidanceSnapshot(1, List.of(acceptedItem("custom", 1))));
+        var templateRes = mapper.toResponse(templateExec, context);
+        assertEquals("Order snapshot", templateRes.getDescription());
+        assertEquals(List.of("Order step"), templateRes.getExecutionSteps());
+
+        var selectedExec = customExecution();
+        selectedExec.getOrderChecklistItem().setSourceType(OrderChecklistSourceType.CUSTOMER_SELECTED);
+        var selectedRes = mapper.toResponse(selectedExec, context);
+        assertEquals("Order snapshot", selectedRes.getCustomerRequestDescription());
+        assertEquals(List.of("Order output"), selectedRes.getCustomerExpectedOutputs());
+        assertEquals("Accepted description", selectedRes.getDescription());
+        assertEquals(List.of("Accepted step"), selectedRes.getExecutionSteps());
     }
 
     private MissionChecklistExecution customExecution() {

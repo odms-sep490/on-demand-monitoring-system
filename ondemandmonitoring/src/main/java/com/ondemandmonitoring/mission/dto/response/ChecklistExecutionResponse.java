@@ -13,7 +13,11 @@ public class ChecklistExecutionResponse {
     private String fulfilledByMissionId;
     private String fulfilledByMissionCode;
     private String orderChecklistItemId;
+    private java.util.UUID objectId;
+    private String objectName;
     private String content;
+    private String customerRequestDescription;
+    private java.util.List<String> customerExpectedOutputs;
     private String description;
     private java.util.List<String> executionSteps;
     private java.util.List<String> inputRequirements;

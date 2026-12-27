@@ -141,6 +141,9 @@ public class MissionService implements IMissionService {
 
     MissionPlanningActivationService missionPlanningActivationService;
     @Autowired(required = false) @NonFinal
+    com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
+
+    @Autowired(required = false) @NonFinal
     com.ondemandmonitoring.mission.service.IMissionCancellationService missionCancellationService;
     @Autowired @NonFinal
     IMissionReworkContextSnapshotService reworkContextSnapshots;
@@ -159,6 +162,8 @@ public class MissionService implements IMissionService {
     com.ondemandmonitoring.delivery.repository.ResultRevisionCaseItemRepository resultRevisionCaseItems;
     @Autowired(required = false) @NonFinal
     com.ondemandmonitoring.resourcelifecycle.service.MissionUsageRecorder missionUsageRecorder;
+    @Autowired(required = false) @NonFinal
+    org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     // =========================================================================
     // Query Methods
     // =========================================================================
@@ -265,14 +270,34 @@ public class MissionService implements IMissionService {
     public MissionResponse getByIdResponse(String missionId) {
         Mission mission = getMissionByIdOrThrow(missionId);
         User viewer = authenticatedUserResolver.getCurrentUser();
+        MissionResponse response;
         if (viewer.getRole() != null && viewer.getRole().getCode() == RoleCode.STAFF) {
-            return toStaffMissionResponse(mission, viewer.getId());
+            response = toStaffMissionResponse(mission, viewer.getId());
+        } else {
+            response = missionMapper.toResponse(mission);
+            controlHandoverRepository.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc(
+                    mission.getId(), "CONFIRMED")
+                    .ifPresent(handover -> response.setControlHandoverAt(handover.getConfirmedAt()));
         }
-        MissionResponse response = missionMapper.toResponse(mission);
-        controlHandoverRepository.findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc(
-                mission.getId(), "CONFIRMED")
-                .ifPresent(handover -> response.setControlHandoverAt(handover.getConfirmedAt()));
+        populateMonitoringObjects(mission, response);
         return response;
+    }
+
+    private void populateMonitoringObjects(Mission mission, MissionResponse response) {
+        if (objectChecklistBridge == null || mission == null || response == null
+                || mission.getOrder() == null || !OrderServiceReader.multiple(mission.getOrder())) {
+            return;
+        }
+        var assignedItems = missionChecklistAssignmentRepository
+                .findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc(mission.getId())
+                .stream()
+                .map(com.ondemandmonitoring.mission.domain.MissionChecklistAssignment::getOrderChecklistItem)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (!assignedItems.isEmpty()) {
+            response.setMonitoringObjects(
+                    objectChecklistBridge.resolveMissionObjects(mission.getOrder(), assignedItems));
+        }
     }
         @Override
     @Transactional(readOnly = true)
@@ -311,7 +336,6 @@ public class MissionService implements IMissionService {
     public List<MissionResponse> createMissionsFromTemplates(String orderId) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND, "Order not found: " + orderId));
-        OrderServiceReader.requireSingle(order);
         var invoice = invoiceRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
         if (!missionPaymentEligibilityService.isDepositSatisfied(invoice)) {
@@ -319,8 +343,7 @@ public class MissionService implements IMissionService {
                     "The required deposit must be paid before Missions can be generated from templates");
         }
 
-        List<MissionTemplate> templates = missionTemplateRepository
-                .findAllByServiceIdOrderByCreatedAtAscIdAsc(order.getService().getId());
+        List<MissionTemplate> templates = resolveTemplatesForOrder(order);
         if (templates.isEmpty()) return List.of();
 
         Map<String, List<String>> templateChecklistIds = new java.util.LinkedHashMap<>();
@@ -384,6 +407,32 @@ public class MissionService implements IMissionService {
             created.add(missionMapper.toResponse(saved));
         }
         return created;
+    }
+
+    private List<MissionTemplate> resolveTemplatesForOrder(Order order) {
+        if (order.getService() != null) {
+            return missionTemplateRepository.findAllByServiceIdOrderByCreatedAtAscIdAsc(order.getService().getId());
+        }
+        if (jdbcTemplate == null) {
+            return List.of();
+        }
+        List<String> serviceIds = jdbcTemplate.queryForList("""
+                select distinct a.service_id::text
+                from order_scope_heads h
+                join order_object_services a on a.revision_id = h.current_id and a.order_id = h.order_id
+                where h.order_id = ? and a.service_id is not null
+                order by a.service_id::text
+                """, String.class, order.getId());
+        if (serviceIds.isEmpty()) {
+            return List.of();
+        }
+        Map<String, MissionTemplate> unique = new java.util.LinkedHashMap<>();
+        for (String serviceId : serviceIds) {
+            for (MissionTemplate template : missionTemplateRepository.findAllByServiceIdOrderByCreatedAtAscIdAsc(serviceId)) {
+                unique.putIfAbsent(template.getId(), template);
+            }
+        }
+        return new ArrayList<>(unique.values());
     }
 
     @Override
@@ -1038,6 +1087,7 @@ public class MissionService implements IMissionService {
 
     private MissionResponse toStaffMissionResponse(Mission mission, String staffId) {
         MissionResponse response = missionMapper.toResponse(mission);
+        populateMonitoringObjects(mission, response);
         boolean currentlyAssigned = missionStaffAssignmentRepository
                 .existsByMissionIdAndStaffIdAndIsCurrentTrueAndReleasedAtIsNull(mission.getId(), staffId);
         response.setDeclinedAssignmentHistory(!currentlyAssigned && missionStaffAssignmentRepository

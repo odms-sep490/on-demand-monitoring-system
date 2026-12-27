@@ -40,6 +40,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
     private final MissionChecklistExecutionMapper mapper;
     private final com.ondemandmonitoring.mission.service.IChecklistEvidenceService evidenceService;
     private final IAcceptedChecklistGuidanceService acceptedGuidance;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents> workspaceEvents;
 
@@ -77,10 +79,14 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var links = evidenceService.active(missionId);
         var actual = executions.findOrderedByMissionId(missionId);
         var guidance = new MissionChecklistGuidanceContext(acceptedGuidance.findForOrder(mission.getOrder().getId()));
+        var bridgeCtx = objectChecklistBridge == null ? null : objectChecklistBridge.syncAndResolve(mission.getOrder(), false);
         boolean customerSelectionEditable = authorization.canSelectCustomerEvidence(missionId);
         var delegated = inspectionCorrections.delegatedExecutions(missionId);
         var rows = actual.stream().map(e -> {
             var response = evidenceService.enrich(mapper.toResponse(e, guidance), e, links);
+            if (objectChecklistBridge != null && bridgeCtx != null) {
+                objectChecklistBridge.enrichExecution(response, e.getOrderChecklistItem(), bridgeCtx);
+            }
             response.setCustomerSelectionEditable(customerSelectionEditable && e.getAssessmentStatus() == ChecklistAssessmentStatus.COMPLIANT && !delegated.containsKey(e.getId()));
             var replacement=delegated.get(e.getId());
             if(replacement!=null) {
@@ -233,7 +239,14 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
                         link.setSelectedAt(null);
                     });
             }
-            return evidenceService.enrich(mapper.toResponse(updatedExecution, guidance), updatedExecution, currentEvidence);
+            var enriched = evidenceService.enrich(mapper.toResponse(updatedExecution, guidance), updatedExecution, currentEvidence);
+            if (objectChecklistBridge != null) {
+                objectChecklistBridge.enrichExecution(
+                        enriched,
+                        updatedExecution.getOrderChecklistItem(),
+                        objectChecklistBridge.syncAndResolve(mission.getOrder(), false));
+            }
+            return enriched;
         } catch (org.springframework.dao.DataIntegrityViolationException | org.hibernate.exception.ConstraintViolationException exception) {
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID);
         }

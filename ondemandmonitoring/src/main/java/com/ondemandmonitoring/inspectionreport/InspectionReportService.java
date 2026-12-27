@@ -162,7 +162,7 @@ public class InspectionReportService {
             var context=new ReportRenderContext(
                     missionId(r),
                     mission.getMissionCode(),
-                    OrderServiceReader.legacyLabel(mission.getOrder()),
+                    OrderServiceReader.serviceLabel(mission.getOrder(), null),
                     revision+1,
                     (String)r.get("approved_by"),
                     Objects.toString(r.get("approved_at"),null),
@@ -211,7 +211,7 @@ public class InspectionReportService {
         var context=new ReportRenderContext(
                 missionId(r),
                 mission.getMissionCode(),
-                OrderServiceReader.legacyLabel(mission.getOrder()),
+                OrderServiceReader.serviceLabel(mission.getOrder(), null),
                 ((Number)r.get("revision")).longValue(),
                 (String)r.get("approved_by"),
                 Objects.toString(r.get("approved_at"),null),
@@ -263,7 +263,7 @@ public class InspectionReportService {
         Map<String,Object> metadata=new LinkedHashMap<>();
         metadata.put("missionId",mission.getId());
         metadata.put("missionCode",Objects.toString(mission.getMissionCode(),""));
-        metadata.put("serviceName",OrderServiceReader.legacyLabel(mission.getOrder()));
+        metadata.put("serviceName",OrderServiceReader.serviceLabel(mission.getOrder(), null));
         metadata.put("scope",Objects.toString(mission.getScopeLabel(),""));
         metadata.put("objective",Objects.toString(mission.getOrder().getDescription(),""));
         metadata.put("actualStartAt",Objects.toString(mission.getActualStartAt(),""));

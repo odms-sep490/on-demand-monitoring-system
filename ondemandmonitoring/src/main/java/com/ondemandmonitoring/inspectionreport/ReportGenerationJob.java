@@ -66,7 +66,7 @@ public class ReportGenerationJob {
                 if(collection.images().stream().noneMatch(ReportEvidenceService.Evidence::isEligible))throw new IllegalStateException("No readable approved image is eligible. Review Mission media first.");
                 Map<String,Object> metadata=new LinkedHashMap<>();
                 metadata.put("missionId",mission.getId());metadata.put("missionCode",mission.getMissionCode());
-                metadata.put("serviceName",OrderServiceReader.legacyLabel(mission.getOrder()));
+                metadata.put("serviceName",OrderServiceReader.serviceLabel(mission.getOrder(), null));
                 metadata.put("scope",Objects.toString(mission.getScopeLabel(),""));
                 metadata.put("objective",Objects.toString(mission.getOrder().getDescription(),""));
                 metadata.put("actualStartAt",Objects.toString(mission.getActualStartAt(),""));

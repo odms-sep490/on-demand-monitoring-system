@@ -66,6 +66,7 @@ public class ChecklistDeliveryQueryService {
     private final MediaDerivativeServiceImpl derivatives;
     @Autowired private DeliveryMissionScope missionScope;
     @Autowired private com.ondemandmonitoring.mission.inspection.service.impl.InspectionCorrectionPolicy inspectionCorrections;
+    @Autowired(required = false) private com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
 
     public ManagerDeliveryChecklistsResponse get(String orderId) { return get(orderId, null); }
     public ManagerDeliveryChecklistsResponse get(String orderId, String missionId) {
@@ -128,6 +129,7 @@ public class ChecklistDeliveryQueryService {
                 ? Map.of() : revisionCaseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(activeCase.getId()).stream()
                         .collect(Collectors.toMap(row -> row.getOrderChecklistItem().getId(), row -> row, (first, ignored) -> first));
         Map<String, List<MissionChecklistEvidence>> supplementalByReworkMission = new HashMap<>();
+        var bridgeCtx = objectChecklistBridge == null ? null : objectChecklistBridge.syncAndResolve(order, false);
         Instant expiresAt = Instant.now().plusSeconds(storage.presignedUrlExpiresSeconds());
         List<ManagerDeliveryChecklistsResponse.Checklist> mapped = items.stream().map(item -> {
             Map<String, MissionChecklistEvidence> attached = attachedByChecklist.getOrDefault(item.getId(), Map.of());
@@ -160,9 +162,13 @@ public class ChecklistDeliveryQueryService {
                     .map(evidence -> mapAsset(evidence.getMediaAsset(), evidence.getMediaAsset().getMissionId(),
                             missionCodes.get(evidence.getMediaAsset().getMissionId()), evidence, expiresAt))
                     .toList();
+            var objectRef = objectChecklistBridge == null ? null : objectChecklistBridge.resolveObjectRef(item, bridgeCtx);
+            String objectId = objectRef != null ? objectRef.objectId().toString()
+                    : item.getObjectId() == null ? null : item.getObjectId().toString();
+            String objectName = objectRef == null ? null : objectRef.objectName();
             return new ManagerDeliveryChecklistsResponse.Checklist(item.getId(), item.getContent(),
                     item.getMinimumImageCount(), item.getMinimumVideoCount(), item.getMinimumEvidenceCount(),
-                    item.getRequiredEvidenceType(), candidates, current);
+                    item.getRequiredEvidenceType(), candidates, current, objectId, objectName);
         }).toList();
 
         DeliveryStatus status = delivery == null ? DeliveryStatus.READY_FOR_MANAGER_REVIEW : delivery.getStatus();

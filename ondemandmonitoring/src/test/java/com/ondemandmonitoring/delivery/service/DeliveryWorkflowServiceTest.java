@@ -177,6 +177,31 @@ class DeliveryWorkflowServiceTest {
         verify(paymentMilestones).markHandedOver(eq("order"), eq("mission"), any());
     }
 
+    @Test void zeroAmountOrderAcceptsAndUnlocksOriginalsWithoutMilestonePayment() {
+        configureMissionScope();
+        invoice.setStatus(InvoiceStatus.ISSUED);
+        invoice.setDepositStatus(com.ondemandmonitoring.finance.enums.DepositStatus.DEPOSIT_PAID);
+        invoice.setTotalAmount(BigDecimal.ZERO);
+        invoice.setDepositAmount(BigDecimal.ZERO);
+        invoice.setPaidAmount(BigDecimal.ZERO);
+        invoice.setRemainingAmount(BigDecimal.ZERO);
+
+        var accepted = service.acceptResult("order", "round", 2L);
+
+        assertThat(accepted.deliveryStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(accepted.invoiceStatus()).isEqualTo(InvoiceStatus.PAID);
+        assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);
+        verify(paymentMilestones, never()).markHandedOver(any(), any(), any());
+
+        delivery.setStatus(DeliveryStatus.AWAITING_MISSION_PAYMENT);
+        invoice.setStatus(InvoiceStatus.ISSUED);
+        service.completeAcceptedRevisionCase("order");
+
+        assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);
+        assertThat(service.originals("order").invoiceStatus()).isEqualTo(InvoiceStatus.PAID);
+    }
+
     @Test void mediaDownloadDependsOnItsMissionAcceptanceNotAnotherMission() {
         configureMissionScope();
         when(paymentMilestones.isPaidForMission("order", "mission")).thenReturn(true);

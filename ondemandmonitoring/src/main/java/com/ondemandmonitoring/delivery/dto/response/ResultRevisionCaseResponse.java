@@ -31,7 +31,27 @@ public record ResultRevisionCaseResponse(
             String assignedReworkMissionId,
             String assignedReworkMissionStatus,
             Long version,
-            List<Feedback> feedback) {}
+            List<Feedback> feedback,
+            String objectId,
+            String objectName) {
+        public Item(
+                String caseItemId,
+                String orderChecklistItemId,
+                String title,
+                ResultRevisionScope scopeDecision,
+                ResultRevisionStrategy strategy,
+                ResultRevisionCaseItemStatus status,
+                String scopeReason,
+                String managerInstructions,
+                String assignedReworkMissionId,
+                String assignedReworkMissionStatus,
+                Long version,
+                List<Feedback> feedback) {
+            this(caseItemId, orderChecklistItemId, title, scopeDecision, strategy, status, scopeReason,
+                    managerInstructions, assignedReworkMissionId, assignedReworkMissionStatus, version,
+                    feedback, null, null);
+        }
+    }
 
     public record Feedback(String requestId, int roundNumber, ResultRevisionReasonCode reasonCode,
             String customerNote, Instant submittedAt, List<ResultReviewResponse.Evidence> evidence) {}

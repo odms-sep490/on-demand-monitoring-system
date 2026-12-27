@@ -24,7 +24,22 @@ public record ManagerDeliveryChecklistsResponse(
             int minimumEvidenceCount,
             RequiredEvidenceType requiredEvidenceType,
             List<Asset> eligibleMedia,
-            List<Asset> currentBundle) {}
+            List<Asset> currentBundle,
+            String objectId,
+            String objectName) {
+        public Checklist(
+                String orderChecklistItemId,
+                String title,
+                int minimumImageCount,
+                int minimumVideoCount,
+                int minimumEvidenceCount,
+                RequiredEvidenceType requiredEvidenceType,
+                List<Asset> eligibleMedia,
+                List<Asset> currentBundle) {
+            this(orderChecklistItemId, title, minimumImageCount, minimumVideoCount, minimumEvidenceCount,
+                    requiredEvidenceType, eligibleMedia, currentBundle, null, null);
+        }
+    }
 
     public record Asset(
             String roundEvidenceId,

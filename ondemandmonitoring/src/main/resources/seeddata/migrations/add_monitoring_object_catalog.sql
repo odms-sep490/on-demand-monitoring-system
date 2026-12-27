@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS monitoring_object_config_history (
 );
 
 INSERT INTO monitoring_object_settings(version,settings)
-VALUES (0,'{"osmEnabled":true,"partial":50,"almost":90,"coverage":80,"notice":10,"confirm":50,"duplicate":90,"objectLimit":20,"warnAt":15,"manualMin":1,"photosPerObject":5,"photosPerOrder":30,"photoMb":10,"totalMb":100,"fieldsPerType":20}')
+VALUES (0,'{"osmEnabled":true,"partial":50,"almost":90,"coverage":80,"notice":10,"confirm":50,"duplicate":90,"objectLimit":10,"warnAt":8,"manualMin":1,"photosPerObject":5,"photosPerOrder":30,"photoMb":10,"totalMb":100,"fieldsPerType":20}')
 ON CONFLICT (singleton) DO NOTHING;
 
 INSERT INTO monitoring_object_types (code,name_vi,name_en,icon,color,display_order,active,allow_manual,min_area_m2,warn_area_m2)

@@ -189,6 +189,16 @@ unit=excluded.unit,minimum=excluded.minimum,maximum=excluded.maximum,options=exc
             .toList());
   }
 
+  Integer servicePerOrderLimit() {
+    if (Boolean.FALSE.equals(
+        db.queryForObject("SELECT to_regclass('order_service_settings') IS NOT NULL", Boolean.class))) {
+      return null;
+    }
+    return db.query(
+        "SELECT per_order FROM order_service_settings WHERE singleton",
+        r -> r.next() ? r.getInt(1) : null);
+  }
+
   void saveLimits(Limits settings) {
     db.update(
         "UPDATE monitoring_object_settings SET settings=?::jsonb WHERE singleton", write(settings));

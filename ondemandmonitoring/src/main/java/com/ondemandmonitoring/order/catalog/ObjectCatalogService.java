@@ -178,24 +178,31 @@ public class ObjectCatalogService {
   }
 
   public ObjectCatalog saveLimits(long version, Limits limits) {
+    var normalized = limits.withAutoWarnAt();
     return change(
         version,
         "SETTINGS",
         current -> {
           require(
-              limits.partial() < limits.almost()
-                  && limits.notice() < limits.confirm()
-                  && limits.confirm() < limits.duplicate(),
+              normalized.partial() < normalized.almost()
+                  && normalized.notice() < normalized.confirm()
+                  && normalized.confirm() < normalized.duplicate(),
               "Các ngưỡng cùng nhóm phải tăng dần.");
           require(
-              limits.warnAt() <= limits.objectLimit()
-                  && limits.photosPerObject() <= limits.photosPerOrder()
-                  && limits.photoMb() <= limits.totalMb(),
+              normalized.warnAt() <= normalized.objectLimit()
+                  && normalized.photosPerObject() <= normalized.photosPerOrder()
+                  && normalized.photoMb() <= normalized.totalMb(),
               "Giới hạn thành phần vượt giới hạn tổng.");
+          Integer perOrder = repository.servicePerOrderLimit();
           require(
-              current.types().stream().allMatch(t -> t.fields().size() <= limits.fieldsPerType()),
+              perOrder == null || normalized.objectLimit() <= perOrder,
+              "Giới hạn đối tượng mỗi đơn không được vượt quá giới hạn lượt dịch vụ mỗi đơn ("
+                  + perOrder
+                  + ").");
+          require(
+              current.types().stream().allMatch(t -> t.fields().size() <= normalized.fieldsPerType()),
               "Một số loại đã gán nhiều trường hơn giới hạn mới.");
-          repository.saveLimits(limits);
+          repository.saveLimits(normalized);
         });
   }
 

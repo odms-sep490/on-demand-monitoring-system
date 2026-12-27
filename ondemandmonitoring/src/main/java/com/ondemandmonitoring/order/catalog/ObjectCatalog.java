@@ -112,7 +112,31 @@ public record ObjectCatalog(
       @Min(1) @Max(100) int photosPerOrder,
       @Min(1) @Max(15) int photoMb,
       @Min(10) @Max(300) int totalMb,
-      @Min(1) @Max(30) int fieldsPerType) {}
+      @Min(1) @Max(30) int fieldsPerType) {
+    /** Computes the 80% warning threshold from the configured per-order object limit. */
+    public static int autoWarnAt(int objectLimit) {
+      return Math.max(1, objectLimit * 80 / 100);
+    }
+
+    public Limits withAutoWarnAt() {
+      return new Limits(
+          osmEnabled,
+          partial,
+          almost,
+          coverage,
+          notice,
+          confirm,
+          duplicate,
+          objectLimit,
+          autoWarnAt(objectLimit),
+          manualMin,
+          photosPerObject,
+          photosPerOrder,
+          photoMb,
+          totalMb,
+          fieldsPerType);
+    }
+  }
 
   // Customer projection excludes inactive definitions, dangling bindings and internal recognition
   // rules.

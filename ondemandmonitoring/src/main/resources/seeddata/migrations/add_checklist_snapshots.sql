@@ -94,7 +94,16 @@ CREATE TABLE IF NOT EXISTS order_checklist_item_lineage(
 );
 CREATE OR REPLACE FUNCTION odms_check_item_model() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF TG_OP='UPDATE' AND OLD.scope_revision_id IS NOT NULL THEN RAISE EXCEPTION 'Frozen revision' USING ERRCODE='23514'; END IF;
+ IF TG_OP='UPDATE' AND OLD.scope_revision_id IS NOT NULL THEN
+   IF TG_TABLE_NAME='order_checklist_revisions'
+      OR NEW.order_id IS DISTINCT FROM OLD.order_id
+      OR NEW.checklist_revision IS DISTINCT FROM OLD.checklist_revision
+      OR NEW.scope_revision_id IS DISTINCT FROM OLD.scope_revision_id
+      OR NEW.object_id IS DISTINCT FROM OLD.object_id
+      OR NEW.item_key IS DISTINCT FROM OLD.item_key THEN
+     RAISE EXCEPTION 'Frozen revision' USING ERRCODE='23514';
+   END IF;
+ END IF;
  IF (NEW.scope_revision_id IS NOT NULL) IS DISTINCT FROM
    (SELECT checklist_model='OBJECT_BASED' FROM orders WHERE id=NEW.order_id) THEN
    RAISE EXCEPTION 'Checklist model mismatch' USING ERRCODE='23514';

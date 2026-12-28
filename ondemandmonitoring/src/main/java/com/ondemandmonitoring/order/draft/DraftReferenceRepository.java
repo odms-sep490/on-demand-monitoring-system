@@ -128,16 +128,31 @@ public class DraftReferenceRepository {
         UUID.class,id,object));
     active.stream().filter(f -> f.object.equals(object) && !f.status.equals("LINKED"))
         .forEach(f -> used.add(f.id));
+    int objectCount =
+        v3
+            ? Math.max(
+                1,
+                Optional.ofNullable(
+                        db.queryForObject(
+                            "select jsonb_array_length(body->'objects') from order_drafts where id=?",
+                            Integer.class,
+                            id))
+                    .orElse(1))
+            : Math.max(1, draft.body().objects().size());
+    int perObject = v3 ? Math.min(5, limits.photosPerObject()) : limits.photosPerObject();
+    long maxOrderPhotos = (long) objectCount * perObject;
+    int photoMb = v3 ? Math.min(10, limits.photoMb()) : limits.photoMb();
+    long maxOrderBytes = maxOrderPhotos * photoMb * MB;
     // V3 may stage one replacement before unlinking the previous photo atomically.
     require(
-        v3 ? active.size() < Math.min(30,limits.photosPerOrder())+1
-            && used.size()<Math.min(5,limits.photosPerObject())
-           : active.size() < limits.photosPerOrder() && used.size() < limits.photosPerObject(),
+        v3
+            ? active.size() < maxOrderPhotos + 1 && used.size() < perObject
+            : active.size() < maxOrderPhotos && used.size() < perObject,
         "Đã đạt giới hạn số ảnh tham khảo.");
     require(
-        photo.bytes().length <= (v3?Math.min(10,limits.photoMb()):limits.photoMb()) * MB
+        photo.bytes().length <= photoMb * MB
             && active.stream().mapToLong(File::size).sum() + photo.bytes().length
-                <= (v3?Math.min(100,limits.totalMb())+Math.min(10,limits.photoMb()):limits.totalMb()) * MB,
+                <= (v3 ? maxOrderBytes + (long) photoMb * MB : maxOrderBytes),
         "Vượt dung lượng ảnh tham khảo.");
     var file = UUID.randomUUID();
     var key = layout.drafts() + suffix(id, object, file);
@@ -210,14 +225,17 @@ public class DraftReferenceRepository {
         usage.get(link.object()).add(link.file());
       }
     }
+    int perObject = limits.photosPerObject();
+    int maxOrderPhotos = Math.max(perObject, body.objects().size() * perObject);
+    long maxOrderBytes = (long) maxOrderPhotos * limits.photoMb() * MB;
     Set<UUID> selected = new HashSet<>();
     for (var ids : usage.values()) {
-      require(ids.size()<=limits.photosPerObject(),"Quá nhiều ảnh cho đối tượng.");
+      require(ids.size()<=perObject,"Quá nhiều ảnh cho đối tượng.");
       selected.addAll(ids);
     }
     long bytes = selected.stream().map(byId::get).mapToLong(File::size).sum();
     require(
-        selected.size() <= limits.photosPerOrder() && bytes <= limits.totalMb() * MB,
+        selected.size() <= maxOrderPhotos && bytes <= maxOrderBytes,
         "Vượt hạn mức ảnh của đơn.");
     if (!write) return;
     if (body.v2()) {

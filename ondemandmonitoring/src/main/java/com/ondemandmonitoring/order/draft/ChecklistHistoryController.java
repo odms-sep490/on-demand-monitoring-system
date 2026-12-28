@@ -70,7 +70,7 @@ public class ChecklistHistoryController {
              where p.scope_id=i.scope_revision_id and p.item_key=i.item_key))
         from order_checklist_items i join order_checklist_revisions r on r.scope_revision_id=i.scope_revision_id
         join order_monitoring_object_versions v on v.revision_id=i.scope_revision_id and v.object_id=i.object_id
-        where i.order_id=? and i.scope_revision_id=? order by i.display_order
+        where i.order_id=? and i.scope_revision_id=? and i.source_type<>'CUSTOMER_CUSTOM' order by i.display_order
         """,order,entry.scopeId());
     var requests=rows("""
         select jsonb_build_object('id',request_id,'name',request#>>'{original,name}',

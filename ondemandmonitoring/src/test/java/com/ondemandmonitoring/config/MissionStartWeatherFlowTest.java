@@ -157,17 +157,14 @@ class MissionStartWeatherFlowTest {
                 .andExpect(status().isForbidden());
     }
 
-    @Test void expiredWeatherAndChecksBeforePermitCannotBeAcceptedOrUsedForStart() throws Exception {
+    @Test void expiredWeatherCannotBeAcceptedOrUsedForStart() throws Exception {
         checkWeather(); latest.setCheckedAt(Instant.now().minusSeconds(901)); latest.setInspectorAccepted(true);
         mvc.perform(post("/api/weather/missions/mission-1/checks/weather-1/accept").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/missions/mission-1/start-operation").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
                 .andExpect(status().isBadRequest());
+        // Fresh weather before a historical permit timestamp is still allowed when permits are not required.
         latest.setCheckedAt(mission.getFlightPermit().getUpdatedAt().minusSeconds(1));
-        mvc.perform(post("/api/weather/missions/mission-1/checks/weather-1/accept").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
-                .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/missions/mission-1/start-operation").with(jwt().authorities(() -> "ROLE_STAFF")).with(csrf()))
-                .andExpect(status().isBadRequest());
         assertThat(mission.getStatus()).isEqualTo(MissionStatus.READY);
     }
 

@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
 @ConditionalOnExpression(
     "${odms.objects.wizard-enabled:false} or ${odms.objects.scope-read-enabled:false}")
 @PreAuthorize(
-    "hasAnyRole('CUSTOMER','MANAGER') and @orderAuthorizationService.canViewOrder(#order)")
+    "hasAnyRole('CUSTOMER','MANAGER','STAFF') and @orderAuthorizationService.canViewOrder(#order)")
 public class ScopeController {
   private final ScopeRepository scopes;
   private final ScopePhotoStore photos;

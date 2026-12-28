@@ -30,8 +30,7 @@ class MissionPermitAcceptanceTest {
             .thenReturn(List.of(assignment));
         f.missionService.acceptMission("m", "pilot");
         assertThat(assignment.getResponseStatus()).isEqualTo(MissionStaffAssignmentStatus.ACCEPTED);
-        var orderOfCalls = inOrder(f.missionStaffAssignmentRepository, permits);
-        orderOfCalls.verify(f.missionStaffAssignmentRepository).saveAll(any());
-        orderOfCalls.verify(permits).synchronizeForCrew(mission);
+        verify(f.missionStaffAssignmentRepository).saveAll(any());
+        verifyNoInteractions(permits);
     }
 }

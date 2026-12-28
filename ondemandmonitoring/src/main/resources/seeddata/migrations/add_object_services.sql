@@ -55,34 +55,26 @@ CREATE TABLE IF NOT EXISTS order_service_config_history (
 INSERT INTO order_service_settings(version) VALUES (0) ON CONFLICT (singleton) DO NOTHING;
 
 WITH seed(n, code, legacy, vi, en, brief_vi, brief_en) AS (VALUES
- (1,'AREA_MONITORING','AREA_MONITORING','Khảo sát và ghi nhận hiện trạng','Site survey','Ghi nhận tổng quan và các vị trí quan tâm.','Document the site and points of interest.'),
- (2,'CONSTRUCTION_PROGRESS',NULL,'Giám sát tiến độ thi công','Construction progress','Ghi nhận phần việc đang thi công.','Document work in progress.'),
- (3,'EXTERIOR_INSPECTION',NULL,'Kiểm tra ngoại thất công trình','Exterior inspection','Quan sát bề mặt và dấu hiệu bất thường bên ngoài.','Inspect external surfaces for visible anomalies.'),
+ (1,'AREA_MONITORING','AREA_MONITORING','Giám sát khu vực','Site survey','Quan sát tổng thể, ghi nhận hiện trạng và các vị trí cần theo dõi trong khu vực.','Document the site and points of interest.'),
+ (2,'CONSTRUCTION_PROGRESS','CONSTRUCTION_MONITORING','Giám sát công trình','Construction monitoring','Ghi nhận hiện trạng và tiến độ thi công bằng hình ảnh, video từ drone.','Document work in progress.'),
+ (3,'EXTERIOR_INSPECTION','FACTORY_INSPECTION','Kiểm tra nhà xưởng','Factory inspection','Kiểm tra mái, kết cấu bên ngoài và các vị trí khó tiếp cận bằng drone.','Inspect external surfaces for visible anomalies.'),
  (4,'ROOF_INSPECTION',NULL,'Kiểm tra mái công trình','Roof inspection','Quan sát bề mặt và các chi tiết mái.','Inspect roof surfaces and details.'),
  (5,'INFRASTRUCTURE_INSPECTION',NULL,'Kiểm tra hiện trạng cơ sở hạ tầng','Infrastructure inspection','Ghi nhận tình trạng hạ tầng.','Document infrastructure condition.'),
  (6,'LANDSCAPE_MONITORING',NULL,'Giám sát cây xanh và cảnh quan','Landscape monitoring','Quan sát cây xanh và cảnh quan khuôn viên.','Observe greenery and landscaping.'),
- (7,'FOREST_MONITORING','FOREST_MONITORING','Giám sát hiện trạng rừng','Forest monitoring','Ghi nhận độ phủ và tình trạng rừng.','Document forest cover and condition.'),
+ (7,'FOREST_MONITORING','FOREST_MONITORING','Giám sát rừng','Forest monitoring','Quan sát hiện trạng rừng, theo dõi thảm thực vật và ghi nhận khu vực bất thường.','Document forest cover and condition.'),
  (8,'CROP_MONITORING',NULL,'Giám sát hiện trạng cây trồng','Crop monitoring','Quan sát tình trạng cây trồng.','Observe crop condition.'),
  (9,'WATER_MONITORING',NULL,'Giám sát hiện trạng mặt nước','Water monitoring','Quan sát bề mặt vùng nước.','Observe surface water conditions.')
 )
-INSERT INTO object_service_profiles(id,code,catalog_service_id,name_vi,name_en,description_vi,description_en,pilot)
-SELECT ('00000000-0000-4000-8000-00000000000'||n)::uuid,seed.code,s.id,vi,en,brief_vi,brief_en,n IN (1,2,3,4,6,7)
+INSERT INTO object_service_profiles(id,code,catalog_service_id,name_vi,name_en,description_vi,description_en,pilot,active)
+SELECT ('00000000-0000-4000-8000-00000000000'||n)::uuid,seed.code,s.id,vi,en,brief_vi,brief_en,n IN (1,2,3,7),n IN (1,2,3,7) AND s.id IS NOT NULL
 FROM seed LEFT JOIN services s ON s.code=seed.legacy
 WHERE (SELECT version FROM order_service_settings)=0;
 
--- Columns 01,02,03,04,06,07. Missing cells remain unconfigured.
-WITH matrix(kind,levels) AS (VALUES
- ('BUILDING','RARRXX'), ('CONSTRUCTION','RRAAXX'), ('INDUSTRIAL','RARRAX'),
- ('SPORTS','RAXXAX'), ('PARKING','RAXXXX'), ('GREEN_SPACE','RXXXRX'),
- ('FOREST','AXXXAR'), ('AGRICULTURE','RXXXAX'), ('WATER','RXXXXX'),
- ('LAND','RAXXAX'), ('INFRASTRUCTURE','RAAXXX'), ('WHOLE_AREA','RAXXAA'), ('OTHER','RXXXXX')
-)
+-- Bind all active monitoring services uniformly as AVAILABLE across all object types.
 INSERT INTO monitoring_object_type_services(object_type_code,service_id,compatibility,display_order)
-SELECT kind, ('00000000-0000-4000-8000-00000000000'||n)::uuid,
-    CASE substr(levels,pos::int,1) WHEN 'R' THEN 'RECOMMENDED' WHEN 'A' THEN 'AVAILABLE'
-        WHEN 'X' THEN 'REVIEW_REQUIRED' END, pos
-FROM matrix JOIN monitoring_object_types t ON t.code=kind
-CROSS JOIN unnest(ARRAY[1,2,3,4,6,7]) WITH ORDINALITY AS col(n,pos)
+SELECT t.code, ('00000000-0000-4000-8000-00000000000'||col.n)::uuid, 'AVAILABLE', col.pos
+FROM monitoring_object_types t
+CROSS JOIN unnest(ARRAY[1,2,3,7]) WITH ORDINALITY AS col(n,pos)
 WHERE (SELECT version FROM order_service_settings)=0;
 
 UPDATE order_service_settings SET version=1 WHERE version=0;

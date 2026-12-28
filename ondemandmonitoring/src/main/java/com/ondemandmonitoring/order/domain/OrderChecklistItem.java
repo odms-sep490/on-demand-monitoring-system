@@ -8,6 +8,7 @@ import com.ondemandmonitoring.order.enums.ChecklistPricingStatus;
 import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
 import com.ondemandmonitoring.order.enums.RequiredEvidenceType;
 import com.ondemandmonitoring.pricing.enums.ChecklistDifficulty;
+import com.ondemandmonitoring.pricing.enums.TerrainType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -214,6 +215,16 @@ public class OrderChecklistItem extends BaseEntity {
         private BigDecimal includedLengthKmSnapshot = BigDecimal.ZERO;
         @Column(name = "included_altitude_m_snapshot", nullable = false, updatable = false, precision = 10, scale = 2, columnDefinition = "numeric(10,2) default 0")
         private BigDecimal includedAltitudeMSnapshot = BigDecimal.ZERO;
+
+        @Column(name = "service_code_snapshot", length = 60, updatable = false)
+        private String serviceCodeSnapshot;
+
+        @Column(name = "object_area_m2_snapshot", precision = 19, scale = 3, updatable = false)
+        private BigDecimal objectAreaM2Snapshot;
+
+        @Enumerated(EnumType.STRING)
+        @Column(name = "terrain_type_snapshot", length = 30)
+        private TerrainType terrainTypeSnapshot;
 
         /**
          * True for customer-added rows that require an explicit Manager pricing review.

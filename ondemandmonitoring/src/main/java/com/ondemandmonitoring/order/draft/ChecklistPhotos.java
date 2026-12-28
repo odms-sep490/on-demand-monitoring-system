@@ -98,9 +98,13 @@ final class ChecklistPhotos {
     }
     for(var ids:requestFiles.values()) require(ids.size()<=LIMITS.referencesPerRequest(),"Tối đa 3 ảnh mỗi yêu cầu.");
     var limits=catalog.selection().settings();
+    int perObject=Math.min(limits.photosPerObject(),LIMITS.referencesPerObject());
+    int maxOrderPhotos=Math.max(perObject,body.objects().size()*perObject);
+    long maxPhotoBytes=Math.min((long) limits.photoMb()*DraftReferenceRepository.MB,LIMITS.referenceBytes());
+    long maxOrderBytes=(long) maxOrderPhotos*maxPhotoBytes;
     var distinct=new TreeSet<UUID>();
     for(var ids:usage.values()) {
-      require(ids.size()<=Math.min(limits.photosPerObject(),LIMITS.referencesPerObject()),"Quá nhiều ảnh cho đối tượng.");
+      require(ids.size()<=perObject,"Quá nhiều ảnh cho đối tượng.");
       distinct.addAll(ids);
     }
     long total=0;
@@ -108,12 +112,11 @@ final class ChecklistPhotos {
       var f=files.get(fid);
       require(f!=null && f.bucket().equals(storage.bucket()) &&
           (StorageLayout.of(storage).drafts() + DraftReferenceRepository.suffix(id,f.object(),fid)).equals(f.key())
-          && f.size()<=Math.min(limits.photoMb()*DraftReferenceRepository.MB,LIMITS.referenceBytes()),
+          && f.size()<=maxPhotoBytes,
           "Ảnh tham khảo không hợp lệ.");
       total+=f.size();
     }
-    require(distinct.size()<=Math.min(limits.photosPerOrder(),LIMITS.referencesPerOrder())
-        && total<=Math.min(limits.totalMb()*DraftReferenceRepository.MB,LIMITS.totalReferenceBytes()),
+    require(distinct.size()<=maxOrderPhotos && total<=maxOrderBytes,
         "Vượt hạn mức ảnh của đơn.");
     return new Usage(distinct,tasks);
   }

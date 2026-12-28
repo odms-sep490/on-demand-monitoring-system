@@ -177,7 +177,7 @@ class DeliveryWorkflowServiceTest {
         verify(paymentMilestones).markHandedOver(eq("order"), eq("mission"), any());
     }
 
-    @Test void zeroAmountOrderAcceptsAndUnlocksOriginalsWithoutMilestonePayment() {
+    @Test void zeroAmountOrderStaysLockedWhileFullDepositOrderUnlocksOriginals() {
         configureMissionScope();
         invoice.setStatus(InvoiceStatus.ISSUED);
         invoice.setDepositStatus(com.ondemandmonitoring.finance.enums.DepositStatus.DEPOSIT_PAID);
@@ -186,15 +186,14 @@ class DeliveryWorkflowServiceTest {
         invoice.setPaidAmount(BigDecimal.ZERO);
         invoice.setRemainingAmount(BigDecimal.ZERO);
 
-        var accepted = service.acceptResult("order", "round", 2L);
+        var acceptedZero = service.acceptResult("order", "round", 2L);
+        assertThat(acceptedZero.deliveryStatus()).isEqualTo(DeliveryStatus.AWAITING_MISSION_PAYMENT);
+        assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.ISSUED);
 
-        assertThat(accepted.deliveryStatus()).isEqualTo(DeliveryStatus.DELIVERED);
-        assertThat(accepted.invoiceStatus()).isEqualTo(InvoiceStatus.PAID);
-        assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);
-        verify(paymentMilestones, never()).markHandedOver(any(), any(), any());
-
-        delivery.setStatus(DeliveryStatus.AWAITING_MISSION_PAYMENT);
-        invoice.setStatus(InvoiceStatus.ISSUED);
+        invoice.setTotalAmount(new BigDecimal("500000"));
+        invoice.setDepositAmount(new BigDecimal("500000"));
+        invoice.setPaidAmount(new BigDecimal("500000"));
+        invoice.setRemainingAmount(BigDecimal.ZERO);
         service.completeAcceptedRevisionCase("order");
 
         assertThat(delivery.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);

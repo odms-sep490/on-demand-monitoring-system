@@ -110,19 +110,22 @@ public class DraftValidator {
       }
       require(total <= 5000, "Tổng số đỉnh vượt 5.000.");
       require(!ready || !item.name().isBlank(), "Hãy nhập tên đối tượng.");
-      require(
-          !ready || !"OTHER".equals(item.typeCode()) || !item.description().isBlank(),
-          "Hãy nhập mô tả cho loại Khác.");
+      require(!ready || !item.description().isBlank(), "Hãy nhập mô tả đối tượng.");
       var remaining = new HashSet<>(item.answers().keySet());
       for (var binding : type.fields()) {
         var field = fields.get(binding.fieldCode());
         remaining.remove(field.code());
         var answer = item.answers().get(field.code());
-        if (answer == null)
+        boolean required = binding.required() || isHeightField(field);
+        if (answer == null) {
           require(
-              !ready || !binding.required(),
-              "Cần trả lời hoặc chọn Không rõ cho " + field.nameVi());
-        else require(valid(field, answer), "Câu trả lời không hợp lệ cho " + field.nameVi());
+              !ready || !required,
+              isHeightField(field)
+                  ? "Vui lòng nhập " + field.nameVi() + " để phục vụ xin phép bay."
+                  : "Cần trả lời hoặc chọn Không rõ cho " + field.nameVi());
+        } else {
+          validateAnswer(field, answer);
+        }
       }
       require(remaining.isEmpty(), "Có trường không còn thuộc loại đối tượng này.");
     }
@@ -180,9 +183,64 @@ public class DraftValidator {
     return true;
   }
 
+  private static boolean isHeightField(Field field) {
+    return "HEIGHT".equals(field.code()) || "TREE_HEIGHT".equals(field.code());
+  }
+
+  private static BigDecimal effectiveMinimum(Field f) {
+    if (f.minimum() != null) return f.minimum();
+    return isHeightField(f) ? BigDecimal.ZERO : null;
+  }
+
+  private static BigDecimal effectiveMaximum(Field f) {
+    if (isHeightField(f)) {
+      BigDecimal cap = BigDecimal.valueOf(120);
+      return f.maximum() != null && f.maximum().compareTo(cap) < 0 ? f.maximum() : cap;
+    }
+    return f.maximum();
+  }
+
+  private static String unitSuffix(Field f) {
+    return f.unit() != null && !f.unit().isBlank() ? " " + f.unit() : "";
+  }
+
+  private static void validateAnswer(Field f, Answer answer) {
+    Object v = answer.value();
+    if (answer.unknown()) {
+      require(
+          !isHeightField(f),
+          f.nameVi() + " là thông tin bắt buộc để phục vụ xin phép bay, không thể chọn Không rõ.");
+      require(v == null, "Câu trả lời không hợp lệ cho " + f.nameVi());
+      return;
+    }
+    if (f.kind() == Kind.INTEGER || f.kind() == Kind.DECIMAL) {
+      require(
+          v instanceof Number n && Double.isFinite(n.doubleValue()),
+          "Câu trả lời không hợp lệ cho " + f.nameVi());
+      var x = new BigDecimal(((Number) v).toString());
+      require(
+          f.kind() != Kind.INTEGER || x.stripTrailingZeros().scale() <= 0,
+          "Câu trả lời không hợp lệ cho " + f.nameVi());
+      var min = effectiveMinimum(f);
+      var max = effectiveMaximum(f);
+      require(
+          min == null || x.compareTo(min) >= 0,
+          f.nameVi() + " phải từ " + min.stripTrailingZeros().toPlainString() + unitSuffix(f) + " trở lên.");
+      require(
+          max == null || x.compareTo(max) <= 0,
+          f.nameVi()
+              + " vượt quá giới hạn tối đa ("
+              + max.stripTrailingZeros().toPlainString()
+              + unitSuffix(f)
+              + ").");
+      return;
+    }
+    require(valid(f, answer), "Câu trả lời không hợp lệ cho " + f.nameVi());
+  }
+
   static boolean valid(Field f, Answer answer) {
     Object v = answer.value();
-    if (answer.unknown()) return v == null;
+    if (answer.unknown()) return !isHeightField(f) && v == null;
     return switch (f.kind()) {
       case TEXT, LONG_TEXT ->
           v instanceof String s
@@ -198,9 +256,11 @@ public class DraftValidator {
       case INTEGER, DECIMAL -> {
         if (!(v instanceof Number n) || !Double.isFinite(n.doubleValue())) yield false;
         var x = new BigDecimal(n.toString());
+        var min = effectiveMinimum(f);
+        var max = effectiveMaximum(f);
         yield (f.kind() != Kind.INTEGER || x.stripTrailingZeros().scale() <= 0)
-            && (f.minimum() == null || x.compareTo(f.minimum()) >= 0)
-            && (f.maximum() == null || x.compareTo(f.maximum()) <= 0);
+            && (min == null || x.compareTo(min) >= 0)
+            && (max == null || x.compareTo(max) <= 0);
       }
       case BOOLEAN -> v instanceof Boolean;
       case SINGLE -> f.options().stream().anyMatch(o -> o.code().equals(v));

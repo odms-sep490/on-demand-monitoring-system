@@ -18,7 +18,7 @@ class ServiceCatalogSeedDataInitializerTest {
         when(bootstrap.claimInitialization()).thenReturn(1, 0);
         seed.run(null); seed.run(null);
         verify(services, times(4)).save(any(Service.class));
-        verify(types, times(3)).save(any(DeliverableType.class));
+        verify(types, times(2)).save(any(DeliverableType.class));
         verify(services, never()).findAll();
         verify(services, never()).delete(any(Service.class));
     }

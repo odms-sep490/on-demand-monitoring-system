@@ -131,7 +131,7 @@ INSERT INTO monitoring_object_type_fields (type_code,field_code,required,positio
 SELECT * FROM (VALUES
     ('BUILDING', 'FACILITY', false, 0),
     ('BUILDING', 'FLOORS', false, 1),
-    ('BUILDING', 'HEIGHT', false, 2),
+    ('BUILDING', 'HEIGHT', true, 2),
     ('BUILDING', 'ACTIVITY', false, 3),
     ('BUILDING', 'ROOF', false, 4),
     ('BUILDING', 'NOTES', false, 5),
@@ -139,11 +139,11 @@ SELECT * FROM (VALUES
     ('CONSTRUCTION', 'STAGE', false, 1),
     ('CONSTRUCTION', 'FLOORS', false, 2),
     ('CONSTRUCTION', 'PLANNED_FLOORS', false, 3),
-    ('CONSTRUCTION', 'HEIGHT', false, 4),
+    ('CONSTRUCTION', 'HEIGHT', true, 4),
     ('CONSTRUCTION', 'HIGH_EQUIPMENT', false, 5),
     ('INDUSTRIAL', 'INDUSTRY', false, 0),
     ('INDUSTRIAL', 'ACTIVITY', false, 1),
-    ('INDUSTRIAL', 'HEIGHT', false, 2),
+    ('INDUSTRIAL', 'HEIGHT', true, 2),
     ('INDUSTRIAL', 'HIGH_EQUIPMENT', false, 3),
     ('INDUSTRIAL', 'RESTRICTED', false, 4),
     ('SPORTS', 'SPORT', false, 0),
@@ -157,18 +157,18 @@ SELECT * FROM (VALUES
     ('PARKING', 'ACTIVITY', false, 3),
     ('GREEN_SPACE', 'GREEN_TYPE', false, 0),
     ('GREEN_SPACE', 'VEGETATION', false, 1),
-    ('GREEN_SPACE', 'TREE_HEIGHT', false, 2),
+    ('GREEN_SPACE', 'TREE_HEIGHT', true, 2),
     ('GREEN_SPACE', 'DENSITY', false, 3),
     ('GREEN_SPACE', 'STRUCTURES', false, 4),
     ('FOREST', 'FOREST_TYPE', false, 0),
     ('FOREST', 'TREE', false, 1),
-    ('FOREST', 'TREE_HEIGHT', false, 2),
+    ('FOREST', 'TREE_HEIGHT', true, 2),
     ('FOREST', 'DENSITY', false, 3),
     ('FOREST', 'TERRAIN', false, 4),
     ('AGRICULTURE', 'FARMING', false, 0),
     ('AGRICULTURE', 'CROP', false, 1),
     ('AGRICULTURE', 'GROWTH', false, 2),
-    ('AGRICULTURE', 'TREE_HEIGHT', false, 3),
+    ('AGRICULTURE', 'TREE_HEIGHT', true, 3),
     ('AGRICULTURE', 'GREENHOUSE', false, 4),
     ('WATER', 'WATER_TYPE', false, 0),
     ('WATER', 'WATER_USE', false, 1),
@@ -181,13 +181,19 @@ SELECT * FROM (VALUES
     ('LAND', 'OBSTACLES', false, 3),
     ('INFRASTRUCTURE', 'INFRA_TYPE', false, 0),
     ('INFRASTRUCTURE', 'ACTIVITY', false, 1),
-    ('INFRASTRUCTURE', 'HEIGHT', false, 2),
+    ('INFRASTRUCTURE', 'HEIGHT', true, 2),
     ('INFRASTRUCTURE', 'LENGTH', false, 3),
     ('INFRASTRUCTURE', 'TRAFFIC', false, 4),
     ('WHOLE_AREA', 'TERRAIN', false, 0),
-    ('OTHER', 'HEIGHT', false, 0),
+    ('WHOLE_AREA', 'HEIGHT', true, 1),
+    ('OTHER', 'HEIGHT', true, 0),
     ('OTHER', 'NOTES', false, 1)
 ) AS seed WHERE (SELECT version FROM monitoring_object_settings) = 0;
+
+UPDATE monitoring_object_field_definitions
+SET minimum = COALESCE(minimum, 0),
+    maximum = 120
+WHERE code IN ('HEIGHT', 'TREE_HEIGHT') AND maximum IS NULL AND (SELECT version FROM monitoring_object_settings) = 0;
 
 INSERT INTO monitoring_object_osm_rules (rule_code,type_code,priority,active)
 SELECT * FROM (VALUES

@@ -43,7 +43,7 @@ class MonitoringAreaServiceTest {
         var r = region("0 0,3 0,3 3,0 3,0 0");
         var shape = polygon("0 0,3 0,3 1,1 1,1 3,0 3,0 0");
         when(regions.findAllByActiveTrueOrderByPriorityDescCodeAsc()).thenReturn(List.of(r));
-        when(regions.measureSquareMeters(anyString())).thenReturn(24.9,25d,1000000d,1000000.1,25d);
+        when(regions.measureSquareMeters(anyString())).thenReturn(24.9,25d,200000d,200000.1,25d);
         when(client.checkPolygon(any())).thenReturn(new MinistryFlightBan(true,25d,0d,25d,List.of(),"",null));
         assertEquals("BLOCKED",service.check(shape).status());
         var result = service.check(shape);

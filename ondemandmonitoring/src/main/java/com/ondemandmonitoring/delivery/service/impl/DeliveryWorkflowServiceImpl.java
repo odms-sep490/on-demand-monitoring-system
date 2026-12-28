@@ -1092,8 +1092,9 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return invoices.findByOrderId(orderId).orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
     }
     private static boolean isInvoiceFullyPaid(Invoice invoice) {
-        return invoice != null && invoice.getStatus() == InvoiceStatus.PAID && invoice.getRemainingAmount() != null
-                && invoice.getRemainingAmount().signum() == 0;
+        return invoice != null && invoice.getStatus() == InvoiceStatus.PAID
+                && invoice.getTotalAmount() != null && invoice.getTotalAmount().signum() > 0
+                && invoice.getRemainingAmount() != null && invoice.getRemainingAmount().signum() == 0;
     }
 
     private static boolean isZeroRemainingAfterDeposit(Invoice invoice) {
@@ -1103,8 +1104,11 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
                 && invoice.getStatus() != InvoiceStatus.OVERDUE
                 && invoice.effectiveDepositStatus() == DepositStatus.DEPOSIT_PAID
                 && invoice.getTotalAmount() != null
+                && invoice.getTotalAmount().signum() > 0
                 && invoice.getDepositAmount() != null
                 && invoice.getTotalAmount().compareTo(invoice.getDepositAmount()) <= 0
+                && invoice.getPaidAmount() != null
+                && invoice.getPaidAmount().compareTo(invoice.getTotalAmount()) >= 0
                 && invoice.getRemainingAmount() != null
                 && invoice.getRemainingAmount().signum() == 0;
     }
@@ -1131,8 +1135,9 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     private boolean isHandoverPaymentReady(String orderId, String missionId, Invoice invoice) {
         if (isInvoiceSettled(invoice)) return true;
         if (missionId == null) return false;
-        return invoice != null && invoice.effectiveDepositStatus()
-                == DepositStatus.DEPOSIT_PAID
+        return invoice != null
+                && invoice.getTotalAmount() != null && invoice.getTotalAmount().signum() > 0
+                && invoice.effectiveDepositStatus() == DepositStatus.DEPOSIT_PAID
                 && paymentMilestones.isConfiguredForHandover(orderId, missionId);
     }
     private void assertOwner(String orderId) {

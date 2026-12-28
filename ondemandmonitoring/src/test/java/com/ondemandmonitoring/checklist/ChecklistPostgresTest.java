@@ -308,7 +308,7 @@ class ChecklistPostgresTest {
         var submit = new ScopeSubmission(orderService, drafts, repository, config, new ScopeRepository(db), resolver, areas);
         var id = UUID.randomUUID();
         var area = new OrderDraft.Area(request.getCoverageArea(), OrderDraft.Shape.RECTANGLE, null, 0, request.getAddress());
-        var object = new OrderDraft.Item(UUID.randomUUID(), "WHOLE_AREA", "Site", "", OrderDraft.Shape.WHOLE_AREA, null, Map.of());
+        var object = new OrderDraft.Item(UUID.randomUUID(), "WHOLE_AREA", "Site", "Test site description", OrderDraft.Shape.WHOLE_AREA, null, Map.of("HEIGHT", new OrderDraft.Answer(false, 40)));
         var body = new OrderDraft.Body(OrderDraft.Step.READY, 1, area, List.of(object));
         transaction.executeWithoutResult(status -> drafts.save(new OrderDraft.Save(id, 0L, body)));
         var created = transaction.execute(status -> submit.submit(id, 1, id, request));

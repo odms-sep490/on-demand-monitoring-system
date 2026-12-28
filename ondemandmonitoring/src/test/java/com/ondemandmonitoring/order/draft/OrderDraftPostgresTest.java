@@ -259,17 +259,24 @@ class OrderDraftPostgresTest {
 
   private final Area area = new Area(square(106.003), Shape.RECTANGLE, null, 0, "Test");
   private final Item whole =
-      new Item(UUID.randomUUID(), "WHOLE_AREA", "All", "", Shape.WHOLE_AREA, null, Map.of());
+      new Item(
+          UUID.randomUUID(),
+          "WHOLE_AREA",
+          "All",
+          "Khu vực giám sát thử nghiệm",
+          Shape.WHOLE_AREA,
+          null,
+          Map.of("HEIGHT", new Answer(false, 40)));
 
   private Item building(double east, Answer floors) {
     return new Item(
         UUID.randomUUID(),
         "BUILDING",
         "Test",
-        "",
+        "Mô tả công trình thử nghiệm",
         Shape.RECTANGLE,
         square(east),
-        Map.of("FLOORS", floors));
+        Map.of("FLOORS", floors, "HEIGHT", new Answer(false, 40)));
   }
 
   private Save save(Item... items) {
@@ -407,6 +414,7 @@ class OrderDraftPostgresTest {
   void phase3AcceptanceBudget() throws Exception {
     measureSql=true;
     var db=ctx.getBean(JdbcTemplate.class);
+    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts=ctx.getBean(OrderDraftService.class);
     db.update("update deliverable_types set id=?",output.toString());
     var requests=new ArrayList<CustomRequest>();
@@ -569,6 +577,7 @@ class OrderDraftPostgresTest {
   @Tag("draft-v2")
   void batchCheckPointsAndHoles() {
     var db=ctx.getBean(JdbcTemplate.class);
+    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
     db.update("update order_service_settings set custom_per_object=5,per_order=100");
     db.update("update deliverable_types set id=?",output.toString());
     var validator=ctx.getBean(DraftServices.class);
@@ -1029,6 +1038,7 @@ class OrderDraftPostgresTest {
   @Test @Tag("draft-v2") @Tag("draft-v3")
   void phase417PreviewBudgetAndOwnerIsolation() throws Exception {
     var db=ctx.getBean(JdbcTemplate.class);
+    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts=ctx.getBean(OrderDraftService.class);
     var api=ctx.getBean(ChecklistDraftController.class);
     var user=ctx.getBean(AuthenticatedUserResolver.class);
@@ -2364,12 +2374,14 @@ class OrderDraftPostgresTest {
     var drafts = ctx.getBean(OrderDraftService.class);
     var repo = ctx.getBean(DraftReferenceRepository.class);
     var id = UUID.randomUUID();
-    drafts.save(new Save(id, 0L, new Body(Step.OBJECTS, 1, area, List.of(whole))));
+    var firstObj = plot(0, 4, .00005);
+    var secondObj = plot(1, 4, .00005);
+    drafts.save(new Save(id, 0L, new Body(Step.OBJECTS, 1, area, List.of(firstObj, secondObj))));
     var photo = new DraftPhoto(new byte[100], 8, 6, "a".repeat(64));
     java.util.concurrent.Callable<Boolean> reserve =
         () -> {
           try {
-            repo.reserve(id, whole.id(), UUID.randomUUID(), "test-bucket", "test-only", photo);
+            repo.reserve(id, firstObj.id(), UUID.randomUUID(), "test-bucket", "test-only", photo);
             return true;
           } catch (ApiException ex) {
             return false;
@@ -2392,24 +2404,24 @@ class OrderDraftPostgresTest {
     db.update(
         """
 insert into order_draft_references(file_id,draft_id,object_id,request_id,bucket,object_key,size_bytes,width,height,sha256,status)
-select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fixture-'||i,100,8,6,repeat('b',64),'UPLOADED' from generate_series(1,24) i
+select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fixture-'||i,100,8,6,repeat('b',64),'UPLOADED' from generate_series(1,4) i
 """,
         id);
-    // Fill the order to exactly 90 MiB plus one byte across 29 independent references.
+    // Fill the 2-object order (10-photo / 100 MiB quota) to 90 MiB plus one byte across 9 independent references.
     int remaining = 90 * DraftReferenceRepository.MB;
     db.update(
-        "update order_draft_references set size_bytes=? where draft_id=?", remaining / 29, id);
+        "update order_draft_references set size_bytes=? where draft_id=?", remaining / 9, id);
     db.update(
         "update order_draft_references set size_bytes=size_bytes+? where object_key='fixture-1'",
-        remaining % 29 + 1);
+        remaining % 9 + 1);
     var fullSize = new DraftPhoto(new byte[10 * DraftReferenceRepository.MB], 8, 6, "c".repeat(64));
     assertThrows(
         ApiException.class,
         () ->
-            repo.reserve(id, whole.id(), UUID.randomUUID(), "test-bucket", "test-only", fullSize));
+            repo.reserve(id, firstObj.id(), UUID.randomUUID(), "test-bucket", "test-only", fullSize));
     db.update(
         "update order_draft_references set size_bytes=size_bytes-1 where object_key='fixture-1'");
-    repo.reserve(id, whole.id(), UUID.randomUUID(), "test-bucket", "test-only", fullSize);
+    repo.reserve(id, firstObj.id(), UUID.randomUUID(), "test-bucket", "test-only", fullSize);
     assertEquals(
         100L * DraftReferenceRepository.MB,
         db.queryForObject(
@@ -2417,7 +2429,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
     db.update("update order_draft_references set size_bytes=100 where draft_id=?", id);
     assertFalse(reserve.call());
     assertEquals(
-        30,
+        10,
         db.queryForObject(
             "select count(*) from order_draft_references where draft_id=?", Integer.class, id));
   }
@@ -2775,7 +2787,15 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
         drafts.save(
             new Save(stored.id(), 1L, new Body(Step.READY, 1, area, List.of(a, b), reasons)));
     assertEquals(reasons, next.body().reasons());
-    var moved = new Item(a.id(), "BUILDING", "A", "", Shape.RECTANGLE, square(106.0016), Map.of());
+    var moved =
+        new Item(
+            a.id(),
+            "BUILDING",
+            "A",
+            "Moved building",
+            Shape.RECTANGLE,
+            square(106.0016),
+            Map.of("HEIGHT", new Answer(false, 40)));
     assertThrows(
         ApiException.class,
         () ->
@@ -2809,10 +2829,10 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
                         UUID.randomUUID(),
                         "BUILDING",
                         "child",
-                        "",
+                        "Split child part",
                         Shape.POLYGON,
                         g,
-                        Map.of(),
+                        Map.of("HEIGHT", new Answer(false, 40)),
                         null,
                         false,
                         a.id()))
@@ -3272,7 +3292,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
 
   private Item site(int index, String type) {
     var shape = plot(index,4,.00008);
-    return new Item(shape.id(),type,shape.name(),"",shape.shape(),shape.geometry(),Map.of());
+    return new Item(shape.id(),type,shape.name(),"Site description "+index,shape.shape(),shape.geometry(),Map.of("HEIGHT", new Answer(false, 40)));
   }
 
   @Test
@@ -3318,14 +3338,16 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
         UUID.randomUUID(),
         "BUILDING",
         "Site " + index,
-        "",
+        "Plot description " + index,
         Shape.POLYGON,
         Map.of("type", "Polygon", "coordinates", List.of(ring)),
-        Map.of("FLOORS", new Answer(true, null)));
+        Map.of("FLOORS", new Answer(true, null), "HEIGHT", new Answer(false, 40)));
   }
 
   @Test
   void objectAndGeometryBudgetsPreserveLastGoodVersion() {
+    ctx.getBean(JdbcTemplate.class)
+        .update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts = ctx.getBean(OrderDraftService.class);
     var items = new ArrayList<Item>();
     for (int i = 0; i < 20; i++) items.add(plot(i, 100, .00008));
@@ -3369,6 +3391,8 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
 
   @Test
   void profileDraftAndWarmCache() throws Exception {
+    ctx.getBean(JdbcTemplate.class)
+        .update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts = ctx.getBean(OrderDraftService.class);
     var cache = ctx.getBean(OsmCache.class);
     var data = fixture();

@@ -202,28 +202,31 @@ BEGIN
    SET compatibility = 'AVAILABLE',
        display_order = EXCLUDED.display_order;
 
-   UPDATE order_service_settings
-   SET default_service_id = (SELECT id FROM object_service_profiles WHERE code = 'AREA_MONITORING')
-   WHERE singleton
-     AND (default_service_id IS NULL
-          OR default_service_id NOT IN (SELECT id FROM object_service_profiles WHERE active = true));
+   IF to_regclass('order_service_settings') IS NOT NULL THEN
+     UPDATE order_service_settings
+     SET default_service_id = (SELECT id FROM object_service_profiles WHERE code = 'AREA_MONITORING')
+     WHERE singleton
+       AND (default_service_id IS NULL
+            OR default_service_id NOT IN (SELECT id FROM object_service_profiles WHERE active = true));
+   END IF;
  END IF;
 
  IF to_regclass('monitoring_object_type_fields') IS NOT NULL
     AND to_regclass('monitoring_object_types') IS NOT NULL
-    AND to_regclass('monitoring_object_field_definitions') IS NOT NULL
-    AND EXISTS (SELECT 1 FROM monitoring_object_field_definitions WHERE code = 'HEIGHT') THEN
-   INSERT INTO monitoring_object_type_fields(type_code, field_code, required, position)
-   SELECT t.code, 'HEIGHT', true,
-          coalesce((SELECT max(tf.position) + 1 FROM monitoring_object_type_fields tf WHERE tf.type_code = t.code), 0)
-   FROM monitoring_object_types t
-   WHERE NOT EXISTS (
-       SELECT 1 FROM monitoring_object_type_fields tf
-       WHERE tf.type_code = t.code AND tf.field_code IN ('HEIGHT', 'TREE_HEIGHT')
-     );
+    AND to_regclass('monitoring_object_field_definitions') IS NOT NULL THEN
+   IF EXISTS (SELECT 1 FROM monitoring_object_field_definitions WHERE code = 'HEIGHT') THEN
+     INSERT INTO monitoring_object_type_fields(type_code, field_code, required, position)
+     SELECT t.code, 'HEIGHT', true,
+            coalesce((SELECT max(tf.position) + 1 FROM monitoring_object_type_fields tf WHERE tf.type_code = t.code), 0)
+     FROM monitoring_object_types t
+     WHERE NOT EXISTS (
+         SELECT 1 FROM monitoring_object_type_fields tf
+         WHERE tf.type_code = t.code AND tf.field_code IN ('HEIGHT', 'TREE_HEIGHT')
+       );
 
-   UPDATE monitoring_object_type_fields
-   SET required = true
-   WHERE field_code IN ('HEIGHT', 'TREE_HEIGHT') AND required = false;
+     UPDATE monitoring_object_type_fields
+     SET required = true
+     WHERE field_code IN ('HEIGHT', 'TREE_HEIGHT') AND required = false;
+   END IF;
  END IF;
 END $$;

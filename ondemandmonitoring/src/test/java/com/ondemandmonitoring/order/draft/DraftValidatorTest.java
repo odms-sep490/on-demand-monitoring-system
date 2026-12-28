@@ -292,4 +292,60 @@ class DraftValidatorTest {
                     Map.of("TREE_HEIGHT", new OrderDraft.Answer(false, 12)))));
     validator.validate(validTree, catalog(), Map.of());
   }
+
+  @Test
+  void allowsUnboundedNumericFieldsWithoutNullPointer() {
+    var field =
+        new ObjectCatalog.Field(
+            "FLOORS",
+            "Số tầng",
+            "Floors",
+            "",
+            "",
+            ObjectCatalog.Kind.INTEGER,
+            "tầng",
+            null,
+            null,
+            List.of(),
+            true);
+    var buildingWithFloors =
+        new ObjectCatalog.ObjectType(
+            "BUILDING",
+            "Nhà và công trình",
+            "Buildings",
+            "",
+            "",
+            "building",
+            "#2563eb",
+            1,
+            true,
+            true,
+            BigDecimal.ONE,
+            BigDecimal.ONE,
+            List.of(new ObjectCatalog.Binding("FLOORS", false), new ObjectCatalog.Binding("HEIGHT", true)));
+    var selection =
+        new ObjectCatalog.Selection(
+            1L,
+            List.of(buildingWithFloors),
+            List.of(field, catalog().fields().getFirst()),
+            catalog().settings());
+    var area = new OrderDraft.Area(square(), OrderDraft.Shape.RECTANGLE, null, 0, "TP.HCM");
+    var body =
+        new OrderDraft.Body(
+            OrderDraft.Step.READY,
+            1L,
+            area,
+            List.of(
+                new OrderDraft.Item(
+                    UUID.randomUUID(),
+                    "BUILDING",
+                    "Tòa A",
+                    "Mô tả tòa A",
+                    OrderDraft.Shape.POLYGON,
+                    square(),
+                    Map.of(
+                        "FLOORS", new OrderDraft.Answer(false, 5),
+                        "HEIGHT", new OrderDraft.Answer(false, 25)))));
+    validator().validate(body, selection, Map.of());
+  }
 }

@@ -223,16 +223,20 @@ public class DraftValidator {
           "Câu trả lời không hợp lệ cho " + f.nameVi());
       var min = effectiveMinimum(f);
       var max = effectiveMaximum(f);
-      require(
-          min == null || x.compareTo(min) >= 0,
-          f.nameVi() + " phải từ " + min.stripTrailingZeros().toPlainString() + unitSuffix(f) + " trở lên.");
-      require(
-          max == null || x.compareTo(max) <= 0,
-          f.nameVi()
-              + " vượt quá giới hạn tối đa ("
-              + max.stripTrailingZeros().toPlainString()
-              + unitSuffix(f)
-              + ").");
+      if (min != null && x.compareTo(min) < 0) {
+        throw new ApiException(
+            ErrorCode.INVALID_REQUEST,
+            f.nameVi() + " phải từ " + min.stripTrailingZeros().toPlainString() + unitSuffix(f) + " trở lên.");
+      }
+      if (max != null && x.compareTo(max) > 0) {
+        throw new ApiException(
+            ErrorCode.INVALID_REQUEST,
+            f.nameVi()
+                + " vượt quá giới hạn tối đa ("
+                + max.stripTrailingZeros().toPlainString()
+                + unitSuffix(f)
+                + ").");
+      }
       return;
     }
     require(valid(f, answer), "Câu trả lời không hợp lệ cho " + f.nameVi());

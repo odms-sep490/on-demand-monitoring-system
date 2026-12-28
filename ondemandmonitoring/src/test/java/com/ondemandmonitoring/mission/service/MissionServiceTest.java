@@ -621,23 +621,22 @@ class MissionServiceTest {
     class F3_3_TakeoffAndFlightLifecycle {
 
         @Test
-        @DisplayName("startMission is blocked until the flight permit is approved")
-        void startMission_withoutApprovedPermit_throws() {
+        @DisplayName("startMission proceeds without flight permit when handover, preflight and weather pass")
+        void startMission_withoutPermit_proceedsPastPermitGate() {
             Mission mission = buildMission("m-no-permit", MissionStatus.READY);
             mission.getOrder().getExecutionPlan().setStatus(com.ondemandmonitoring.order.enums.ExecutionPlanStatus.FINALIZED);
             mission.getOrder().getExecutionPlan().setRevision(1L);
             FlightPermit.pendingFor(mission).setStatus(FlightPermitStatus.PENDING);
-            doThrow(new ApiException(ErrorCode.INVALID_REQUEST, "Flight permit must be approved before the mission can start"))
-                    .when(flightPermitService).requireApprovedForExecution(mission);
             when(missionRepository.findById("m-no-permit")).thenReturn(Optional.of(mission));
 
             assertThatThrownBy(() -> missionService.startMission("m-no-permit"))
                     .isInstanceOf(ApiException.class)
-                    .hasMessageContaining("Flight permit must be approved");
+                    .hasMessageContaining("Control handover must be confirmed");
+            verifyNoInteractions(flightPermitService);
         }
 
         @Test
-        @DisplayName("startMission succeeds after permit and preflight are ready")
+        @DisplayName("startMission succeeds after preflight and weather are ready without permit approval")
         void startMission_successAfterPreflight() {
             Mission mission = buildMission("m-7", MissionStatus.READY);
             var assignment = readyToStart(mission);
@@ -648,7 +647,7 @@ class MissionServiceTest {
             assertThat(mission.getActualStartAt()).isNotNull();
             assertThat(assignment.getStatus()).isEqualTo(MissionDeviceAssignmentStatus.IN_PROGRESS);
             assertThat(assignment.getDevice().getStatus()).isEqualTo(DeviceStatus.ACTIVE_MISSION);
-            verify(flightPermitService).requireApprovedForExecution(mission);
+            verifyNoInteractions(flightPermitService);
         }
     }
 

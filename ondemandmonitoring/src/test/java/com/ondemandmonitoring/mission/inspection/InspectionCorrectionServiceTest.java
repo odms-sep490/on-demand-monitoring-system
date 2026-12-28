@@ -571,4 +571,31 @@ class InspectionCorrectionServiceTest {
       assertThat(savedEvents).extracting(InspectionCorrectionEvent::getAction).contains("RETURNED", "FLIGHT_REQUIRED");
     } else verifyNoInteractions(drafts);
   }
+
+  @Test void unableToVerifyCreatesSupplementalFlightReworkDirectlyAndBlocksDossierAdjustment() {
+    execution.setExecutionStatus(ChecklistExecutionStatus.UNABLE_TO_VERIFY);
+    execution.setAssessmentStatus(ChecklistAssessmentStatus.NOT_ASSESSED);
+    execution.setUnableToVerifyReason("Obstacle blocked roof angle");
+    var clientId = UUID.randomUUID();
+
+    assertThatThrownBy(() -> service.request("mission", new InspectionCorrectionRequest(
+        clientId,
+        com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT,
+        List.of(new InspectionCorrectionRequest.Item("exec", 2L, "Obstacle blocked roof angle", List.of())))))
+        .isInstanceOf(ApiException.class)
+        .extracting(e -> ((ApiException) e).getErrorCode())
+        .isEqualTo(ErrorCode.CHECKLIST_NOT_READY);
+
+    var created = service.request("mission", new InspectionCorrectionRequest(
+        clientId,
+        com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT,
+        List.of(new InspectionCorrectionRequest.Item("exec", 2L, "Obstacle blocked roof angle", List.of()))));
+
+    assertThat(created.mode()).isEqualTo(com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.SUPPLEMENTAL_FLIGHT);
+    assertThat(execution.getAssessmentStatus()).isEqualTo(ChecklistAssessmentStatus.NON_COMPLIANT);
+    assertThat(execution.getAssessmentNote()).isEqualTo("Obstacle blocked roof angle");
+    var drafts = (com.ondemandmonitoring.mission.inspection.service.IInternalInspectionMissionService)
+        org.springframework.test.util.ReflectionTestUtils.getField(service, "draftMissions");
+    verify(drafts).ensureDraft("mission", created.id(), false);
+  }
 }

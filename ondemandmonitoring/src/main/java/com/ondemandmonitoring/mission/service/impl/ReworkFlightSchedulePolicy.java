@@ -7,9 +7,9 @@ import com.ondemandmonitoring.mission.enums.MissionPurpose;
 import java.time.Duration;
 import java.time.Instant;
 
-/** Both customer rework and inspector supplemental flights need seven full days for a new permit. */
+/** Rework and supplemental flights no longer require a seven-day flight permit lead time. */
 public final class ReworkFlightSchedulePolicy {
-    public static final Duration PERMIT_LEAD_TIME = Duration.ofDays(7);
+    public static final Duration PERMIT_LEAD_TIME = Duration.ZERO;
 
     private ReworkFlightSchedulePolicy() {}
 
@@ -19,13 +19,12 @@ public final class ReworkFlightSchedulePolicy {
     }
 
     public static void requireLeadTime(Instant start, Instant finalizedAt) {
-        if (start == null || start.isBefore(finalizedAt.plus(PERMIT_LEAD_TIME))) {
-            throw new ApiException(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
+        if (start == null) {
+            throw new ApiException(ErrorCode.INVALID_REQUEST, "Flight start time is required");
         }
     }
 
     public static void requireReschedule(Mission mission, Instant start, Instant now) {
-        // Legacy finalized missions have no reliable anchor: new schedule edits require a fresh lead time.
         Instant anchor = mission.getPlanningFinalizedAt() != null ? mission.getPlanningFinalizedAt() : now;
         requireLeadTime(mission, start, anchor);
     }

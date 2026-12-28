@@ -1,6 +1,5 @@
 package com.ondemandmonitoring.mission.service.impl;
 
-import com.ondemandmonitoring.flightpermit.domain.FlightPermit;
 import com.ondemandmonitoring.mission.domain.Mission;
 import com.ondemandmonitoring.mission.enums.MissionPurpose;
 import com.ondemandmonitoring.mission.enums.MissionStatus;
@@ -21,7 +20,6 @@ public final class MissionPlanningDraftFactory {
         mission.setScopeLabel(scopeLabel);
         mission.setScheduledStartAt(start);
         mission.setScheduledEndAt(end);
-        FlightPermit.pendingFor(mission);
         return mission;
     }
 }

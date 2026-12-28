@@ -147,13 +147,24 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     var links = evidence.findActiveByMissionId(missionId);
     var frozen = correctionPolicy.delegatedExecutions(missionId);
     var failed = actual.values().stream()
-        .filter(e -> e.getAssessmentStatus() == com.ondemandmonitoring.mission.enums.ChecklistAssessmentStatus.NON_COMPLIANT)
         .filter(e -> !frozen.containsKey(e.getId()))
+        .filter(e -> e.getAssessmentStatus() == ChecklistAssessmentStatus.NON_COMPLIANT
+            || (e.getExecutionStatus() == ChecklistExecutionStatus.UNABLE_TO_VERIFY
+                && e.getAssessmentStatus() != ChecklistAssessmentStatus.COMPLIANT))
         .map(MissionChecklistExecution::getId).collect(java.util.stream.Collectors.toSet());
     if (!failed.equals(requested.keySet()))
       throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
-          "Request correction for every failed checklist and exclude compliant or unassessed checklists");
+          "Request correction for every failed or unable-to-verify checklist and exclude compliant or unassessed checklists");
+    if (request.mode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT
+        && requested.values().stream().anyMatch(entry -> {
+          var ex = actual.get(entry.executionId());
+          return ex != null && ex.getExecutionStatus() == ChecklistExecutionStatus.UNABLE_TO_VERIFY;
+        })) {
+      throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
+          "Unable-to-verify checklists require a supplemental flight");
+    }
     var snapshots = new HashMap<String, com.ondemandmonitoring.mission.inspection.domain.InspectionRejectionSnapshot>();
+    var now = Instant.now(clock);
     for (var entry : requested.values()) {
       var execution = actual.get(entry.executionId());
       if (frozen.containsKey(entry.executionId()))
@@ -170,8 +181,20 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
               .map(e -> e.getMediaAsset().getId())
               .collect(java.util.stream.Collectors.toSet());
       if (!mediaIds.containsAll(entry.mediaIds())) throw new ApiException(ErrorCode.EVIDENCE_NOT_FOUND);
-      boolean requireSelection = request.mode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT || !mediaIds.isEmpty();
+      boolean requireSelection = request.mode() == com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionMode.DOSSIER_ADJUSTMENT
+          || (execution.getExecutionStatus() != ChecklistExecutionStatus.UNABLE_TO_VERIFY && !mediaIds.isEmpty());
       snapshots.put(entry.executionId(), InspectionReplacementPolicy.snapshot(entry.executionId(), entry.reason(), entry.mediaIds(), links, requireSelection));
+    }
+    for (var entry : requested.values()) {
+      var execution = actual.get(entry.executionId());
+      if (execution.getExecutionStatus() == ChecklistExecutionStatus.UNABLE_TO_VERIFY
+          && execution.getAssessmentStatus() != ChecklistAssessmentStatus.NON_COMPLIANT) {
+        execution.setAssessmentStatus(ChecklistAssessmentStatus.NON_COMPLIANT);
+        execution.setAssessmentNote(entry.reason().trim());
+        execution.setAssessedBy(users.getCurrentUserId());
+        execution.setAssessedAt(now);
+        executions.saveAndFlush(execution);
+      }
     }
     var correction = new InspectionCorrection();
     correction.setMission(mission);
@@ -179,7 +202,7 @@ public class InspectionCorrectionService implements IInspectionCorrectionService
     correction.setClientRequestId(request.clientRequestId().toString());
     correction.setMode(request.mode());
     correction.setStatus(InspectionCorrectionStatus.OPEN);
-    correction.setRequestedAt(Instant.now(clock));
+    correction.setRequestedAt(now);
     correction.setRequestedBy(users.getCurrentUserId());
     corrections.saveAndFlush(correction);
     for (var entry : requested.values()) {

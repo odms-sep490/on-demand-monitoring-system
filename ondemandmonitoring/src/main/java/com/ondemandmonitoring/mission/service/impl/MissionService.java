@@ -240,9 +240,6 @@ public class MissionService implements IMissionService {
             orderRepository.save(order);
         }
         Mission saved = missionRepository.save(mission);
-        if (scheduleChanged && saved.getFlightPermit() != null) {
-            flightPermitService.invalidateForScheduleChange(saved);
-        }
         return missionMapper.toResponse(saved);
     }
 
@@ -627,7 +624,7 @@ public class MissionService implements IMissionService {
             throw new ApiException(ErrorCode.EXECUTION_PLAN_NOT_FINALIZED);
         if (mission.getPurpose() == MissionPurpose.REWORK)
             throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Finalize the rework plan before proceeding to flight permits");
+                    "Finalize the rework plan before proceeding to mission execution");
         requireOpenOrder(order);
         if (mission.getStatus() == MissionStatus.PENDING_CONFIRMATION) {
             return missionMapper.toResponse(mission);
@@ -1931,7 +1928,6 @@ public class MissionService implements IMissionService {
     }
 
     private void refreshResourceReadiness(Mission mission) {
-        if (flightPermitService != null) flightPermitService.synchronizeForCrew(mission);
         if (mission.getStatus() == MissionStatus.READY && !isReadyForHandover(mission)) {
             mission.setStatus(MissionStatus.PENDING_CONFIRMATION);
         }
@@ -2034,7 +2030,6 @@ public class MissionService implements IMissionService {
     public MissionResponse startMission(String missionId) {
         Mission mission = getRuntimeMissionOrThrow(missionId);
         MissionRuntimeGate.requireOperationalCommandsAllowed(mission);
-        requireFlightPermitApproved(mission);
         requireStatus(mission, MissionStatus.READY);
         if (controlHandoverRepository
                 .findTopByStaffAssignment_Mission_IdAndStatusOrderByConfirmedAtDesc(mission.getId(), "CONFIRMED")
@@ -2061,10 +2056,6 @@ public class MissionService implements IMissionService {
         log.info("Mission {} execution started – telemetry and RTSP video stream OPENED", missionId);
         Mission saved = missionRepository.save(mission);
         return missionMapper.toResponse(saved);
-    }
-
-    private void requireFlightPermitApproved(Mission mission) {
-        flightPermitService.requireApprovedForExecution(mission);
     }
 
     private void requireFreshPreflightAuthorization(String missionId) {
@@ -2100,13 +2091,6 @@ public class MissionService implements IMissionService {
                         && weather.getCheckedAt().isAfter(Instant.now().minusSeconds(15 * 60L)))
                 .orElseThrow(() -> new ApiException(ErrorCode.INVALID_REQUEST,
                         "Hãy kiểm tra thời tiết trong vòng 15 phút trước khi bắt đầu Mission."));
-        Instant permitUpdatedAt = mission.getFlightPermit() == null
-                ? null
-                : mission.getFlightPermit().getUpdatedAt();
-        if (permitUpdatedAt != null && !check.getCheckedAt().isAfter(permitUpdatedAt)) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Weather must be checked after the flight permit is approved");
-        }
         if (!Boolean.TRUE.equals(check.getInspectorAccepted())) {
             throw new ApiException(ErrorCode.INVALID_REQUEST,
                     "Người phụ trách cần xác nhận quyết định thời tiết trước khi bắt đầu Mission.");

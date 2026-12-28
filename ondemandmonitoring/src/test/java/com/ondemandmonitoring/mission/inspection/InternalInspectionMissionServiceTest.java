@@ -239,14 +239,6 @@ class InternalInspectionMissionServiceTest {
                         0L,
                         1,
                         com.ondemandmonitoring.order.enums.RequiredEvidenceType.IMAGE))));
-    if (days < 7) {
-      assertThatThrownBy(() -> service.finalizePlan("parent", "c", new ExecutionPlanFinalizeRequest(2L, true)))
-          .isInstanceOf(ApiException.class).extracting("errorCode")
-          .isEqualTo(com.ondemandmonitoring.common.exception.ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
-      assertThat(order.getExecutionPlan().getRevision()).isEqualTo(2);
-      verify(orders, never()).saveAndFlush(any());
-      return;
-    }
     service.finalizePlan("parent", "c", new ExecutionPlanFinalizeRequest(2L, true));
     assertThat(saved.getPlanningFinalizedAt()).isEqualTo(finalizedAt);
     verify(activation).activate(saved);

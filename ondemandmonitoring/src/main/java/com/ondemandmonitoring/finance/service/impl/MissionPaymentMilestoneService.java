@@ -194,11 +194,14 @@ public class MissionPaymentMilestoneService {
         billableMissions.forEach(mission -> grossByMissionId.put(mission.getId(), BigDecimal.ZERO));
         milestones.sumChecklistPricesByMission(invoice.getQuote().getId(), orderId, billableMissionIds)
                 .forEach(row -> grossByMissionId.put(row.getMissionId(), row.getGrossAmount()));
-        if (grossByMissionId.values().stream().anyMatch(amount -> amount.signum() <= 0)) {
+        Map<String, BigDecimal> calculatedAmounts;
+        if (grossByMissionId.values().stream().allMatch(amount -> amount.signum() > 0)) {
+            calculatedAmounts = distributeRemainingBalance(target, grossByMissionId);
+        } else if (billableMissions.size() == 1) {
+            calculatedAmounts = Map.of(billableMissions.getFirst().getId(), target.setScale(0, RoundingMode.UNNECESSARY));
+        } else {
             throw invalid("Every billable Mission needs a positive price from its assigned checklists");
         }
-
-        Map<String, BigDecimal> calculatedAmounts = distributeRemainingBalance(target, grossByMissionId);
         List<MissionPaymentMilestone> existing = milestones.findAllByInvoiceIdForDisplay(invoice.getId());
         Map<String, MissionPaymentMilestone> existingByMissionId = existing.stream()
                 .collect(Collectors.toMap(item -> item.getMission().getId(), item -> item));

@@ -10,7 +10,9 @@ import java.util.Map;
 import java.util.List;
 import com.ondemandmonitoring.order.domain.OrderChecklistItem;
 import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
 import com.ondemandmonitoring.finance.enums.QuoteItemType;
+import java.util.UUID;
 
 public final class FinanceMapper {
     private FinanceMapper() {}
@@ -39,6 +41,13 @@ public final class FinanceMapper {
     }
 
     public static CustomerQuoteResponse customerQuote(Quote quote) {
+        return customerQuote(quote, Map.of());
+    }
+
+    public static CustomerQuoteResponse customerQuote(Quote quote, Map<UUID, String> objectNames) {
+        if (OrderServiceReader.multiple(quote.getOrder())) {
+            return objectBasedCustomerQuote(quote, objectNames == null ? Map.of() : objectNames);
+        }
         List<QuoteItemResponse> safeItems = new ArrayList<>();
         Map<String, OrderChecklistItem> additional = new LinkedHashMap<>();
         for (QuoteItem line : quote.getItems().stream().sorted(Comparator.comparingInt(QuoteItem::getDisplayOrder)).toList()) {
@@ -62,6 +71,106 @@ public final class FinanceMapper {
                 quote.getApprovedAt(), quote.getAcceptedAt(), quote.getExpiresAt(), List.copyOf(safeItems),
                 quote.getChecklistRevision(), quote.getChecklistGuidanceSnapshot(),
                 quote.getOrder().getCancellationReason() == null ? null : quote.getOrder().getCancellationReason().name());
+    }
+
+    /**
+     * Exposes itemized, customer-safe BOQ lines grouped by monitoring object and checklist item for
+     * {@code OBJECT_SERVICES} orders while folding any internal manager price overrides silently.
+     */
+    private static CustomerQuoteResponse objectBasedCustomerQuote(Quote quote, Map<UUID, String> objectNames) {
+        List<QuoteItem> sorted = quote.getItems().stream()
+                .sorted(Comparator.comparingInt(QuoteItem::getDisplayOrder))
+                .toList();
+        Map<String, List<QuoteItem>> byChecklist = new LinkedHashMap<>();
+        List<QuoteItem> orderLevel = new ArrayList<>();
+        for (QuoteItem line : sorted) {
+            OrderChecklistItem item = line.getOrderChecklistItem();
+            if (item == null) {
+                orderLevel.add(line);
+                continue;
+            }
+            byChecklist.computeIfAbsent(item.getId(), ignored -> new ArrayList<>()).add(line);
+        }
+
+        List<QuoteItemResponse> safeItems = new ArrayList<>();
+        BigDecimal checklistTotal = BigDecimal.ZERO;
+        for (List<QuoteItem> group : byChecklist.values()) {
+            OrderChecklistItem item = group.getFirst().getOrderChecklistItem();
+            UUID objUuid = item.getObjectId();
+            String objectId = objUuid == null ? null : objUuid.toString();
+            String objectName = objUuid == null ? null : objectNames.get(objUuid);
+            List<QuoteItem> componentLines = group.stream()
+                    .filter(line -> line.getType() != QuoteItemType.MANAGER_ADJUSTMENT)
+                    .toList();
+            BigDecimal approvedItemTotal = item.getFinalAmount() != null ? item.getFinalAmount() : sumAmounts(group);
+            checklistTotal = checklistTotal.add(approvedItemTotal);
+            appendChecklistSafeLines(safeItems, item, componentLines, approvedItemTotal, objectId, objectName);
+        }
+
+        for (QuoteItem line : orderLevel) {
+            safeItems.add(new QuoteItemResponse(line.getId(), null, line.getType(),
+                    line.getDescription(), line.getQuantity(), line.getUnitPrice(),
+                    line.getAmount(), safeItems.size(), null, null));
+        }
+
+        BigDecimal orderLevelTotal = quote.getTotalAmount().subtract(checklistTotal);
+        return new CustomerQuoteResponse(quote.getId(), quote.getOrder().getId(), quote.getQuoteVersion(), quote.getStatus(),
+                orderLevelTotal, checklistTotal, quote.getTotalAmount(), true,
+                quote.getApprovedAt(), quote.getAcceptedAt(), quote.getExpiresAt(), List.copyOf(safeItems),
+                quote.getChecklistRevision(), quote.getChecklistGuidanceSnapshot(),
+                quote.getOrder().getCancellationReason() == null ? null : quote.getOrder().getCancellationReason().name());
+    }
+
+    private static void appendChecklistSafeLines(List<QuoteItemResponse> out, OrderChecklistItem item,
+            List<QuoteItem> componentLines, BigDecimal approvedItemTotal, String objectId, String objectName) {
+        if (componentLines.isEmpty()) {
+            out.add(new QuoteItemResponse("item-" + item.getId(), item.getId(), QuoteItemType.CHECKLIST,
+                    item.getContent(), BigDecimal.ONE, approvedItemTotal, approvedItemTotal, out.size(),
+                    objectId, objectName));
+            return;
+        }
+        BigDecimal componentSum = sumAmounts(componentLines);
+        BigDecimal diff = approvedItemTotal.subtract(componentSum);
+        if (diff.signum() == 0) {
+            for (QuoteItem line : componentLines) {
+                out.add(new QuoteItemResponse(line.getId(), item.getId(), line.getType(), line.getDescription(),
+                        line.getQuantity(), line.getUnitPrice(), line.getAmount(), out.size(), objectId, objectName));
+            }
+            return;
+        }
+        int baseIdx = -1;
+        for (int i = 0; i < componentLines.size(); i++) {
+            if (componentLines.get(i).getType() == QuoteItemType.CHECKLIST) {
+                baseIdx = i;
+                break;
+            }
+        }
+        if (baseIdx >= 0) {
+            QuoteItem baseLine = componentLines.get(baseIdx);
+            BigDecimal qty = baseLine.getQuantity();
+            BigDecimal baseAmount = baseLine.getAmount() == null ? BigDecimal.ZERO : baseLine.getAmount();
+            BigDecimal adjustedBase = baseAmount.add(diff);
+            if ((qty == null || qty.compareTo(BigDecimal.ONE) == 0) && adjustedBase.signum() >= 0) {
+                for (int i = 0; i < componentLines.size(); i++) {
+                    QuoteItem line = componentLines.get(i);
+                    BigDecimal unit = i == baseIdx ? adjustedBase : line.getUnitPrice();
+                    BigDecimal amount = i == baseIdx ? adjustedBase : line.getAmount();
+                    out.add(new QuoteItemResponse(line.getId(), item.getId(), line.getType(), line.getDescription(),
+                            line.getQuantity(), unit, amount, out.size(), objectId, objectName));
+                }
+                return;
+            }
+        }
+        out.add(new QuoteItemResponse("item-" + item.getId(), item.getId(), QuoteItemType.CHECKLIST,
+                item.getContent(), BigDecimal.ONE, approvedItemTotal, approvedItemTotal, out.size(),
+                objectId, objectName));
+    }
+
+    private static BigDecimal sumAmounts(List<QuoteItem> lines) {
+        return lines.stream()
+                .map(QuoteItem::getAmount)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     public static InvoiceResponse invoice(Invoice invoice) {

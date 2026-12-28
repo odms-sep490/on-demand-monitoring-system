@@ -8,6 +8,10 @@ import com.ondemandmonitoring.order.dto.response.CustomerOrderChecklistItemRespo
 import com.ondemandmonitoring.order.dto.response.OrderChecklistItemResponse;
 import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
 import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+import com.ondemandmonitoring.pricing.enums.TerrainType;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,18 +28,38 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class ObjectChecklistBridge {
 
+    private static final double EARTH_RADIUS_M = 6_371_008.8d;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcTemplate db;
 
     public record ObjectRef(UUID objectId, String objectName) {}
 
-    public record CustomerRequestSpec(String description, List<String> expectedOutputs) {}
+    public record CustomerRequestSpec(
+            String description,
+            List<String> expectedOutputs,
+            String angles,
+            String focusLocation,
+            Integer videoDurationSeconds) {
+        public CustomerRequestSpec(String description, List<String> expectedOutputs) {
+            this(description, expectedOutputs, null, null, null);
+        }
+    }
+
+    public record ObjectPricingMeta(BigDecimal areaM2, TerrainType terrainType, String serviceCode) {}
 
     public record Context(
             Map<UUID, String> objectNames,
             Map<String, UUID> customItemObjectIds,
-            Map<String, CustomerRequestSpec> customRequestsByItemId) {
-        static final Context EMPTY = new Context(Map.of(), Map.of(), Map.of());
+            Map<String, CustomerRequestSpec> customRequestsByItemId,
+            Map<UUID, CustomerRequestSpec> selectedSpecsByItemKey) {
+        static final Context EMPTY = new Context(Map.of(), Map.of(), Map.of(), Map.of());
+
+        public Context(
+                Map<UUID, String> objectNames,
+                Map<String, UUID> customItemObjectIds,
+                Map<String, CustomerRequestSpec> customRequestsByItemId) {
+            this(objectNames, customItemObjectIds, customRequestsByItemId, Map.of());
+        }
     }
 
     public Context syncAndResolve(Order order, boolean write) {
@@ -44,22 +68,47 @@ public class ObjectChecklistBridge {
         }
         long rev = order.getChecklistRevision() == 0 ? 1 : order.getChecklistRevision();
         var revisions = db.queryForList("""
-                select scope_revision_id, snapshot::text as snapshot
-                from order_checklist_revisions
-                where order_id = ? and revision = ?
+                select r.scope_revision_id, r.snapshot::text as snapshot,
+                       sr.service_snapshot::text as service_snapshot
+                from order_checklist_revisions r
+                left join order_scope_revisions sr on sr.id = r.scope_revision_id
+                where r.order_id = ? and r.revision = ?
                 """, order.getId(), rev);
         if (revisions.isEmpty()) {
             return Context.EMPTY;
         }
         UUID scopeId = (UUID) revisions.getFirst().get("scope_revision_id");
         String rawSnapshot = (String) revisions.getFirst().get("snapshot");
+        String rawServiceSnapshot = (String) revisions.getFirst().get("service_snapshot");
         if (scopeId == null || rawSnapshot == null) {
             return Context.EMPTY;
         }
 
+        Map<UUID, String> serviceCodesByApplicationId = resolveApplicationServiceCodes(rawServiceSnapshot);
+        Map<UUID, String> defaultServiceByObjectId = new LinkedHashMap<>();
+        try {
+            db.query("""
+                    select object_id, application_id
+                    from order_object_services
+                    where revision_id = ?
+                    """, rs -> {
+                UUID objId = rs.getObject("object_id", UUID.class);
+                UUID appId = rs.getObject("application_id", UUID.class);
+                if (objId != null && appId != null && serviceCodesByApplicationId.containsKey(appId)) {
+                    defaultServiceByObjectId.putIfAbsent(objId, serviceCodesByApplicationId.get(appId));
+                }
+            }, scopeId);
+        } catch (Exception ignored) {
+            // Backward compatibility when scope/service tables are absent in minimal test schemas.
+        }
+
         Map<UUID, String> objectNames = new LinkedHashMap<>();
+        Map<UUID, ObjectPricingMeta> objectMeta = new LinkedHashMap<>();
         db.query("""
-                select object_id, item->>'name' as name
+                select object_id,
+                       item->>'name' as name,
+                       item->>'typeCode' as type_code,
+                       item->'geometry'::text as geom_json
                 from order_monitoring_object_versions
                 where revision_id = ?
                 order by sort_index asc
@@ -67,6 +116,9 @@ public class ObjectChecklistBridge {
             UUID id = rs.getObject("object_id", UUID.class);
             if (id != null) {
                 objectNames.put(id, rs.getString("name"));
+                BigDecimal areaM2 = measureGeoJsonSquareMeters(rs.getString("geom_json"));
+                TerrainType terrain = resolveTerrainFromTypeCode(rs.getString("type_code"));
+                objectMeta.put(id, new ObjectPricingMeta(areaM2, terrain, defaultServiceByObjectId.get(id)));
             }
         }, scopeId);
 
@@ -79,11 +131,27 @@ public class ObjectChecklistBridge {
 
         Map<String, UUID> customItemObjectIds = new LinkedHashMap<>();
         Map<String, CustomerRequestSpec> customRequestsByItemId = new LinkedHashMap<>();
+        Map<UUID, CustomerRequestSpec> selectedSpecsByItemKey = new LinkedHashMap<>();
+        Map<UUID, String> focusAreasByAppId = resolveApplicationFocusAreas(doc);
         if (write) {
             syncSelectedMediaCountsAndDescriptions(order.getId(), rev, doc);
         }
-        projectCustomWorkRequests(order.getId(), rev, doc, customItemObjectIds, customRequestsByItemId, write);
-        return new Context(objectNames, customItemObjectIds, customRequestsByItemId);
+        resolveSelectedRequestSpecs(doc, focusAreasByAppId, selectedSpecsByItemKey);
+        projectCustomWorkRequests(
+                order.getId(),
+                rev,
+                scopeId,
+                doc,
+                objectMeta,
+                serviceCodesByApplicationId,
+                focusAreasByAppId,
+                customItemObjectIds,
+                customRequestsByItemId,
+                write);
+        if (write) {
+            backfillObjectPricingSnapshots(order.getId(), rev, objectMeta, customItemObjectIds);
+        }
+        return new Context(objectNames, customItemObjectIds, customRequestsByItemId, selectedSpecsByItemKey);
     }
 
     public void enrich(OrderChecklistItemResponse response, Context ctx) {
@@ -141,13 +209,24 @@ public class ObjectChecklistBridge {
                 response.setObjectName(ctx.objectNames().get(objectId));
             }
             CustomerRequestSpec spec = item.getId() == null ? null : ctx.customRequestsByItemId().get(item.getId());
+            if (spec == null && item.getItemKey() != null) {
+                spec = ctx.selectedSpecsByItemKey().get(item.getItemKey());
+            }
             if (spec != null) {
-                if (spec.description() != null && (response.getCustomerRequestDescription() == null || response.getCustomerRequestDescription().isBlank())) {
+                if (spec.description() != null) {
                     response.setCustomerRequestDescription(spec.description());
                 }
-                if (spec.expectedOutputs() != null && !spec.expectedOutputs().isEmpty()
-                        && (response.getCustomerExpectedOutputs() == null || response.getCustomerExpectedOutputs().isEmpty())) {
+                if (spec.expectedOutputs() != null && !spec.expectedOutputs().isEmpty()) {
                     response.setCustomerExpectedOutputs(spec.expectedOutputs());
+                }
+                if (spec.angles() != null) {
+                    response.setCustomerAngles(spec.angles());
+                }
+                if (spec.focusLocation() != null) {
+                    response.setCustomerFocusLocation(spec.focusLocation());
+                }
+                if (spec.videoDurationSeconds() != null && spec.videoDurationSeconds() > 0) {
+                    response.setRequestedVideoDurationSeconds(spec.videoDurationSeconds());
                 }
             }
         }
@@ -180,6 +259,7 @@ public class ObjectChecklistBridge {
         if (scopeId == null) {
             return List.of();
         }
+        final UUID resolvedScopeId = scopeId;
 
         Context ctx = syncAndResolve(order, false);
         Map<UUID, List<OrderChecklistItem>> itemsByObject = new LinkedHashMap<>();
@@ -233,6 +313,10 @@ public class ObjectChecklistBridge {
                 images += Math.max(item.getMinimumImageCount(), item.getRequestedImageCount());
                 videos += Math.max(item.getMinimumVideoCount(), item.getRequestedVideoCount());
             }
+            String description = blankToNull(node.path("description").asText(null));
+            Integer estimatedHeightM = extractEstimatedHeightM(node.path("answers").path("HEIGHT"));
+            List<String> referencePhotoUrls = extractReferencePhotoUrls(
+                    order.getId(), resolvedScopeId, node.path("referenceIds"));
             result.add(new MissionResponse.MissionMonitoringObjectResponse(
                     objectId.toString(),
                     name,
@@ -240,7 +324,10 @@ public class ObjectChecklistBridge {
                     geometry,
                     objItems.size(),
                     images,
-                    videos));
+                    videos,
+                    description,
+                    estimatedHeightM,
+                    referencePhotoUrls));
         }, scopeId);
         return List.copyOf(result);
     }
@@ -314,7 +401,11 @@ public class ObjectChecklistBridge {
     private void projectCustomWorkRequests(
             String orderId,
             long rev,
+            UUID scopeId,
             JsonNode doc,
+            Map<UUID, ObjectPricingMeta> objectMeta,
+            Map<UUID, String> serviceCodesByApplicationId,
+            Map<UUID, String> focusAreasByAppId,
             Map<String, UUID> customItemObjectIds,
             Map<String, CustomerRequestSpec> customRequestsByItemId,
             boolean write) {
@@ -340,11 +431,16 @@ public class ObjectChecklistBridge {
             }
             String rowId = "obj-cust:" + rev + ":" + requestId;
             UUID objectId = null;
+            UUID applicationId = null;
             JsonNode targets = orig.path("targets");
             if (targets.isArray() && !targets.isEmpty()) {
                 String objText = blankToNull(targets.get(0).path("objectId").asText(null));
                 if (objText != null) {
                     objectId = UUID.fromString(objText);
+                }
+                String appText = blankToNull(targets.get(0).path("applicationId").asText(null));
+                if (appText != null) {
+                    applicationId = UUID.fromString(appText);
                 }
             }
             if (objectId != null) {
@@ -353,6 +449,9 @@ public class ObjectChecklistBridge {
             String rawDesc = blankToNull(orig.path("description").asText(null));
             String angles = blankToNull(orig.path("angles").asText(null));
             String location = blankToNull(orig.path("location").asText(null));
+            if (location == null && applicationId != null) {
+                location = focusAreasByAppId.get(applicationId);
+            }
             int seconds = Math.max(0, orig.path("seconds").asInt(0));
             StringBuilder descBuilder = new StringBuilder();
             if (rawDesc != null) descBuilder.append(rawDesc);
@@ -371,7 +470,14 @@ public class ObjectChecklistBridge {
             String desc = truncate(blankToNull(descBuilder.toString()), 4000);
             String expected = truncate(blankToNull(orig.path("expectedResult").asText(null)), 500);
             List<String> outputs = expected != null ? List.of(expected) : List.of();
-            customRequestsByItemId.put(rowId, new CustomerRequestSpec(desc, outputs));
+            customRequestsByItemId.put(
+                    rowId,
+                    new CustomerRequestSpec(
+                            truncate(rawDesc, 4000),
+                            outputs,
+                            truncate(angles, 500),
+                            truncate(location, 500),
+                            seconds > 0 ? Integer.valueOf(seconds) : null));
             if (!write) {
                 continue;
             }
@@ -398,50 +504,351 @@ public class ObjectChecklistBridge {
 
             String expectedText = outputs.isEmpty() ? null : writeJson(outputs);
             String inputsText = writeJson(inputReqs);
+            ObjectPricingMeta meta = objectId == null ? null : objectMeta.get(objectId);
+            String serviceCode = applicationId != null && serviceCodesByApplicationId.containsKey(applicationId)
+                    ? serviceCodesByApplicationId.get(applicationId)
+                    : (meta != null ? meta.serviceCode() : null);
+            BigDecimal objectAreaM2 = meta == null ? null : meta.areaM2();
+            String terrainType = meta == null || meta.terrainType() == null
+                    ? TerrainType.FLAT.name()
+                    : meta.terrainType().name();
+
+            UUID itemScopeId = objectId != null ? scopeId : null;
+            UUID itemKey = objectId != null
+                    ? UUID.nameUUIDFromBytes(("obj-cust:" + rev + ":" + requestId).getBytes(StandardCharsets.UTF_8))
+                    : null;
 
             // Keep customer-written request separate from Manager-authored operational guidance
             // (custom_guidance starts null at version 0 until the Manager composes/confirms it).
             db.update("""
                     insert into order_checklist_items(
-                        id, order_id, checklist_revision, content,
+                        id, order_id, checklist_revision, scope_revision_id, object_id, item_key, content,
                         description_snapshot, execution_steps_snapshot,
                         input_requirements_snapshot, expected_outputs_snapshot,
                         image_assessment_criteria_snapshot, custom_guidance, guidance_version,
                         display_order, source_type, review_status, difficulty_snapshot,
                         evidence_policy_version, minimum_evidence_count, required_evidence_type,
                         minimum_image_count, minimum_video_count,
-                        pricing_snapshot_version, base_price_snapshot,
+                        pricing_snapshot_version, base_price_snapshot, pricing_profile_snapshot,
                         included_image_count_snapshot, included_video_count_snapshot,
                         requested_image_count, requested_video_count,
                         area_pricing_enabled_snapshot, length_pricing_enabled_snapshot, altitude_pricing_enabled_snapshot,
                         included_area_ha_snapshot, included_length_km_snapshot, included_altitude_m_snapshot,
+                        service_code_snapshot, object_area_m2_snapshot, terrain_type_snapshot,
                         manager_quote_required, pricing_status, assignment_status,
                         created_at, version
                     ) values (
-                        ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?,
                         ?, null,
                         ?, ?,
                         '[]'::jsonb, null, 0,
                         ?, ?, 'PENDING', 'BASIC',
                         3, ?, ?,
                         ?, ?,
-                        1, 0,
+                        1, 0, 'GENERIC_CUSTOMER_ADDED',
                         0, 0,
                         ?, ?,
                         false, false, false,
                         0, 0, 0,
+                        ?, ?, ?,
                         true, 'NEEDS_MANAGER_REVIEW', 'UNASSIGNED',
                         now(), 0
                     )
                     """,
-                    rowId, orderId, rev, name,
+                    rowId, orderId, rev, itemScopeId, objectId, itemKey, name,
                     desc,
                     inputsText, expectedText,
                     nextDisplayOrder++, OrderChecklistSourceType.CUSTOMER_CUSTOM.name(),
                     minEvidence, reqType,
                     images, videos,
-                    images, videos);
+                    images, videos,
+                    truncate(serviceCode, 60), objectAreaM2, terrainType);
         }
+    }
+
+    private void backfillObjectPricingSnapshots(
+            String orderId,
+            long rev,
+            Map<UUID, ObjectPricingMeta> objectMeta,
+            Map<String, UUID> customItemObjectIds) {
+        for (var entry : customItemObjectIds.entrySet()) {
+            db.update("""
+                    update order_checklist_items
+                    set pricing_profile_snapshot = coalesce(pricing_profile_snapshot, 'GENERIC_CUSTOMER_ADDED')
+                    where id = ? and order_id = ? and checklist_revision = ?
+                      and pricing_profile_snapshot is null
+                    """, entry.getKey(), orderId, rev);
+        }
+        for (var entry : objectMeta.entrySet()) {
+            ObjectPricingMeta meta = entry.getValue();
+            if (meta == null) continue;
+            db.update("""
+                    update order_checklist_items
+                    set service_code_snapshot = coalesce(service_code_snapshot, ?),
+                        object_area_m2_snapshot = coalesce(object_area_m2_snapshot, ?),
+                        terrain_type_snapshot = coalesce(terrain_type_snapshot, ?)
+                    where order_id = ? and checklist_revision = ? and object_id = ?
+                      and (service_code_snapshot is null or object_area_m2_snapshot is null or terrain_type_snapshot is null)
+                    """,
+                    truncate(meta.serviceCode(), 60),
+                    meta.areaM2(),
+                    meta.terrainType() == null ? TerrainType.FLAT.name() : meta.terrainType().name(),
+                    orderId,
+                    rev,
+                    entry.getKey());
+        }
+    }
+
+    private static Map<UUID, String> resolveApplicationServiceCodes(String rawServiceSnapshot) {
+        Map<UUID, String> result = new LinkedHashMap<>();
+        if (rawServiceSnapshot == null || rawServiceSnapshot.isBlank()) {
+            return result;
+        }
+        try {
+            JsonNode root = JSON.readTree(rawServiceSnapshot);
+            JsonNode apps = root.path("applications");
+            if (apps.isObject()) {
+                for (var entry : apps.properties()) {
+                    try {
+                        UUID appId = UUID.fromString(entry.getKey());
+                        JsonNode serviceNode = entry.getValue().path("service");
+                        String code = blankToNull(serviceNode.path("code").asText(null));
+                        if (code == null) {
+                            code = blankToNull(serviceNode.path("nameEn").asText(null));
+                        }
+                        if (code == null) {
+                            code = blankToNull(serviceNode.path("nameVi").asText(null));
+                        }
+                        if (code != null) {
+                            result.put(appId, code);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
+    public static TerrainType resolveTerrainFromTypeCode(String typeCode) {
+        if (typeCode == null || typeCode.isBlank()) {
+            return TerrainType.FLAT;
+        }
+        String normalized = typeCode.trim().toUpperCase(Locale.ROOT);
+        if (normalized.contains("FOREST") || normalized.contains("MOUNTAIN") || normalized.contains("HILL")
+                || normalized.contains("TREE") || normalized.contains("GREEN_SPACE")) {
+            return TerrainType.FOREST_MOUNTAIN;
+        }
+        if (normalized.contains("WATER") || normalized.contains("DAM") || normalized.contains("RESERVOIR")
+                || normalized.contains("SOLAR") || normalized.contains("POWER") || normalized.contains("LINE")
+                || normalized.contains("INFRASTRUCTURE")) {
+            return TerrainType.HIGH_VOLTAGE_WATER;
+        }
+        if (normalized.contains("BUILDING") || normalized.contains("CONSTRUCTION") || normalized.contains("HOUSE")
+                || normalized.contains("INDUSTRIAL") || normalized.contains("URBAN") || normalized.contains("FACTORY")
+                || normalized.contains("SPORTS") || normalized.contains("PARKING")) {
+            return TerrainType.URBAN_OBSTACLE;
+        }
+        return TerrainType.FLAT;
+    }
+
+    public static BigDecimal measureGeoJsonSquareMeters(String geomJson) {
+        if (geomJson == null || geomJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode geom = JSON.readTree(geomJson);
+            String type = geom.path("type").asText("");
+            JsonNode coords = geom.path("coordinates");
+            double area = 0d;
+            if ("Polygon".equalsIgnoreCase(type) && coords.isArray() && !coords.isEmpty()) {
+                area = measureRingSquareMeters(coords.get(0));
+            } else if ("MultiPolygon".equalsIgnoreCase(type) && coords.isArray()) {
+                for (JsonNode poly : coords) {
+                    if (poly.isArray() && !poly.isEmpty()) {
+                        area += measureRingSquareMeters(poly.get(0));
+                    }
+                }
+            }
+            if (area <= 0d) {
+                return null;
+            }
+            return BigDecimal.valueOf(area).setScale(3, RoundingMode.HALF_UP);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static double measureRingSquareMeters(JsonNode ring) {
+        if (ring == null || !ring.isArray() || ring.size() < 3) {
+            return 0d;
+        }
+        List<double[]> pts = new ArrayList<>(ring.size() + 1);
+        for (JsonNode point : ring) {
+            if (point.isArray() && point.size() >= 2) {
+                pts.add(new double[] {point.get(0).asDouble(), point.get(1).asDouble()});
+            }
+        }
+        if (pts.size() < 3) {
+            return 0d;
+        }
+        double[] first = pts.getFirst();
+        double[] last = pts.getLast();
+        if (first[0] != last[0] || first[1] != last[1]) {
+            pts.add(first);
+        }
+        double spherical = 0d;
+        for (int i = 0; i < pts.size() - 1; i++) {
+            double lonDelta = Math.toRadians(pts.get(i + 1)[0] - pts.get(i)[0]);
+            double lat1 = Math.toRadians(pts.get(i)[1]);
+            double lat2 = Math.toRadians(pts.get(i + 1)[1]);
+            spherical += lonDelta * (2d + Math.sin(lat1) + Math.sin(lat2));
+        }
+        return Math.abs(spherical * EARTH_RADIUS_M * EARTH_RADIUS_M / 2d);
+    }
+
+    private static Map<UUID, String> resolveApplicationFocusAreas(JsonNode doc) {
+        Map<UUID, String> result = new LinkedHashMap<>();
+        JsonNode apps = doc.path("serviceApplications");
+        if (!apps.isArray()) {
+            return result;
+        }
+        for (JsonNode app : apps) {
+            String appText = blankToNull(app.path("applicationId").asText(null));
+            String focus = blankToNull(app.path("focusArea").asText(null));
+            if (appText != null && focus != null) {
+                try {
+                    result.put(UUID.fromString(appText), focus);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        return result;
+    }
+
+    private void resolveSelectedRequestSpecs(
+            JsonNode doc,
+            Map<UUID, String> focusAreasByAppId,
+            Map<UUID, CustomerRequestSpec> out) {
+        JsonNode tasks = doc.path("preview").path("tasks");
+        JsonNode metas = doc.path("checklists");
+        if (!tasks.isArray() || !metas.isArray()) {
+            return;
+        }
+        int limit = Math.min(tasks.size(), metas.size());
+        for (int i = 0; i < limit; i++) {
+            JsonNode task = tasks.get(i);
+            JsonNode meta = metas.get(i);
+            String itemKeyText = blankToNull(meta.path("itemKey").asText(null));
+            if (itemKeyText == null) continue;
+            UUID itemKey;
+            try {
+                itemKey = UUID.fromString(itemKeyText);
+            } catch (IllegalArgumentException ignored) {
+                continue;
+            }
+            String desc = blankToNull(task.path("descriptionVi").asText(null));
+            String acceptance = blankToNull(task.path("acceptanceVi").asText(null));
+            String overrideNotes = blankToNull(meta.path("overrides").path("notes").asText(null));
+            List<String> sourceNotes = new ArrayList<>();
+            String focusLocation = null;
+            JsonNode sources = task.path("sources");
+            if (sources.isArray()) {
+                for (JsonNode src : sources) {
+                    if (!src.path("selected").asBoolean(false)) continue;
+                    String note = blankToNull(src.path("notes").asText(null));
+                    if (note != null && !sourceNotes.contains(note)) {
+                        sourceNotes.add(note);
+                    }
+                    if (focusLocation == null) {
+                        String appText = blankToNull(src.path("applicationId").asText(null));
+                        if (appText != null) {
+                            try {
+                                focusLocation = focusAreasByAppId.get(UUID.fromString(appText));
+                            } catch (IllegalArgumentException ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+            if (overrideNotes != null && !sourceNotes.contains(overrideNotes)) {
+                sourceNotes.add(overrideNotes);
+            }
+            if (!sourceNotes.isEmpty()) {
+                String joinedNotes = String.join(" · ", sourceNotes);
+                if (desc == null || (acceptance != null && desc.strip().equals(acceptance.strip()))) {
+                    desc = joinedNotes;
+                } else if (!desc.contains(joinedNotes)) {
+                    desc = desc + " · " + joinedNotes;
+                }
+            }
+            LinkedHashSet<String> angleSet = new LinkedHashSet<>();
+            JsonNode groups = task.path("evidence").path("groups");
+            if (groups.isArray()) {
+                for (JsonNode grp : groups) {
+                    JsonNode anglesNode = grp.path("angles");
+                    if (anglesNode.isArray()) {
+                        for (JsonNode angle : anglesNode) {
+                            String val = blankToNull(angle.asText(null));
+                            if (val != null) angleSet.add(val);
+                        }
+                    }
+                }
+            }
+            String angles = angleSet.isEmpty() ? null : String.join(", ", angleSet);
+            int videos = Math.max(0, task.path("evidence").path("totals").path("videos").asInt(0));
+            int totalSeconds = Math.max(0, task.path("evidence").path("totals").path("seconds").asInt(0));
+            int overrideSec = Math.max(0, meta.path("overrides").path("durationSeconds").path("value").asInt(0));
+            Integer durationSec = null;
+            if (overrideSec > 0) {
+                durationSec = overrideSec;
+            } else if (videos > 0 && totalSeconds > 0) {
+                durationSec = Math.round((float) totalSeconds / videos);
+            }
+            List<String> outputs = acceptance != null ? List.of(acceptance) : List.of();
+            out.put(itemKey, new CustomerRequestSpec(
+                    truncate(desc, 4000),
+                    outputs,
+                    truncate(angles, 500),
+                    truncate(focusLocation, 500),
+                    durationSec));
+        }
+    }
+
+    private static Integer extractEstimatedHeightM(JsonNode heightAnswer) {
+        if (heightAnswer == null || heightAnswer.isMissingNode() || heightAnswer.isNull()) {
+            return null;
+        }
+        if (heightAnswer.path("unknown").asBoolean(false)) {
+            return null;
+        }
+        JsonNode val = heightAnswer.path("value");
+        if (!val.isNumber()) {
+            return null;
+        }
+        double meters = val.asDouble();
+        if (!Double.isFinite(meters) || meters <= 0d) {
+            return null;
+        }
+        return (int) Math.round(meters);
+    }
+
+    private static List<String> extractReferencePhotoUrls(String orderId, UUID scopeId, JsonNode referenceIdsNode) {
+        if (orderId == null || scopeId == null || referenceIdsNode == null || !referenceIdsNode.isArray()) {
+            return List.of();
+        }
+        List<String> urls = new ArrayList<>();
+        for (JsonNode ref : referenceIdsNode) {
+            String rawId = blankToNull(ref.asText(null));
+            if (rawId == null) continue;
+            try {
+                UUID fileId = UUID.fromString(rawId);
+                urls.add("/api/orders/" + orderId + "/scope-revisions/" + scopeId + "/references/" + fileId);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return List.copyOf(urls);
     }
 
     private static String writeJson(Object value) {

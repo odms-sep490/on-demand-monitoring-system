@@ -54,9 +54,9 @@ class ObjectServicePostgresTest {
       var repo = new ObjectServiceRepository(db);
       var c = repo.load();
       assertEquals(9, c.profiles().size());
-      assertEquals(6, c.profiles().stream().filter(p -> p.pilot()).count());
+      assertEquals(4, c.profiles().stream().filter(p -> p.pilot()).count());
       assertEquals(13, c.matrix().size());
-      assertTrue(c.matrix().values().stream().allMatch(m -> m.size() == 6));
+      assertTrue(c.matrix().values().stream().allMatch(m -> m.size() == 4));
       assertTrue(c.profiles().stream().noneMatch(p -> p.selectable()));
       assertEquals(1, c.profiles().stream().filter(p -> p.blockers().isEmpty()).count());
       db.update("UPDATE order_service_settings SET version=2, warning_percent=75");

@@ -414,7 +414,7 @@ class OrderDraftPostgresTest {
   void phase3AcceptanceBudget() throws Exception {
     measureSql=true;
     var db=ctx.getBean(JdbcTemplate.class);
-    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
+    db.update("update monitoring_object_settings set settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts=ctx.getBean(OrderDraftService.class);
     db.update("update deliverable_types set id=?",output.toString());
     var requests=new ArrayList<CustomRequest>();
@@ -577,7 +577,7 @@ class OrderDraftPostgresTest {
   @Tag("draft-v2")
   void batchCheckPointsAndHoles() {
     var db=ctx.getBean(JdbcTemplate.class);
-    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
+    db.update("update monitoring_object_settings set settings=jsonb_set(settings,'{objectLimit}','20')");
     db.update("update order_service_settings set custom_per_object=5,per_order=100");
     db.update("update deliverable_types set id=?",output.toString());
     var validator=ctx.getBean(DraftServices.class);
@@ -1038,7 +1038,7 @@ class OrderDraftPostgresTest {
   @Test @Tag("draft-v2") @Tag("draft-v3")
   void phase417PreviewBudgetAndOwnerIsolation() throws Exception {
     var db=ctx.getBean(JdbcTemplate.class);
-    db.update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
+    db.update("update monitoring_object_settings set settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts=ctx.getBean(OrderDraftService.class);
     var api=ctx.getBean(ChecklistDraftController.class);
     var user=ctx.getBean(AuthenticatedUserResolver.class);
@@ -1140,7 +1140,7 @@ class OrderDraftPostgresTest {
         create table order_checklist_revisions(id varchar primary key,order_id varchar references orders,revision bigint,
           actor_id varchar,change_summary text,created_at timestamptz,version bigint,payload_fingerprint text,unique(order_id,revision));
         create table order_checklist_items(id varchar primary key,order_id varchar references orders,checklist_revision bigint,
-          content text,display_order int,source_type text,source_checklist_id varchar,review_status text,evidence_policy_version int,
+          content text,description_snapshot text,expected_outputs_snapshot text,display_order int,source_type text,source_checklist_id varchar,review_status text,evidence_policy_version int,
           minimum_evidence_count int,minimum_image_count int,minimum_video_count int,required_evidence_type text,created_at timestamptz,version bigint);
         update object_service_profiles set active=true where catalog_service_id='legacy';
         insert into service_checklist_object_rules(profile_id,code,revision,state,policy,actor_id)
@@ -1196,6 +1196,8 @@ class OrderDraftPostgresTest {
        add constraint odms_live_order check(id not like 'sandbox-%');
       create table roles(role_id uuid primary key,code text,is_active boolean);
       create table users(id varchar primary key,role_id uuid,is_active boolean);
+      create table order_flight_area_reviews(id varchar primary key,order_id varchar unique,created_at timestamptz,version bigint,legal_review_status varchar);
+      create table order_flight_compliance(id varchar primary key,order_id varchar unique,created_at timestamptz,version bigint,monitoring_relationship varchar,monitoring_authorization_confirmed boolean,updated_at timestamptz);
       insert into users values('test-admin',null,true);
       """);
     for(String file:List.of("add_order_workflows","add_order_workflow_operations","add_order_workflow_events",
@@ -1781,7 +1783,7 @@ class OrderDraftPostgresTest {
     db.update("update order_service_settings set allow_photos=true");
     var fid=refs.upload(id,whole.id(),UUID.randomUUID(),jpg).getData();
     assertTrue(refs.view(id,fid).getBody().length>0);
-    assertTrue(memory.keySet().stream().allMatch(k->k.startsWith("test-only/staging/orders/")));
+    assertTrue(memory.keySet().stream().allMatch(k->k.startsWith("orders/staging/drafts/")));
     var links=List.of(new ChecklistPhotos.Link(whole.id(),app.applicationId(),"GEN01",null,null,ChecklistPhotos.Purpose.IDENTITY),
         new ChecklistPhotos.Link(whole.id(),null,null,lower.id(),null,ChecklistPhotos.Purpose.ISSUE),
         new ChecklistPhotos.Link(whole.id(),null,null,null,work.requestId(),ChecklistPhotos.Purpose.EXPECTED));
@@ -2517,7 +2519,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
             .allMatch(
                 k ->
                     k.startsWith(
-                        "test-only/staging/orders/"
+                        "orders/staging/drafts/"
                             + id
                             + "/objects/"
                             + whole.id()
@@ -3227,9 +3229,9 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
 
   private void activateSiteServices(JdbcTemplate db) {
     db.execute("""
-        INSERT INTO services VALUES ('exterior','EXTERIOR_INSPECTION',true), ('roof','ROOF_INSPECTION',true);
-        INSERT INTO service_checklists VALUES ('exterior','c',1,true), ('roof','c',1,true);
-        INSERT INTO service_deliverables VALUES ('exterior','d'), ('roof','d');
+        INSERT INTO services VALUES ('exterior','EXTERIOR_INSPECTION',true), ('construction','CONSTRUCTION_PROGRESS',true);
+        INSERT INTO service_checklists VALUES ('exterior','c',1,true), ('construction','c',1,true);
+        INSERT INTO service_deliverables VALUES ('exterior','d'), ('construction','d');
         UPDATE object_service_profiles p SET catalog_service_id=s.id,active=true FROM services s
           WHERE p.code=s.code;
         """);
@@ -3347,7 +3349,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
   @Test
   void objectAndGeometryBudgetsPreserveLastGoodVersion() {
     ctx.getBean(JdbcTemplate.class)
-        .update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
+        .update("update monitoring_object_settings set settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts = ctx.getBean(OrderDraftService.class);
     var items = new ArrayList<Item>();
     for (int i = 0; i < 20; i++) items.add(plot(i, 100, .00008));
@@ -3392,7 +3394,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
   @Test
   void profileDraftAndWarmCache() throws Exception {
     ctx.getBean(JdbcTemplate.class)
-        .update("update monitoring_object_settings set version=version+1,settings=jsonb_set(settings,'{objectLimit}','20')");
+        .update("update monitoring_object_settings set settings=jsonb_set(settings,'{objectLimit}','20')");
     var drafts = ctx.getBean(OrderDraftService.class);
     var cache = ctx.getBean(OsmCache.class);
     var data = fixture();

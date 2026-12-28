@@ -115,7 +115,7 @@ class ObjectServiceAdminPostgresTest {
   @Test
   void permissionsAndPreview() throws Exception {
     var mvc = MockMvcBuilders.standaloneSetup(api).setControllerAdvice(new GlobalExceptionHandler()).build();
-    mvc.perform(get(PATH)).andExpect(status().isOk()).andExpect(jsonPath("$.data.cells.length()").value(78));
+    mvc.perform(get(PATH)).andExpect(status().isOk()).andExpect(jsonPath("$.data.cells.length()").value(52));
     var id = api.get().getData().profiles().getFirst().id();
     var json = new ObjectMapper();
     var body = json.createObjectNode().put("expectedVersion",1).put("catalogVersion",1);

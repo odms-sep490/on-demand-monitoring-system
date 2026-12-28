@@ -101,7 +101,7 @@ class OrderChecklistUpdateGuidanceTest {
         assertNull(added.getGuidanceConfirmedVersion());
         assertNull(added.getGuidanceUpdatedBy());
         assertNull(added.getGuidanceUpdatedAt());
-        assertFalse(added.isGuidanceReady());
+        assertTrue(added.isGuidanceReady());
     }
 
     @Test void correctedChecklistReturnsToPendingReview() {

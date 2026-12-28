@@ -2659,7 +2659,7 @@ select gen_random_uuid(),?,gen_random_uuid(),gen_random_uuid(),'test-bucket','fi
     photos.promote();
     assertEquals(1, worker.poll());
     assertEquals(1, stored.size());
-    assertTrue(stored.keySet().iterator().next().startsWith("test-only/orders/photos/"));
+    assertTrue(stored.keySet().iterator().next().startsWith("orders/references/"));
     assertArrayEquals(original, photos.view("photos", revision, image));
     assertThrows(ApiException.class, () -> photos.view("other", revision, image));
   }

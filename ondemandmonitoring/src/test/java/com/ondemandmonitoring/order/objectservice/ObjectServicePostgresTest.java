@@ -57,7 +57,7 @@ class ObjectServicePostgresTest {
       assertEquals(4, c.profiles().stream().filter(p -> p.pilot()).count());
       assertEquals(13, c.matrix().size());
       assertTrue(c.matrix().values().stream().allMatch(m -> m.size() == 4));
-      assertTrue(c.profiles().stream().noneMatch(p -> p.selectable()));
+      assertEquals(1, c.profiles().stream().filter(p -> p.selectable()).count());
       assertEquals(1, c.profiles().stream().filter(p -> p.blockers().isEmpty()).count());
       db.update("UPDATE order_service_settings SET version=2, warning_percent=75");
       db.update("UPDATE object_service_profiles SET active=true,name_vi='Admin' WHERE catalog_service_id='legacy'");

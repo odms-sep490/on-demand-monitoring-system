@@ -34,4 +34,5 @@ public record OrderCustomerUpdateRequest(
         @Size(max = 10) List<@NotNull Map<String, Object>> customerAttachments,
         @Size(max = 5) List<@NotNull Map<String, Object>> areaFiles,
         @Size(max = 100) List<@NotBlank String> removedAreaFileNames,
-        @Size(max = 10) List<@NotBlank String> removedAuthorizationDocumentIds) {}
+        @Size(max = 10) List<@NotBlank String> removedAuthorizationDocumentIds,
+        java.util.UUID baseScopeRevisionId) {}

@@ -58,6 +58,7 @@ class MissionChecklistAssignmentServiceTest {
     @Test void duplicateSelectionRejectedBeforeDiff() { error(ErrorCode.CHECKLIST_ASSIGNMENT_DUPLICATE,()->service.replace("m",request("i","i"))); }
     @Test void acceptedSnapshotMissingCustomItemRejectsSelectionBeforeDiff() {
         item.setSourceType(com.ondemandmonitoring.order.enums.OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        item.setCustomGuidance(new com.ondemandmonitoring.order.domain.ChecklistGuidanceContent("Draft", List.of(), List.of(), List.of()));
         when(acceptedGuidance.findForOrder("o")).thenReturn(new com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot(1,List.of()));
         error(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID,()->service.replace("m",request("i")));
         verify(orders,never()).saveAndFlush(any());

@@ -35,7 +35,9 @@ class MissionChecklistMaterializationTest {
         assertEquals("e",execution.getId()); assertEquals(7L,execution.getVersion()); assertEquals("Preserve",execution.getUnableToVerifyReason());
     }
     @Test void acceptedSnapshotMissingCustomItemBlocksMaterializationBeforeWrites() {
-        assignment.getOrderChecklistItem().setSourceType(com.ondemandmonitoring.order.enums.OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        var customItem = assignment.getOrderChecklistItem();
+        customItem.setSourceType(com.ondemandmonitoring.order.enums.OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        customItem.setCustomGuidance(new com.ondemandmonitoring.order.domain.ChecklistGuidanceContent("Draft", List.of(), List.of(), List.of()));
         when(acceptedGuidance.findForOrder("o")).thenReturn(new com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot(1,List.of()));
         invalidMaterialize();
         verify(acceptedGuidance,times(1)).findForOrder("o");

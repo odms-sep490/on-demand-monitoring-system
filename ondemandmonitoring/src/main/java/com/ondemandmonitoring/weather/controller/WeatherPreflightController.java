@@ -4,7 +4,6 @@ import com.ondemandmonitoring.common.api.ApiResponse;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.mission.domain.Mission;
-import com.ondemandmonitoring.mission.enums.FlightPermitStatus;
 import com.ondemandmonitoring.mission.repository.MissionRepository;
 import com.ondemandmonitoring.user.service.AuthenticatedUserResolver;
 import com.ondemandmonitoring.weather.domain.MissionWeatherCheck;
@@ -61,7 +60,6 @@ public class WeatherPreflightController {
             mission = missionRepository.findByIdWithOrder(missionId)
                     .orElseThrow(() -> new ApiException(
                             ErrorCode.RESOURCE_NOT_FOUND, "Mission not found: " + missionId));
-            requireFlightPermitApproved(mission);
         }
 
         WeatherPreflightCheckResponse response = weatherPreflightService.checkCurrent(
@@ -91,19 +89,16 @@ public class WeatherPreflightController {
     public ResponseEntity<ApiResponse<WeatherPreflightCheckResponse>> acceptLatest(
             @PathVariable("missionId") String missionId,
             @PathVariable("checkId") String checkId) {
-        Mission mission = missionRepository.findByIdWithOrder(missionId)
+        missionRepository.findByIdWithOrder(missionId)
                 .orElseThrow(() -> new ApiException(
                         ErrorCode.RESOURCE_NOT_FOUND, "Mission not found: " + missionId));
-        requireFlightPermitApproved(mission);
         MissionWeatherCheck check = weatherCheckRepository
                 .findFirstByMissionIdOrderByCreatedAtDesc(missionId)
                 .filter(latest -> latest.getId().equals(checkId))
                 .filter(latest -> latest.getCheckedAt() != null
                         && latest.getCheckedAt().isAfter(Instant.now().minusSeconds(15 * 60L)))
-                .filter(latest -> mission.getFlightPermit().getUpdatedAt() == null
-                        || latest.getCheckedAt().isAfter(mission.getFlightPermit().getUpdatedAt()))
                 .orElseThrow(() -> new ApiException(ErrorCode.INVALID_REQUEST,
-                        "Thời tiết phải được kiểm tra sau khi cấp phép và trong vòng 15 phút trước khi xác nhận."));
+                        "Thời tiết phải được kiểm tra trong vòng 15 phút trước khi xác nhận."));
 
         check.setInspectorAccepted(true);
         check.setInspectorAcceptedBy(currentUser.getCurrentUserId());
@@ -111,14 +106,6 @@ public class WeatherPreflightController {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Weather decision recorded by inspector",
                 toResponse(weatherCheckRepository.save(check))));
-    }
-
-    private static void requireFlightPermitApproved(Mission mission) {
-        if (mission.getFlightPermit() == null
-                || mission.getFlightPermit().getStatus() != FlightPermitStatus.APPROVED) {
-            throw new ApiException(ErrorCode.INVALID_REQUEST,
-                    "Flight permit must be approved before weather can be checked");
-        }
     }
 
     private static MissionWeatherCheck toEntity(

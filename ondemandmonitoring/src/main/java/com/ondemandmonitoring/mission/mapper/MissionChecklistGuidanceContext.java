@@ -25,9 +25,15 @@ public final class MissionChecklistGuidanceContext {
     }
 
     public ChecklistGuidanceSnapshot.Item resolve(OrderChecklistItem item) {
-        if (item == null || item.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM || legacy) return null;
+        if (item == null || item.getSourceType() == OrderChecklistSourceType.SERVICE_TEMPLATE || legacy) return null;
         var guidance = items.get(item.getId());
-        if (guidance == null || guidance.checklistRevision() != item.getChecklistRevision()) {
+        if (guidance == null) {
+            if (item.hasCustomGuidanceContent()) {
+                throw invalid(item.getId());
+            }
+            return null;
+        }
+        if (guidance.checklistRevision() != item.getChecklistRevision()) {
             throw invalid(item.getId());
         }
         return guidance;

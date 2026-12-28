@@ -136,6 +136,7 @@ class MissionChecklistExecutionServiceTest {
 
     @Test void missingCustomEntryInNewSnapshotBlocksReadAndUpdateBeforeMutation() {
         item.setSourceType(com.ondemandmonitoring.order.enums.OrderChecklistSourceType.CUSTOMER_CUSTOM);
+        item.setCustomGuidance(new ChecklistGuidanceContent("Draft", List.of("Draft"), List.of(), List.of()));
         when(acceptedGuidance.findForOrder("o")).thenReturn(new com.ondemandmonitoring.finance.dto.ChecklistGuidanceSnapshot(1, List.of()));
         error(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID, () -> service.getByMissionId("m"));
         error(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID,

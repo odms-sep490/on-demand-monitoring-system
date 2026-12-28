@@ -8,6 +8,7 @@ import com.ondemandmonitoring.order.enums.ChecklistPricingStatus;
 import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
 import com.ondemandmonitoring.order.enums.RequiredEvidenceType;
 import com.ondemandmonitoring.pricing.enums.ChecklistDifficulty;
+import com.ondemandmonitoring.pricing.enums.TerrainType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -26,7 +27,7 @@ import lombok.NoArgsConstructor;
 
 @Entity
 @Table(name = "order_checklist_items", uniqueConstraints = {
-        @UniqueConstraint(name = "uk_order_checklist_source", columnNames = {"order_id", "checklist_revision", "source_checklist_id"}),
+        @UniqueConstraint(name = "uk_order_checklist_key", columnNames = {"order_id", "checklist_revision", "item_key"}),
         @UniqueConstraint(name = "uk_checklist_item_id_order", columnNames = {"id", "order_id"})},
         indexes = {
                 @Index(name = "ix_checklist_duplicate_original", columnList = "duplicate_of_item_id"),
@@ -34,7 +35,7 @@ import lombok.NoArgsConstructor;
                 @Index(name = "ix_order_checklist_order_rev", columnList = "order_id,checklist_revision,display_order,id"),
                 @Index(name = "ix_order_checklist_pricing_source", columnList = "pricing_status,source_type,created_at"),
                 @Index(name = "ix_order_checklist_created_source", columnList = "created_at,source_type")})
-@org.hibernate.annotations.Check(constraints = "display_order >= 0 and ((source_type in ('SERVICE_TEMPLATE','CUSTOMER_SELECTED') and source_checklist_id is not null) or (source_type = 'CUSTOMER_CUSTOM' and source_checklist_id is null))")
+@org.hibernate.annotations.Check(constraints = "display_order >= 0 and ((source_type in ('SERVICE_TEMPLATE','CUSTOMER_SELECTED') and (source_checklist_id is not null or item_key is not null)) or (source_type = 'CUSTOMER_CUSTOM' and source_checklist_id is null))")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -44,6 +45,12 @@ public class OrderChecklistItem extends BaseEntity {
         private Order order;
         @Column(name = "checklist_revision", nullable = false, updatable = false)
         private long checklistRevision = 1;
+        @Column(name = "scope_revision_id", updatable = false)
+        private java.util.UUID scopeRevisionId;
+        @Column(name = "object_id", updatable = false)
+        private java.util.UUID objectId;
+        @Column(name = "item_key", updatable = false)
+        private java.util.UUID itemKey;
         @ManyToOne(fetch = FetchType.LAZY)
         @JoinColumn(name = "source_checklist_id", updatable = false, foreignKey = @ForeignKey(name = "fk_order_checklist_source"))
         private ChecklistDefinition sourceChecklist;
@@ -83,32 +90,54 @@ public class OrderChecklistItem extends BaseEntity {
         @Column(name = "guidance_updated_at")
         private java.time.Instant guidanceUpdatedAt;
 
+        public boolean isCustomerAuthored() {
+                return sourceType == OrderChecklistSourceType.CUSTOMER_SELECTED
+                        || sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM;
+        }
+
+        public boolean hasCustomGuidanceContent() {
+                return ChecklistGuidanceContent.hasAnyContent(customGuidance);
+        }
+
         /** Current order guidance only; accepted quote consumers must resolve the quote snapshot. */
         public String getEffectiveDescription() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.description()) : descriptionSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.description();
+                }
+                return descriptionSnapshot;
         }
 
         public java.util.List<String> getEffectiveExecutionSteps() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.executionSteps()) : executionStepsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.executionSteps();
+                }
+                return executionStepsSnapshot;
         }
 
         public java.util.List<String> getEffectiveInputRequirements() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.inputRequirements()) : inputRequirementsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.inputRequirements();
+                }
+                return inputRequirementsSnapshot;
         }
 
         public java.util.List<String> getEffectiveExpectedOutputs() {
-                return sourceType == OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        ? (customGuidance == null ? null : customGuidance.expectedOutputs()) : expectedOutputsSnapshot;
+                if (isCustomerAuthored()) {
+                        return customGuidance == null ? null : customGuidance.expectedOutputs();
+                }
+                return expectedOutputsSnapshot;
         }
 
-        /** Custom guidance is ready only when complete and explicitly confirmed at its current version. */
+        /**
+         * Optional Manager guidance: items without Manager-authored guidance are immediately ready
+         * (Staff receives the customer request directly); any drafted Manager guidance must be
+         * confirmed at its current version.
+         */
         public boolean isGuidanceReady() {
-                return sourceType != OrderChecklistSourceType.CUSTOMER_CUSTOM
-                        || (guidanceConfirmedVersion != null && guidanceConfirmedVersion == guidanceVersion
-                                && ChecklistGuidanceContent.isComplete(customGuidance));
+                if (!isCustomerAuthored() || !hasCustomGuidanceContent()) {
+                        return true;
+                }
+                return guidanceConfirmedVersion != null && guidanceConfirmedVersion == guidanceVersion;
         }
         @Column(name = "display_order", nullable = false, updatable = false)
         private int displayOrder;
@@ -186,6 +215,16 @@ public class OrderChecklistItem extends BaseEntity {
         private BigDecimal includedLengthKmSnapshot = BigDecimal.ZERO;
         @Column(name = "included_altitude_m_snapshot", nullable = false, updatable = false, precision = 10, scale = 2, columnDefinition = "numeric(10,2) default 0")
         private BigDecimal includedAltitudeMSnapshot = BigDecimal.ZERO;
+
+        @Column(name = "service_code_snapshot", length = 60, updatable = false)
+        private String serviceCodeSnapshot;
+
+        @Column(name = "object_area_m2_snapshot", precision = 19, scale = 3, updatable = false)
+        private BigDecimal objectAreaM2Snapshot;
+
+        @Enumerated(EnumType.STRING)
+        @Column(name = "terrain_type_snapshot", length = 30)
+        private TerrainType terrainTypeSnapshot;
 
         /**
          * True for customer-added rows that require an explicit Manager pricing review.

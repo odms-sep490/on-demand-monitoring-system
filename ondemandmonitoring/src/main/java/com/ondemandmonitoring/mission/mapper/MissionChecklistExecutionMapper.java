@@ -10,7 +10,14 @@ import com.ondemandmonitoring.order.enums.OrderChecklistSourceType;
 
 @Mapper(componentModel = "spring")
 public interface MissionChecklistExecutionMapper {
+    @Mapping(target = "objectId", source = "orderChecklistItem.objectId")
+    @Mapping(target = "objectName", ignore = true)
     @Mapping(target = "content", source = "orderChecklistItem.content")
+    @Mapping(target = "customerRequestDescription", source = "orderChecklistItem.descriptionSnapshot")
+    @Mapping(target = "customerExpectedOutputs", source = "orderChecklistItem.expectedOutputsSnapshot")
+    @Mapping(target = "customerAngles", ignore = true)
+    @Mapping(target = "customerFocusLocation", ignore = true)
+    @Mapping(target = "requestedVideoDurationSeconds", ignore = true)
     @Mapping(target = "description", source = "orderChecklistItem.descriptionSnapshot")
     @Mapping(target = "executionSteps", source = "orderChecklistItem.executionStepsSnapshot")
     @Mapping(target = "inputRequirements", source = "orderChecklistItem.inputRequirementsSnapshot")
@@ -41,7 +48,7 @@ public interface MissionChecklistExecutionMapper {
     @AfterMapping
     default void blankCustomGuidance(MissionChecklistExecution execution, @MappingTarget ChecklistExecutionResponse response) {
         if (execution.getOrderChecklistItem() != null
-                && execution.getOrderChecklistItem().getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM) {
+                && execution.getOrderChecklistItem().isCustomerAuthored()) {
             response.setDescription(null);
             response.setExecutionSteps(null);
             response.setInputRequirements(null);

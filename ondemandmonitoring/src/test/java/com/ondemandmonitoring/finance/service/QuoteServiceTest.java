@@ -455,6 +455,44 @@ class QuoteServiceTest {
                 .isEqualTo(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
     }
 
+    @Test void zeroSystemPriceQuoteIsBlockedEvenWithoutManagerAdjustment() {
+        when(users.getCurrentUser()).thenReturn(user("m1", "Manager A"));
+        when(items.findAllByOrderIdOrderByDisplayOrderAscIdAsc("o1")).thenReturn(List.of());
+        when(pricingEngine.calculate(eq(order), anyList())).thenReturn(breakdown("0", List.of()));
+        assertThatThrownBy(() -> service.saveDraft("o1", request("0", "0", "0", Map.of())))
+                .isInstanceOf(ApiException.class).extracting("errorCode")
+                .isEqualTo(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
+    }
+
+    @Test void objectOrderAcceptProtectsTier1FixedCostsInDeposit() {
+        when(expirationSettings.current()).thenReturn(new com.ondemandmonitoring.finance.dto.CommercialExpirationSettingsResponse(
+                48, 12, "admin", java.time.Instant.EPOCH));
+        order.setService(null);
+        order.setServiceModel(com.ondemandmonitoring.order.objectservice.ObjectServiceContract.Model.OBJECT_SERVICES);
+        order.setOrderStatus(OrderStatus.APPROVED);
+        User customer = new User(); customer.setId("u1"); order.setCustomer(customer); when(users.getCurrentUser()).thenReturn(customer);
+
+        Quote quote = new Quote(); quote.setId("q1"); quote.setOrder(order); quote.setQuoteVersion(1);
+        quote.setStatus(QuoteStatus.APPROVED); quote.setTotalAmount(new BigDecimal("2000000"));
+        QuoteItem tier1Dispatch = new QuoteItem(); tier1Dispatch.setType(QuoteItemType.RESOURCE); tier1Dispatch.setAmount(new BigDecimal("300000"));
+        QuoteItem tier1Permit = new QuoteItem(); tier1Permit.setType(QuoteItemType.PERMIT); tier1Permit.setAmount(new BigDecimal("1000000"));
+        OrderChecklistItem item1 = item("i1", ChecklistReviewStatus.INCLUDED);
+        QuoteItem tier3Item = new QuoteItem(); tier3Item.setType(QuoteItemType.CHECKLIST); tier3Item.setAmount(new BigDecimal("700000")); tier3Item.setOrderChecklistItem(item1);
+        quote.replaceItems(List.of(tier1Dispatch, tier1Permit, tier3Item));
+
+        when(quotes.findByIdForUpdate("q1")).thenReturn(Optional.of(quote));
+        when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1", List.of(QuoteStatus.APPROVED)))
+                .thenReturn(Optional.of(quote));
+        when(invoices.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+
+        var result = service.accept("o1", "q1");
+
+        // 30% of 2,000,000 = 600,000, but Tier-1 dispatch + permit = 1,300,000 -> deposit protected at 1,300,000
+        assertThat(result.depositAmount()).isEqualByComparingTo("1300000");
+        assertThat(result.depositStatus()).isEqualTo(DepositStatus.WAITING_DEPOSIT);
+        assertThat(result.status()).isEqualTo(InvoiceStatus.ISSUED);
+    }
+
     @Test void customerCannotAcceptUnapprovedQuote() {
         User customer = new User(); customer.setId("u1"); order.setCustomer(customer); when(users.getCurrentUser()).thenReturn(customer);
         Quote quote = new Quote(); quote.setId("q1"); quote.setOrder(order); quote.setStatus(QuoteStatus.DRAFT);

@@ -15,8 +15,12 @@ import lombok.Setter;
 @NoArgsConstructor
 public class CustomerOrderChecklistItemResponse {
     private String id;
+    private java.util.UUID objectId;
+    private String objectName;
     private String sourceChecklistId;
     private String content;
+    private String customerRequestDescription;
+    private java.util.List<String> customerExpectedOutputs;
     private String description;
     private java.util.List<String> executionSteps;
     private java.util.List<String> inputRequirements;

@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.order.service.impl;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.checklist.repository.ChecklistDefinitionRepository;
 import com.ondemandmonitoring.checklist.repository.ServiceChecklistRepository;
@@ -138,6 +140,7 @@ public class OrderChecklistSnapshotService implements IOrderChecklistSnapshotSer
                 || !Objects.equals(order.getCustomer().getId(), currentUser.getCurrentUser().getId())) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
+        OrderServiceReader.requireSingle(order);
         var service = services.findByIdForUpdate(order.getService().getId())
                 .orElseThrow(() -> new ApiException(ErrorCode.SERVICE_NOT_FOUND));
         if (!Boolean.TRUE.equals(service.getIsActive())) throw new ApiException(ErrorCode.SERVICE_INACTIVE);

@@ -50,32 +50,39 @@ class OrderChecklistItemGuidanceMapperTest {
 
         item.setGuidanceConfirmedVersion(2L);
         assertFalse(mapper.toResponse(item).isGuidanceReady());
-        item.setGuidanceConfirmedVersion(3L);
+        item.setGuidanceConfirmedVersion(null);
         item.setCustomGuidance(ChecklistGuidanceContent.normalize(null));
-        assertFalse(mapper.toCustomerResponse(item).isGuidanceReady());
+        assertTrue(mapper.toCustomerResponse(item).isGuidanceReady());
     }
 
-    @Test void catalogUsesImmutableSnapshotsAndNewCustomHasNoGuidance() {
-        for (var source : List.of(OrderChecklistSourceType.SERVICE_TEMPLATE,
-                OrderChecklistSourceType.CUSTOMER_SELECTED)) {
+    @Test void catalogUsesImmutableSnapshotsAndCustomerItemsShareOptionalGuidanceRules() {
+        var template = new OrderChecklistItem();
+        template.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        template.setDescriptionSnapshot("Catalog");
+        template.setExecutionStepsSnapshot(List.of("Catalog step"));
+        template.setInputRequirementsSnapshot(List.of("Catalog input"));
+        template.setExpectedOutputsSnapshot(List.of("Catalog output"));
+        template.setCustomGuidance(ChecklistGuidanceContent.normalize("Ignored", null, null, null));
+        var response = mapper.toResponse(template);
+        assertEquals("Catalog", response.getDescription());
+        assertEquals(List.of("Catalog step"), response.getExecutionSteps());
+        assertEquals(List.of("Catalog input"), response.getInputRequirements());
+        assertEquals(List.of("Catalog output"), response.getExpectedOutputs());
+        assertEquals("Catalog", mapper.toCustomerResponse(template).getDescription());
+        assertTrue(response.isGuidanceReady());
+
+        for (var source : List.of(OrderChecklistSourceType.CUSTOMER_SELECTED,
+                OrderChecklistSourceType.CUSTOMER_CUSTOM)) {
             var item = new OrderChecklistItem();
             item.setSourceType(source);
-            item.setDescriptionSnapshot("Catalog");
-            item.setExecutionStepsSnapshot(List.of("Catalog step"));
-            item.setInputRequirementsSnapshot(List.of("Catalog input"));
-            item.setExpectedOutputsSnapshot(List.of("Catalog output"));
-            item.setCustomGuidance(ChecklistGuidanceContent.normalize("Ignored", null, null, null));
-            var response = mapper.toResponse(item);
-            assertEquals("Catalog", response.getDescription());
-            assertEquals(List.of("Catalog step"), response.getExecutionSteps());
-            assertEquals(List.of("Catalog input"), response.getInputRequirements());
-            assertEquals(List.of("Catalog output"), response.getExpectedOutputs());
-            assertEquals("Catalog", mapper.toCustomerResponse(item).getDescription());
-            assertTrue(response.isGuidanceReady());
+            item.setDescriptionSnapshot("Customer desc");
+            item.setExpectedOutputsSnapshot(List.of("Customer output"));
+            var mapped = mapper.toResponse(item);
+            assertEquals("Customer desc", mapped.getCustomerRequestDescription());
+            assertEquals(List.of("Customer output"), mapped.getCustomerExpectedOutputs());
+            assertNull(mapped.getDescription());
+            assertNull(mapped.getExecutionSteps());
+            assertTrue(mapped.isGuidanceReady());
         }
-        var custom = new OrderChecklistItem();
-        custom.setSourceType(OrderChecklistSourceType.CUSTOMER_CUSTOM);
-        assertNull(mapper.toResponse(custom).getExecutionSteps());
-        assertFalse(mapper.toCustomerResponse(custom).isGuidanceReady());
     }
 }

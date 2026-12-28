@@ -49,6 +49,8 @@ public class ResultRevisionCaseService implements IResultRevisionCaseService {
     private final com.ondemandmonitoring.delivery.service.IDeliveryWorkflowService deliveryWorkflow;
     private final ResultRevisionRequestItemMediaRepository requestMedia;
     private final ResultReviewEvidenceMapper evidenceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
 
     @Override
     @Transactional(readOnly = true)
@@ -222,6 +224,8 @@ public class ResultRevisionCaseService implements IResultRevisionCaseService {
                     .sorted(Comparator.comparing(link -> link.getRoundEvidence().getId()))
                     .collect(Collectors.groupingBy(link -> link.getRequestItem().getId(),
                             Collectors.mapping(link -> evidenceMapper.toResponse(link.getRoundEvidence()), Collectors.toList())));
+        var bridgeCtx = objectChecklistBridge == null || revisionCase.getOrder() == null
+                ? null : objectChecklistBridge.syncAndResolve(revisionCase.getOrder(), false);
         List<ResultRevisionCaseResponse.Item> items = caseItemRows.stream()
                 .map(item -> {
                     List<ResultRevisionCaseResponse.Feedback> feedback = feedbackByItem.getOrDefault(item.getId(), List.of()).stream()
@@ -229,13 +233,20 @@ public class ResultRevisionCaseService implements IResultRevisionCaseService {
                                     row.getRequest().getRound().getRoundNumber(), row.getReasonCode(), row.getNote(),
                                     row.getRequest().getSubmittedAt(), evidenceByFeedback.getOrDefault(row.getId(), List.of())))
                             .toList();
-                    return new ResultRevisionCaseResponse.Item(item.getId(), item.getOrderChecklistItem().getId(),
-                            item.getOrderChecklistItem().getContent(), item.getScopeDecision(), item.getStrategy(),
+                    var checklistItem = item.getOrderChecklistItem();
+                    var objectRef = objectChecklistBridge == null ? null
+                            : objectChecklistBridge.resolveObjectRef(checklistItem, bridgeCtx);
+                    String objectId = objectRef != null ? objectRef.objectId().toString()
+                            : checklistItem == null || checklistItem.getObjectId() == null ? null
+                                    : checklistItem.getObjectId().toString();
+                    String objectName = objectRef == null ? null : objectRef.objectName();
+                    return new ResultRevisionCaseResponse.Item(item.getId(), checklistItem.getId(),
+                            checklistItem.getContent(), item.getScopeDecision(), item.getStrategy(),
                             item.getStatus(), item.getScopeReason(), item.getManagerInstructions(),
                             item.getAssignedReworkMissionId(),
                             reworkMissions.containsKey(item.getAssignedReworkMissionId())
                                     ? reworkMissions.get(item.getAssignedReworkMissionId()).getStatus().name() : null,
-                            item.getVersion(), feedback);
+                            item.getVersion(), feedback, objectId, objectName);
                 }).toList();
         return new ResultRevisionCaseResponse(revisionCase.getId(), revisionCase.getOrder().getId(),
                 revisionCase.getTicketId(), ticket.getTicketCode(), revisionCase.getStatus(), revisionCase.isActive(),

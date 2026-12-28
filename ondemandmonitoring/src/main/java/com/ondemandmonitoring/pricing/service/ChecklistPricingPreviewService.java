@@ -1,5 +1,7 @@
 package com.ondemandmonitoring.pricing.service;
 
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
+
 import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.checklist.domain.ServiceChecklist;
 import com.ondemandmonitoring.checklist.repository.ChecklistDefinitionRepository;
@@ -99,6 +101,7 @@ public class ChecklistPricingPreviewService {
         Order existingOrder = null;
         if (request.orderId() != null && !request.orderId().isBlank() && orders != null) {
             existingOrder = orders.findById(request.orderId()).orElse(null);
+            OrderServiceReader.requireSingle(existingOrder);
         }
         // A customer re-picking the service of an existing order is quoted against the new service.
         boolean serviceChange = existingOrder != null && existingOrder.getService() != null

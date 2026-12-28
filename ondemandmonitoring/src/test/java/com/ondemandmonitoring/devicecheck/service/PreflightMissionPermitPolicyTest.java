@@ -18,7 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class PreflightMissionPermitPolicyTest {
   @ParameterizedTest
   @ValueSource(strings = {"OWN", "INHERITED", "MISSING_DOCUMENT", "REPLACEMENT"})
-  void preflightPassesOnlyAnApprovedMissionSpecificDocument(String mode) {
+  void preflightPassesAirspacePermissionWithoutPermitRequirement(String mode) {
     var service = mock(PersistedPreDeviceCheckService.class, CALLS_REAL_METHODS);
     var missions = mock(MissionRepository.class);
     var runs = mock(PersistedPreDeviceCheckRepository.class);
@@ -36,6 +36,6 @@ class PreflightMissionPermitPolicyTest {
     when(runs.findFirstByMissionIdOrderByCreatedAtDesc("m")).thenReturn(Optional.of(run));
     when(runs.findByIdForUpdate("r")).thenReturn(Optional.of(run));
     service.refreshFlightPermitCheck("m");
-    assertThat(item.getStatus()).isEqualTo(mode.equals("OWN") ? PreDeviceItemStatus.PASSED : PreDeviceItemStatus.FAILED);
+    assertThat(item.getStatus()).isEqualTo(PreDeviceItemStatus.PASSED);
   }
 }

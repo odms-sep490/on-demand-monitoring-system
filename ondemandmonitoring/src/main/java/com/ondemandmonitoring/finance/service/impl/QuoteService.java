@@ -1,6 +1,7 @@
 package com.ondemandmonitoring.finance.service.impl;
 
 import com.ondemandmonitoring.notification.websocket.OrderChange;
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
 import com.ondemandmonitoring.common.exception.ApiException;
 import com.ondemandmonitoring.common.exception.ErrorCode;
 import com.ondemandmonitoring.finance.config.PaymentProperties;
@@ -71,26 +72,41 @@ public class QuoteService implements IQuoteService {
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
-    @Transactional(readOnly = true)
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderServiceReader serviceReader;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectChecklistBridge objectChecklistBridge;
+
+    @Transactional
     public PricingReviewResponse getPricingReview(String orderId) {
         Order order = orders.findById(orderId).orElseThrow(() -> new ApiException(ErrorCode.RESOURCE_NOT_FOUND));
+        var bridgeCtx = objectChecklistBridge == null
+                ? ObjectChecklistBridge.Context.EMPTY
+                : objectChecklistBridge.syncAndResolve(order, true);
         String blockedReason = guidanceOrderBlockedReason(order);
         boolean manager = isManager(currentUser.getCurrentUser());
-        List<OrderChecklistItemResponse> items = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId)
-                .stream().map(item -> guidanceResponse(order, item, manager, blockedReason)).toList();
+        List<OrderChecklistItem> orderItems = checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId);
+        List<OrderChecklistItemResponse> items = orderItems.stream()
+                .map(item -> {
+                    OrderChecklistItemResponse res = guidanceResponse(order, item, manager, blockedReason);
+                    if (objectChecklistBridge != null) {
+                        objectChecklistBridge.enrich(res, bridgeCtx);
+                    }
+                    return res;
+                }).toList();
         List<QuoteResponse> history = quotes.findHistory(orderId).stream().map(FinanceMapper::quote).toList();
         long effectiveOrderRev = order.getChecklistRevision() == 0 ? 1 : order.getChecklistRevision();
         QuoteResponse current = history.stream().filter(q -> (q.status() == QuoteStatus.DRAFT
                 || q.status() == QuoteStatus.APPROVED || q.status() == QuoteStatus.PENDING_REVIEW) && q.checklistRevision() == effectiveOrderRev).findFirst().orElse(null);
-        PricingBreakdown calculation = pricingEngine.calculate(order,
-                checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId));
+        PricingBreakdown calculation = pricingEngine.calculate(order, orderItems);
         Optional<PricingPolicy> policy = calculation.policyId() == null
                 ? Optional.empty() : pricingPolicies.findById(calculation.policyId());
         // New orders have no package line: the checklists are the whole price.
         BigDecimal basePackagePrice = calculation.items().stream().filter(i -> i.category() == PricingCategory.PACKAGE)
                 .map(PricingBreakdownItem::amount).findFirst().orElse(ZERO);
         return new PricingReviewResponse(orderId, order.getOrderCode(), order.getCustomer().getFullName(),
-                order.getService().getName(), basePackagePrice, items, current, history, calculation,
+                OrderServiceReader.serviceLabel(order, serviceReader), basePackagePrice, items, current, history, calculation,
                 currentUser.getCurrentUserId(),
                 policy.map(PricingPolicy::getManagerMaxDiscountPercent).orElse(null),
                 policy.map(PricingPolicy::getManagerMaxMarkupPercent).orElse(null),
@@ -115,24 +131,29 @@ public class QuoteService implements IQuoteService {
                 .orElseThrow(() -> new ApiException(ErrorCode.CHECKLIST_NOT_FOUND));
         if (item.getChecklistRevision() != effectiveRevision(order))
             throw new ApiException(ErrorCode.STALE_PRICING_REVISION);
-        if (item.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM)
-            throw new ApiException(ErrorCode.CHECKLIST_GUIDANCE_INVALID, "Only customer custom checklist guidance can be edited");
+        if (!item.isCustomerAuthored())
+            throw new ApiException(ErrorCode.CHECKLIST_GUIDANCE_INVALID, "Catalog checklist guidance cannot be edited");
         if (request.expectedGuidanceVersion() == null || request.expectedGuidanceVersion() != item.getGuidanceVersion())
             throw new ApiException(ErrorCode.STALE_GUIDANCE_VERSION);
         ChecklistGuidanceContent content = ChecklistGuidanceContent.normalize(request.description(),
                 request.executionSteps(), request.inputRequirements(), request.expectedOutputs());
-        if (request.confirm() && !ChecklistGuidanceContent.isComplete(content))
+        boolean hasAny = ChecklistGuidanceContent.hasAnyContent(content);
+        if (request.confirm() && !hasAny)
             throw new ApiException(ErrorCode.CHECKLIST_GUIDANCE_INCOMPLETE,
                     "itemId=" + itemId + "; missingSections=" + ChecklistGuidanceContent.missingSections(content));
-        boolean changed = !content.equals(ChecklistGuidanceContent.normalize(item.getCustomGuidance()));
-        boolean confirmed = request.confirm() && !Objects.equals(item.getGuidanceConfirmedVersion(), item.getGuidanceVersion());
+        ChecklistGuidanceContent persisted = hasAny ? content : null;
+        ChecklistGuidanceContent previous = item.getCustomGuidance() == null ? null
+                : ChecklistGuidanceContent.normalize(item.getCustomGuidance());
+        boolean changed = !Objects.equals(persisted, previous);
+        boolean confirmed = hasAny && request.confirm()
+                && !Objects.equals(item.getGuidanceConfirmedVersion(), item.getGuidanceVersion());
         if (changed) {
-            item.setCustomGuidance(content);
+            item.setCustomGuidance(persisted);
             item.setGuidanceVersion(Math.incrementExact(item.getGuidanceVersion()));
             item.setGuidanceConfirmedVersion(null);
             supersedeQuotes(active);
         }
-        if (request.confirm()) item.setGuidanceConfirmedVersion(item.getGuidanceVersion());
+        if (hasAny && request.confirm()) item.setGuidanceConfirmedVersion(item.getGuidanceVersion());
         if (changed || confirmed) {
             item.setGuidanceUpdatedBy(actor);
             item.setGuidanceUpdatedAt(Instant.now());
@@ -187,24 +208,28 @@ public class QuoteService implements IQuoteService {
             boolean manager, String orderBlockedReason) {
         OrderChecklistItemResponse response = checklistMapper.toResponse(item);
         if (response == null) return null;
+        if (objectChecklistBridge != null && OrderServiceReader.multiple(order)) {
+            objectChecklistBridge.enrich(response, objectChecklistBridge.syncAndResolve(order, false));
+        }
         String reason = !manager ? "ACCESS_DENIED" : orderBlockedReason;
         if (reason == null && item.getChecklistRevision() != effectiveRevision(order)) reason = "STALE_CHECKLIST_REVISION";
-        if (reason == null && item.getSourceType() != OrderChecklistSourceType.CUSTOMER_CUSTOM) reason = "CATALOG_GUIDANCE";
+        if (reason == null && !item.isCustomerAuthored()) reason = "CATALOG_GUIDANCE";
         response.setCanEditGuidance(reason == null);
         response.setGuidanceBlockedReason(reason);
         return response;
     }
 
-    private List<OrderChecklistItem> effectiveCustomItems(Order order, List<OrderChecklistItem> items) {
+    private List<OrderChecklistItem> effectiveGuidanceItems(Order order, List<OrderChecklistItem> items) {
         return items.stream().filter(item -> item.getChecklistRevision() == effectiveRevision(order))
-                .filter(item -> item.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM)
+                .filter(OrderChecklistItem::isCustomerAuthored)
+                .filter(OrderChecklistItem::hasCustomGuidanceContent)
                 .filter(item -> item.getReviewStatus() != ChecklistReviewStatus.REJECTED
                         && item.getReviewStatus() != ChecklistReviewStatus.DUPLICATE)
                 .sorted(Comparator.comparing(OrderChecklistItem::getId)).toList();
     }
 
     private ChecklistGuidanceSnapshot guidanceSnapshot(Order order, List<OrderChecklistItem> items) {
-        return new ChecklistGuidanceSnapshot(1, effectiveCustomItems(order, items).stream().map(item -> {
+        return new ChecklistGuidanceSnapshot(1, effectiveGuidanceItems(order, items).stream().map(item -> {
             ChecklistGuidanceContent content = ChecklistGuidanceContent.normalize(item.getCustomGuidance());
             return new ChecklistGuidanceSnapshot.Item(item.getId(), item.getChecklistRevision(), item.getGuidanceVersion(),
                     content.description(), content.executionSteps(), content.inputRequirements(), content.expectedOutputs());
@@ -222,17 +247,15 @@ public class QuoteService implements IQuoteService {
     }
 
     private void requireGuidanceSnapshot(Order order, Quote quote, List<OrderChecklistItem> items) {
-        List<OrderChecklistItem> custom = effectiveCustomItems(order, items);
-        // Catalog-only legacy quotes have no custom guidance scope to rebuild.
+        List<OrderChecklistItem> authored = effectiveGuidanceItems(order, items);
+        // Legacy quotes without optional guidance or excluded items have no custom guidance scope to rebuild.
         boolean hasExcluded = items.stream().filter(item -> item.getChecklistRevision() == effectiveRevision(order))
                 .anyMatch(item -> !com.ondemandmonitoring.order.domain.ChecklistReviewPolicy.executable(item));
-        if (custom.isEmpty() && !hasExcluded && quote.getChecklistGuidanceSnapshot() == null) return;
+        if (authored.isEmpty() && !hasExcluded && quote.getChecklistGuidanceSnapshot() == null) return;
         if (quote.getChecklistGuidanceSnapshot() == null)
             throw new ApiException(ErrorCode.QUOTE_GUIDANCE_SNAPSHOT_STALE, "Rebuild this quote to include custom guidance");
-        List<String> missing = custom.stream().filter(item -> !item.isGuidanceReady())
-                .map(item -> "itemId=" + item.getId() + "; missingSections="
-                        + ChecklistGuidanceContent.missingSections(item.getCustomGuidance())
-                        + (Objects.equals(item.getGuidanceConfirmedVersion(), item.getGuidanceVersion()) ? "" : "; confirmationRequired=true"))
+        List<String> missing = authored.stream().filter(item -> !item.isGuidanceReady())
+                .map(item -> "itemId=" + item.getId() + "; confirmationRequired=true")
                 .toList();
         if (!missing.isEmpty()) throw new ApiException(ErrorCode.CHECKLIST_GUIDANCE_INCOMPLETE, String.join(" | ", missing));
         if (!guidanceSnapshot(order, items).equals(quote.getChecklistGuidanceSnapshot()))
@@ -356,6 +379,7 @@ public class QuoteService implements IQuoteService {
                     "A pricing policy is required for custom work or manager adjustments");
         applyManagerQuotes(reviewed, request.additionalUnitPrices(), systemChecklistPrices,
                 trimToNull(request.adjustmentReason()), request.additionalUnitPriceReasons(), policy);
+        syncSystemChecklistPrices(reviewed, systemChecklistPrices, order);
 
         Optional<Quote> active = quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc(orderId,
                 List.of(QuoteStatus.DRAFT, QuoteStatus.PENDING_REVIEW, QuoteStatus.APPROVED));
@@ -397,7 +421,7 @@ public class QuoteService implements IQuoteService {
             throw new ApiException(ErrorCode.PRICING_ADJUSTMENT_REASON_REQUIRED);
         List<PricingRiskFlag> risks = evaluateGuardrails(policy, calculation.systemCalculatedAmount(),
                 orderAdjustment, checklistAdjustment,
-                calculation.customWork(), orderId);
+                calculation.customWork(), orderId, OrderServiceReader.multiple(order));
         List<QuoteItem> lines = buildLines(calculation, vnd(request.adjustmentAmount()), reviewed,
                 systemChecklistPrices);
         BigDecimal packagePrice = lines.stream().filter(l -> l.getType() == QuoteItemType.PACKAGE)
@@ -448,6 +472,8 @@ public class QuoteService implements IQuoteService {
                 || quote.getChecklistRevision() != (order.getChecklistRevision() == 0 ? 1 : order.getChecklistRevision())) {
             throw new ApiException(ErrorCode.QUOTE_NOT_CURRENT);
         }
+        if (quote.getTotalAmount() == null || quote.getTotalAmount().signum() <= 0)
+            throw new ApiException(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
         if (quote.getPricingApprovalStatus() != PricingApprovalStatus.NOT_REQUIRED
                 && quote.getPricingApprovalStatus() != PricingApprovalStatus.APPROVED)
             throw new ApiException(ErrorCode.QUOTE_HAS_UNAPPROVED_PRICING);
@@ -501,6 +527,8 @@ public class QuoteService implements IQuoteService {
             quote.setStatus(QuoteStatus.REJECTED);
             return FinanceMapper.quote(quote);
         }
+        if (quote.getTotalAmount() == null || quote.getTotalAmount().signum() <= 0)
+            throw new ApiException(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
         requireGuidanceSnapshot(order, quote, checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId));
         readiness.requireApprovable(orderId);
         quote.setPricingApprovalStatus(PricingApprovalStatus.APPROVED);
@@ -533,18 +561,22 @@ public class QuoteService implements IQuoteService {
     @Override
     @Transactional(readOnly = true)
     public CustomerQuoteResponse findCurrentForCustomer(String orderId) {
-        assertOwner(orderId);
+        Order order = orderForCustomerQuote(orderId);
+        assertOwner(order);
         return quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc(orderId,
                         List.of(QuoteStatus.APPROVED, QuoteStatus.ACCEPTED_BY_CUSTOMER))
                 .or(() -> quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc(orderId, List.of(QuoteStatus.EXPIRED)))
                 .filter(q -> q.getStatus() == QuoteStatus.ACCEPTED_BY_CUSTOMER || q.getStatus() == QuoteStatus.EXPIRED
-                        || (orderForCustomerQuote(orderId).getOrderStatus() == OrderStatus.APPROVED
+                        || (order.getOrderStatus() == OrderStatus.APPROVED
                             && q.getChecklistRevision() == effectiveRevForOrder(orderId)))
                 .map(quote -> {
                     if (quote.getStatus() != QuoteStatus.ACCEPTED_BY_CUSTOMER)
-                        requireGuidanceSnapshot(orderForCustomerQuote(orderId), quote,
+                        requireGuidanceSnapshot(order, quote,
                                 checklistItems.findAllByOrderIdOrderByDisplayOrderAscIdAsc(orderId));
-                    return FinanceMapper.customerQuote(quote);
+                    Map<UUID, String> objectNames = (OrderServiceReader.multiple(order) && objectChecklistBridge != null)
+                            ? objectChecklistBridge.syncAndResolve(order, false).objectNames()
+                            : Map.of();
+                    return FinanceMapper.customerQuote(quote, objectNames);
                 }).orElse(null);
     }
 
@@ -581,12 +613,17 @@ public class QuoteService implements IQuoteService {
                 + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         invoice.setOrder(order);
         invoice.setQuote(quote);
-        invoice.setTotalAmount(quote.getTotalAmount());
-        invoice.setDepositAmount(quote.getTotalAmount().multiply(paymentProperties.depositRate()).setScale(0, RoundingMode.HALF_UP));
+        BigDecimal total = quote.getTotalAmount();
+        if (total == null || total.signum() <= 0) {
+            throw new ApiException(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
+        }
+        BigDecimal deposit = computeQuoteDeposit(order, quote, total);
+        invoice.setTotalAmount(total);
+        invoice.setDepositAmount(deposit);
         invoice.setPaidAmount(ZERO);
-        invoice.setRemainingAmount(quote.getTotalAmount());
+        invoice.setRemainingAmount(total);
         invoice.setStatus(InvoiceStatus.ISSUED);
-        invoice.setDepositStatus(DepositStatus.WAITING_DEPOSIT);
+        invoice.setDepositStatus(deposit.signum() == 0 ? DepositStatus.DEPOSIT_PAID : DepositStatus.WAITING_DEPOSIT);
         invoice.setIssuedAt(now);
         invoice.setDepositExpiresAt(now.plus(expirationSettings.current().depositPaymentTimeout()));
         Invoice saved = invoices.saveAndFlush(invoice);
@@ -596,9 +633,11 @@ public class QuoteService implements IQuoteService {
 
     private static void requireLegalReady(Order order) {
         // PENDING_PERMIT: the manager may proceed on experience while the permit is verified outside the system.
-        if (order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.NOT_REQUIRED
-                && order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.APPROVED
-                && order.getFlightAreaReview().getLegalReviewStatus() != LegalReviewStatus.PENDING_PERMIT) {
+        var review = order.getFlightAreaReview();
+        LegalReviewStatus status = review != null ? review.getLegalReviewStatus() : LegalReviewStatus.NOT_REVIEWED;
+        if (status != LegalReviewStatus.NOT_REQUIRED
+                && status != LegalReviewStatus.APPROVED
+                && status != LegalReviewStatus.PENDING_PERMIT) {
             throw new ApiException(ErrorCode.ORDER_LEGAL_REVIEW_NOT_READY);
         }
     }
@@ -778,18 +817,57 @@ public class QuoteService implements IQuoteService {
         return value.length() <= 440 ? value : value.substring(0, 437) + "...";
     }
 
+    private void syncSystemChecklistPrices(List<OrderChecklistItem> items, Map<String, BigDecimal> systemPrices, Order order) {
+        if (!OrderServiceReader.multiple(order) || items == null || systemPrices == null) {
+            return;
+        }
+        for (OrderChecklistItem item : items) {
+            if (item.getReviewStatus() == ChecklistReviewStatus.REJECTED
+                    || item.getReviewStatus() == ChecklistReviewStatus.DUPLICATE
+                    || requiresManagerPrice(item)) {
+                continue;
+            }
+            BigDecimal sys = systemPrices.getOrDefault(item.getId(), ZERO);
+            item.setSystemCalculatedPrice(sys);
+            item.setFinalAmount(sys);
+        }
+    }
+
+    private BigDecimal computeQuoteDeposit(Order order, Quote quote, BigDecimal total) {
+        BigDecimal rateDeposit = total.multiply(paymentProperties.depositRate()).setScale(0, RoundingMode.HALF_UP);
+        if (!OrderServiceReader.multiple(order) || quote.getItems() == null || quote.getItems().isEmpty()) {
+            return rateDeposit;
+        }
+        BigDecimal tier1Floor = quote.getItems().stream()
+                .filter(line -> line.getOrderChecklistItem() == null)
+                .filter(line -> line.getType() != QuoteItemType.DISCOUNT && line.getType() != QuoteItemType.MANAGER_ADJUSTMENT)
+                .map(QuoteItem::getAmount)
+                .filter(amount -> amount != null && amount.signum() > 0)
+                .reduce(ZERO, BigDecimal::add);
+        if (tier1Floor.signum() <= 0) {
+            return rateDeposit;
+        }
+        return rateDeposit.max(tier1Floor.min(total));
+    }
+
     private List<PricingRiskFlag> evaluateGuardrails(PricingPolicy policy, BigDecimal system,
-            BigDecimal orderAdjustment, BigDecimal checklistAdjustment, boolean customWork, String orderId) {
+            BigDecimal orderAdjustment, BigDecimal checklistAdjustment, boolean customWork, String orderId,
+            boolean objectBasedOrder) {
         List<PricingRiskFlag> flags = new ArrayList<>();
         BigDecimal adjustment = orderAdjustment.add(checklistAdjustment);
         BigDecimal finalAmount = system.add(adjustment);
-        if (adjustment.signum() == 0) return flags;
-        if (policy == null) throw new ApiException(ErrorCode.PRICING_POLICY_NOT_FOUND,
-                "A pricing policy is required for manager adjustments");
-        if (finalAmount.signum() == 0) {
+        if (finalAmount.signum() <= 0) {
             flags.add(PricingRiskFlag.ZERO_PRICE);
             throw new ApiException(ErrorCode.ZERO_PRICE_NOT_ALLOWED);
         }
+        if (objectBasedOrder && policy != null && policy.getMinimumPrice() != null
+                && finalAmount.compareTo(policy.getMinimumPrice()) < 0) {
+            flags.add(PricingRiskFlag.BELOW_MINIMUM_PRICE);
+            throw new ApiException(ErrorCode.PRICE_BELOW_ALLOWED_MINIMUM);
+        }
+        if (adjustment.signum() == 0) return flags;
+        if (policy == null) throw new ApiException(ErrorCode.PRICING_POLICY_NOT_FOUND,
+                "A pricing policy is required for manager adjustments");
         BigDecimal percent = adjustment.abs().multiply(new BigDecimal("100"))
                 .divide(system.max(BigDecimal.ONE), 4, RoundingMode.HALF_UP);
         if (adjustment.signum() < 0 && percent.compareTo(policy.getHighRiskDiscountPercent()) >= 0)

@@ -4,6 +4,7 @@ import com.ondemandmonitoring.checklist.domain.ChecklistDefinition;
 import com.ondemandmonitoring.checklist.repository.ChecklistDefinitionRepository;
 import com.ondemandmonitoring.pricing.service.ServiceDefaultPriceService;
 import java.math.BigDecimal;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -48,10 +49,11 @@ public class ChecklistPricingSeedInitializer implements ApplicationRunner {
         int defaultedAreas = applyDefaultAreaToPricedChecklists();
         int migrated = migratePreviousConstructionPhotoAllowance();
         // These defaults are assigned after the checklist bootstrap and their service total is derived from them.
-        for (int number : ChecklistDefaults.templates().get("Giám sát công trình")) {
-            definitions.findBySeedCode(ChecklistDefaults.code(number))
-                    .ifPresent(definition -> defaultPrices.refreshForChecklist(definition.getId()));
-        }
+        ChecklistDefaults.templates().values().stream()
+                .flatMap(List::stream)
+                .distinct()
+                .forEach(number -> definitions.findBySeedCode(ChecklistDefaults.code(number))
+                        .ifPresent(definition -> defaultPrices.refreshForChecklist(definition.getId())));
         // Also repairs services whose stored default price was computed before any checklist had a price.
         int refreshed = defaultPrices.refreshUnpriced();
         if (priced > 0 || defaultedAreas > 0 || migrated > 0 || refreshed > 0)

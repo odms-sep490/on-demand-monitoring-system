@@ -17,9 +17,12 @@ public interface OrderChecklistItemMapper {
     @Mapping(target = "executionSteps", source = "effectiveExecutionSteps")
     @Mapping(target = "inputRequirements", source = "effectiveInputRequirements")
     @Mapping(target = "expectedOutputs", source = "effectiveExpectedOutputs")
+    @Mapping(target = "customerRequestDescription", source = "descriptionSnapshot")
+    @Mapping(target = "customerExpectedOutputs", source = "expectedOutputsSnapshot")
     @Mapping(target = "guidanceUpdatedById", source = "guidanceUpdatedBy.id")
     @Mapping(target = "canEditGuidance", ignore = true)
     @Mapping(target = "guidanceBlockedReason", ignore = true)
+    @Mapping(target = "objectName", ignore = true)
     OrderChecklistItemResponse toResponse(OrderChecklistItem item);
 
     @Mapping(source = "duplicateOfItem.id", target = "duplicateOfItemId")
@@ -27,6 +30,10 @@ public interface OrderChecklistItemMapper {
     @Mapping(source = "sourceChecklist.id", target = "sourceChecklistId")
     @Mapping(source = "sourceChecklist.version", target = "sourceChecklistVersion")
     // Custom text is enriched from the published/accepted quote snapshot by the service.
+    @Mapping(source = "objectId", target = "objectId")
+    @Mapping(target = "objectName", ignore = true)
+    @Mapping(source = "descriptionSnapshot", target = "customerRequestDescription")
+    @Mapping(source = "expectedOutputsSnapshot", target = "customerExpectedOutputs")
     @Mapping(target = "description", expression = "java(item.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM ? null : item.getDescriptionSnapshot())")
     @Mapping(target = "executionSteps", expression = "java(item.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM ? null : item.getExecutionStepsSnapshot())")
     @Mapping(target = "inputRequirements", expression = "java(item.getSourceType() == OrderChecklistSourceType.CUSTOMER_CUSTOM ? null : item.getInputRequirementsSnapshot())")

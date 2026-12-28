@@ -90,6 +90,33 @@ public class MissionResponse {
 
     Map<String, Object> coverageArea;
 
+    @lombok.Setter
+    List<MissionMonitoringObjectResponse> monitoringObjects;
+
+    public record MissionMonitoringObjectResponse(
+            String id,
+            String name,
+            String typeCode,
+            Map<String, Object> geometry,
+            int checklistCount,
+            int imageCount,
+            int videoCount,
+            String description,
+            Integer estimatedHeightM,
+            List<String> referencePhotoUrls
+    ) {
+        public MissionMonitoringObjectResponse(
+                String id,
+                String name,
+                String typeCode,
+                Map<String, Object> geometry,
+                int checklistCount,
+                int imageCount,
+                int videoCount) {
+            this(id, name, typeCode, geometry, checklistCount, imageCount, videoCount, null, null, List.of());
+        }
+    }
+
     Double altitudeM;
 
     String deviceId;

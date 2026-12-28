@@ -64,10 +64,15 @@ public class MissionResourceEstimateInputService {
         List<ChecklistItemInput> checklists = missionChecklistAssignments
                 .findByMissionIdAndRemovedAtIsNullOrderByDisplayOrderAscIdAsc(missionId).stream()
                 .map(MissionChecklistAssignment::getOrderChecklistItem)
-                .map(item -> new ChecklistItemInput(
-                        trimToLimit(item.getContent(), 500),
-                        trimToLimit(item.getEffectiveDescription(), MAX_TEXT_LENGTH),
-                        extractOutputs(item)))
+                .map(item -> {
+                    String effectiveDesc = item.getEffectiveDescription() != null
+                            ? item.getEffectiveDescription()
+                            : item.getDescriptionSnapshot();
+                    return new ChecklistItemInput(
+                            trimToLimit(item.getContent(), 500),
+                            trimToLimit(effectiveDesc, MAX_TEXT_LENGTH),
+                            extractOutputs(item));
+                })
                 .toList();
 
         MissionResourceEstimateInput input = new MissionResourceEstimateInput(

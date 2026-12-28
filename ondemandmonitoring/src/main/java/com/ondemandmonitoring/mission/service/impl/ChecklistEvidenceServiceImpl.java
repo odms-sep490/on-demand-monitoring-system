@@ -47,6 +47,8 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
     private final com.ondemandmonitoring.delivery.repository.ResultReviewRoundEvidenceRepository publishedEvidence;
     private final ChecklistDeliverySuggestionPolicy deliverySuggestions;
     @Autowired(required = false)
+    private com.ondemandmonitoring.mission.inspection.repository.InspectionCorrectionRepository correctionRepository;
+    @Autowired(required = false)
     private com.ondemandmonitoring.media.service.IMediaOrphanCleanupService orphanCleanup;
 
     /** Replace this execution's customer selection; unselected attachments remain staff reserve evidence. */
@@ -99,6 +101,9 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
             requested.put(execution.getId(),ids); targets.put(execution.getId(),execution);
         }
         Set<String> unique=new HashSet<>();
+        seedCrossMissionSelections(mission, targets.values().stream()
+                .map(MissionChecklistExecution::getOrderChecklistItemId)
+                .collect(java.util.stream.Collectors.toSet()), unique);
         for (var link:all) {
             String executionId=link.getMissionChecklistExecution().getId();
             boolean selected=requested.containsKey(executionId) ? requested.get(executionId).contains(link.getId()) : link.isSelectedForCustomer();
@@ -631,6 +636,41 @@ public class ChecklistEvidenceServiceImpl implements IChecklistEvidenceService {
         }
         execution.setUpdatedAt(Instant.now()); execution.setLastModifiedBy(currentUser.getCurrentUserId()); executions.saveAndFlush(execution);
     }
+    private void seedCrossMissionSelections(Mission mission, Set<String> targetChecklistItemIds, Set<String> unique) {
+        if (mission.getInspectionCorrection() != null && mission.getInspectionCorrection().getMission() != null) {
+            Mission source = mission.getInspectionCorrection().getMission();
+            Set<String> excludedItems = executions.findOrderedByMissionId(mission.getId()).stream()
+                    .map(MissionChecklistExecution::getOrderChecklistItemId)
+                    .collect(java.util.stream.Collectors.toSet());
+            excludedItems.addAll(targetChecklistItemIds);
+            for (var sibling : active(source.getId())) {
+                if (sibling.isSelectedForCustomer()
+                        && !excludedItems.contains(sibling.getMissionChecklistExecution().getOrderChecklistItemId())) {
+                    unique.add(DeliveryMediaQuantityPolicy.contentKey(sibling.getMediaAsset()));
+                }
+            }
+            addResolvedSupplementKeys(source.getId(), mission.getId(), excludedItems, unique);
+            return;
+        }
+        addResolvedSupplementKeys(mission.getId(), mission.getId(), Set.of(), unique);
+    }
+
+    private void addResolvedSupplementKeys(String sourceMissionId, String currentMissionId, Set<String> excludedItems,
+            Set<String> unique) {
+        if (correctionRepository == null) return;
+        for (var correction : correctionRepository.findByMission_IdOrderByRequestedAtDescIdDesc(sourceMissionId)) {
+            if (correction.getStatus() != com.ondemandmonitoring.mission.inspection.enums.InspectionCorrectionStatus.RESOLVED) continue;
+            var child = correction.getSupplementalMission();
+            if (child == null || currentMissionId.equals(child.getId())) continue;
+            for (var link : active(child.getId())) {
+                if (link.isSelectedForCustomer()
+                        && !excludedItems.contains(link.getMissionChecklistExecution().getOrderChecklistItemId())) {
+                    unique.add(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset()));
+                }
+            }
+        }
+    }
+
     private String trimmed(String value) {
         if (value == null) return null;
         if (value.length() > 1000) throw new ApiException(ErrorCode.INVALID_REQUEST);

@@ -550,4 +550,45 @@ class ChecklistCustomerSelectionServiceTest {
         verify(executions, never()).findByIdForUpdate(anyString()); verify(executions, never()).saveAndFlush(any());
     }
 
+    @Test void supplementalMissionRejectsDuplicateChecksumAlreadySelectedOnSourceMission() {
+        var sourceMission = new Mission();
+        sourceMission.setId("source");
+        sourceMission.setOrder(mission.getOrder());
+        var correction = new com.ondemandmonitoring.mission.inspection.domain.InspectionCorrection();
+        correction.setId("corr-1");
+        correction.setMission(sourceMission);
+        mission.setInspectionCorrection(correction);
+        item.setMinimumEvidenceCount(1);
+
+        var childLink = link("child-photo", "IMAGE");
+        childLink.getMediaAsset().setChecksumSha256("dup-sha256");
+
+        var siblingItem = new OrderChecklistItem();
+        siblingItem.setId("item-sibling");
+        siblingItem.setOrder(mission.getOrder());
+        var siblingExecution = new MissionChecklistExecution();
+        siblingExecution.setId("exec-sibling");
+        siblingExecution.setMissionId("source");
+        siblingExecution.setOrderChecklistItem(siblingItem);
+        siblingExecution.setOrderChecklistItemId("item-sibling");
+        siblingExecution.setOrderId("o");
+        var siblingAsset = new MediaAsset();
+        siblingAsset.setId("media-sibling");
+        siblingAsset.setMission(sourceMission);
+        siblingAsset.setType("IMAGE");
+        siblingAsset.setChecksumSha256("dup-sha256");
+        var siblingLink = new MissionChecklistEvidence();
+        siblingLink.setId("sibling-photo");
+        siblingLink.setMissionId("source");
+        siblingLink.setMissionChecklistExecution(siblingExecution);
+        siblingLink.setMediaAsset(siblingAsset);
+        siblingLink.setSelectedForCustomer(true);
+
+        when(executions.findOrderedByMissionId("m")).thenReturn(List.of(execution));
+        when(evidence.findActiveByMissionId("source")).thenReturn(List.of(siblingLink));
+
+        error(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED, () -> select(false, "child-photo"));
+        verify(evidence, never()).saveAllAndFlush(any());
+    }
+
 }

@@ -36,6 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 @SpringJUnitConfig(classes = {
+        com.ondemandmonitoring.order.workflow.WorkflowApi.class,
         SecurityConfig.class,
         ActiveAccountFilter.class,
         SecurityAuthorizationTest.TestBeans.class,
@@ -59,6 +60,14 @@ class SecurityAuthorizationTest {
         when(adminAccounts.create(any())).thenReturn(ManagedAccountResponse.builder()
                 .email("staff@example.com").role(RoleCode.MANAGER)
                 .invitationSent(true).passwordChangeRequired(true).build());
+    }
+
+    @Test
+    void onlyCapabilitiesArePublic() throws Exception {
+        mvc.perform(get("/api/orders/capabilities")).andExpect(status().isOk());
+        mvc.perform(get("/api/orders/order-id/allowed-actions")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/orders/order-id/workflow-events")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/orders/capabilities").with(csrf())).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -115,6 +124,21 @@ class SecurityAuthorizationTest {
                 .andExpect(status().isForbidden());
         // No controller is registered for these endpoints in this test context.
         mvc.perform(post(path).with(csrf())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void workflowCorsAllowsCorrelationOnlyOnNewReads() throws Exception {
+        for (String path : java.util.List.of("/api/orders/capabilities", "/api/orders/o/allowed-actions")) {
+            mvc.perform(options(path).header("Origin","http://localhost:5173")
+                    .header("Access-Control-Request-Method","GET")
+                    .header("Access-Control-Request-Headers","x-correlation-id"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Access-Control-Allow-Headers","x-correlation-id"));
+        }
+        mvc.perform(options("/api/orders/mine").header("Origin","http://localhost:5173")
+                .header("Access-Control-Request-Method","GET")
+                .header("Access-Control-Request-Headers","x-correlation-id"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

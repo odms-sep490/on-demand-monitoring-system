@@ -53,6 +53,7 @@ public class ResultReviewService implements IResultReviewService {
     private final ResultReviewEvidenceMapper evidenceMapper;
     private final ObjectMapper mapper;
     @Autowired private DeliveryMissionScope missionScope;
+    @Autowired(required = false) private com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
 
     @Override
     @Transactional(readOnly = true)
@@ -74,9 +75,10 @@ public class ResultReviewService implements IResultReviewService {
         Map<String, List<ResultReviewRoundEvidence>> evidenceByItem = pageItems.isEmpty() ? Map.of()
                 : evidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(pageItems.stream().map(ResultReviewRoundItem::getId).toList())
                         .stream().collect(Collectors.groupingBy(e -> e.getRoundItem().getId()));
+        var reviewCtx = resolveReviewContext(order, pageItems);
         List<ResultReviewResponse.Item> items = pageItems.stream()
                 .map(item -> mapItem(item, evidenceByItem.getOrDefault(item.getId(), List.of()),
-                        !hasActiveCase || item.isChangedInRound())).toList();
+                        !hasActiveCase || item.isChangedInRound(), reviewCtx)).toList();
         boolean open = round.getStatus() == ResultReviewRoundStatus.OPEN && delivery.getStatus() == DeliveryStatus.CUSTOMER_REVIEW && revision == null;
         String blocked = open ? null : revision != null ? "REVISION_ALREADY_SUBMITTED" : round.getStatus().name();
         ResultReviewResponse.RevisionSummary summary = null;
@@ -111,9 +113,10 @@ public class ResultReviewService implements IResultReviewService {
         Map<String, List<ResultReviewRoundEvidence>> evidenceByItem = rowIds.isEmpty() ? Map.of()
                 : evidence.findByRoundItemIdInOrderByRoundItemIdAscCreatedAtAsc(rowIds).stream()
                     .collect(Collectors.groupingBy(row -> row.getRoundItem().getId()));
+        var reviewCtx = resolveReviewContext(order, rows);
         List<ResultReviewHistoryResponse.Round> history = selected.stream().map(round -> {
             var itemDtos = rowsByRound.getOrDefault(round.getId(), List.of()).stream()
-                    .map(item -> mapItem(item, evidenceByItem.getOrDefault(item.getId(), List.of()), false)).toList();
+                    .map(item -> mapItem(item, evidenceByItem.getOrDefault(item.getId(), List.of()), false, reviewCtx)).toList();
             return new ResultReviewHistoryResponse.Round(round.getId(), round.getRoundNumber(), round.getVersion(),
                     round.getPublishedAt(), round.getStatus(), itemDtos);
         }).toList();
@@ -262,36 +265,132 @@ public class ResultReviewService implements IResultReviewService {
                 .collect(Collectors.groupingBy(link -> link.getRequestItem().getId(),
                         Collectors.mapping(ResultRevisionRequestItemMedia::getRoundEvidence, Collectors.toList())));
         var ticketCase = revisionCases.findByTicketId(ticketId).orElse(null);
+        var bridgeCtx = objectChecklistBridge == null || request.getOrder() == null
+                ? null : objectChecklistBridge.syncAndResolve(request.getOrder(), false);
         List<ResultRevisionTicketReviewResponse.Item> items = requestRows.stream().map(row -> {
             List<ResultReviewRoundEvidence> selectedEvidence = evidenceByRequestItem.getOrDefault(row.getId(), List.of());
             List<ResultReviewResponse.Evidence> mediaRows = selectedEvidence.stream()
                     .map(this::mapEvidence).toList();
             ResultReviewRoundItem source = row.getRoundItem();
-            var guidance = source.getGuidanceSnapshot();
-            return new ResultRevisionTicketReviewResponse.Item(source.getId(), source.getOrderChecklistItem().getId(), source.getContentSnapshot(),
-                    text(guidance, "description"), strings(guidance, "executionSteps"), strings(guidance, "inputRequirements"),
-                    strings(guidance, "expectedOutputs"), source.getMissionId(), missionCodes.get(source.getMissionId()), row.getReasonCode().name(), row.getNote(),
-                    selectedEvidence.stream().map(ResultReviewRoundEvidence::getId).toList(), mediaRows, row.getRequest().getRound().getRoundNumber());
+            var resolved = resolveItemMetadata(source, bridgeCtx);
+            return new ResultRevisionTicketReviewResponse.Item(source.getId(), resolved.checklistItemId(), source.getContentSnapshot(),
+                    resolved.description(), resolved.executionSteps(), resolved.inputRequirements(),
+                    resolved.expectedOutputs(), source.getMissionId(), missionCodes.get(source.getMissionId()), row.getReasonCode().name(), row.getNote(),
+                    selectedEvidence.stream().map(ResultReviewRoundEvidence::getId).toList(), mediaRows, row.getRequest().getRound().getRoundNumber(),
+                    resolved.objectId(), resolved.objectName());
         }).toList();
         List<ResultRevisionTicketReviewResponse.OutOfScopeItem> outOfScopeItems = Optional.ofNullable(ticketCase).stream()
                 .flatMap(revisionCase -> caseItems.findByResultRevisionCaseIdOrderByCreatedAtAsc(revisionCase.getId()).stream())
                 .filter(caseItem -> caseItem.getScopeDecision() == ResultRevisionScope.OUT_OF_SCOPE)
-                .map(caseItem -> new ResultRevisionTicketReviewResponse.OutOfScopeItem(caseItem.getId(),
-                        caseItem.getOrderChecklistItem().getId(), caseItem.getOrderChecklistItem().getContent(),
-                        caseItem.getScopeReason(), caseItem.getStatus().name(),
-                        !manager && caseItem.getStatus() == ResultRevisionCaseItemStatus.OUT_OF_SCOPE_RESPONDED))
+                .map(caseItem -> {
+                    var ref = resolveObjectIds(caseItem.getOrderChecklistItem(), bridgeCtx);
+                    return new ResultRevisionTicketReviewResponse.OutOfScopeItem(caseItem.getId(),
+                            caseItem.getOrderChecklistItem().getId(), caseItem.getOrderChecklistItem().getContent(),
+                            caseItem.getScopeReason(), caseItem.getStatus().name(),
+                            !manager && caseItem.getStatus() == ResultRevisionCaseItemStatus.OUT_OF_SCOPE_RESPONDED,
+                            ref.objectId(), ref.objectName());
+                })
                 .toList();
         return new ResultRevisionTicketReviewResponse(ticket.getId(), ticket.getTicketCode(), request.getOrder().getId(), round.getId(),
                 round.getRoundNumber(), round.getVersion(), round.getPublishedAt(), request.getGeneralNote(), request.getSubmittedAt(), items, outOfScopeItems);
     }
 
+    private record ReviewItemContext(
+            Map<String, String> missionCodes,
+            com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge.Context objectContext) {
+        static final ReviewItemContext EMPTY = new ReviewItemContext(Map.of(), null);
+    }
+
+    private ReviewItemContext resolveReviewContext(Order order, List<ResultReviewRoundItem> roundItemRows) {
+        List<String> missionIds = roundItemRows.stream()
+                .map(ResultReviewRoundItem::getMissionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<String, String> missionCodeMap = missionIds.isEmpty() ? Map.of()
+                : missions.findAllById(missionIds).stream()
+                        .filter(mission -> mission.getId() != null && mission.getMissionCode() != null)
+                        .collect(Collectors.toMap(
+                                com.ondemandmonitoring.mission.domain.Mission::getId,
+                                com.ondemandmonitoring.mission.domain.Mission::getMissionCode,
+                                (left, right) -> left));
+        com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge.Context objectContext =
+                objectChecklistBridge != null && order != null
+                        ? objectChecklistBridge.syncAndResolve(order, false)
+                        : null;
+        return new ReviewItemContext(missionCodeMap, objectContext);
+    }
+
+    private record ObjectIds(String objectId, String objectName) {}
+
+    private record ResolvedItemMetadata(
+            String checklistItemId,
+            String description,
+            List<String> executionSteps,
+            List<String> inputRequirements,
+            List<String> expectedOutputs,
+            String objectId,
+            String objectName) {}
+
+    private ObjectIds resolveObjectIds(
+            com.ondemandmonitoring.order.domain.OrderChecklistItem checklistItem,
+            com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge.Context bridgeCtx) {
+        var objectRef = objectChecklistBridge == null || checklistItem == null ? null
+                : objectChecklistBridge.resolveObjectRef(checklistItem, bridgeCtx);
+        String objectId = objectRef != null ? objectRef.objectId().toString()
+                : checklistItem == null || checklistItem.getObjectId() == null ? null
+                        : checklistItem.getObjectId().toString();
+        String objectName = objectRef == null ? null : objectRef.objectName();
+        return new ObjectIds(objectId, objectName);
+    }
+
+    private ResolvedItemMetadata resolveItemMetadata(
+            ResultReviewRoundItem item,
+            com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge.Context bridgeCtx) {
+        var checklistItem = item.getOrderChecklistItem();
+        String checklistItemId = checklistItem == null ? null : checklistItem.getId();
+        var customSpec = bridgeCtx == null || checklistItemId == null
+                ? null : bridgeCtx.customRequestsByItemId().get(checklistItemId);
+        var guidance = item.getGuidanceSnapshot();
+
+        String description = text(guidance, "description");
+        if (description == null || description.isBlank()) {
+            description = customSpec != null && customSpec.description() != null && !customSpec.description().isBlank()
+                    ? customSpec.description()
+                    : checklistItem == null ? null : checklistItem.getDescriptionSnapshot();
+        }
+        if (description != null && description.isBlank()) {
+            description = null;
+        }
+
+        List<String> expectedOutputs = strings(guidance, "expectedOutputs");
+        if (expectedOutputs.isEmpty() && customSpec != null && customSpec.expectedOutputs() != null) {
+            expectedOutputs = customSpec.expectedOutputs();
+        } else if (expectedOutputs.isEmpty() && checklistItem != null && checklistItem.getExpectedOutputsSnapshot() != null) {
+            expectedOutputs = checklistItem.getExpectedOutputsSnapshot();
+        }
+        if (objectChecklistBridge != null) {
+            expectedOutputs = objectChecklistBridge.dedupExpectedOutputs(description, expectedOutputs);
+        }
+
+        var objectIds = resolveObjectIds(checklistItem, bridgeCtx);
+        return new ResolvedItemMetadata(checklistItemId, description,
+                strings(guidance, "executionSteps"), strings(guidance, "inputRequirements"),
+                expectedOutputs, objectIds.objectId(), objectIds.objectName());
+    }
+
     private ResultReviewResponse.Item mapItem(ResultReviewRoundItem item, List<ResultReviewRoundEvidence> evidenceRows,
-            boolean canRequestRevision) {
+            boolean canRequestRevision, ReviewItemContext reviewCtx) {
         List<ResultReviewResponse.Evidence> mediaRows = evidenceRows.stream().map(this::mapEvidence).toList();
-        return new ResultReviewResponse.Item(item.getId(), item.getOrderChecklistItem().getId(), item.getContentSnapshot(),
-                text(item.getGuidanceSnapshot(), "description"), strings(item.getGuidanceSnapshot(), "executionSteps"),
-                strings(item.getGuidanceSnapshot(), "inputRequirements"), strings(item.getGuidanceSnapshot(), "expectedOutputs"),
-                item.getMissionId(), null, mediaRows, item.isChangedInRound(), canRequestRevision);
+        var bridgeCtx = reviewCtx == null ? null : reviewCtx.objectContext();
+        var resolved = resolveItemMetadata(item, bridgeCtx);
+        String missionCode = item.getMissionId() == null || reviewCtx == null ? null
+                : reviewCtx.missionCodes().get(item.getMissionId());
+
+        return new ResultReviewResponse.Item(item.getId(), resolved.checklistItemId(), item.getContentSnapshot(),
+                resolved.description(), resolved.executionSteps(), resolved.inputRequirements(),
+                resolved.expectedOutputs(), item.getMissionId(), missionCode, mediaRows,
+                item.isChangedInRound(), canRequestRevision, resolved.objectId(), resolved.objectName());
     }
 
     private ResultReviewResponse.Evidence mapEvidence(ResultReviewRoundEvidence row) {

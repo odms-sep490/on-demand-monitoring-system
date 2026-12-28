@@ -87,7 +87,8 @@ public class ManagerDashboardAnalyticsRepository {
 
     public List<ManagerDashboardResponse.ServiceDistributionPoint> services(Instant from, Instant to) {
         return rows("""
-                select s.id, s.name, count(*) from orders o join services s on s.id=o.service_id
+                select coalesce(s.id,'OBJECT_SERVICES'), coalesce(s.name,'Dịch vụ theo đối tượng'), count(*)
+                from orders o left join services s on s.id=o.service_id
                 where o.created_at >= :from and o.created_at < :to
                 group by s.id, s.name order by count(*) desc, s.name asc
                 """, from, to, null).stream().map(r -> new ManagerDashboardResponse.ServiceDistributionPoint(

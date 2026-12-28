@@ -23,6 +23,7 @@ public interface OrderMapper {
     @Mapping(target = "orderCode", ignore = true)
     @Mapping(target = "customer", ignore = true)
     @Mapping(target = "service", ignore = true)
+    @Mapping(target = "serviceModel", ignore = true)
     @Mapping(target = "pricingPolicyId", ignore = true)
     @Mapping(target = "pricingPolicyVersion", ignore = true)
     @Mapping(target = "orderStatus", ignore = true)
@@ -53,6 +54,8 @@ public interface OrderMapper {
     @Mapping(target = "customerCompanyTaxCode", ignore = true)
     @Mapping(source = "service.id", target = "serviceId")
     @Mapping(source = "service.name", target = "serviceName")
+    @Mapping(target = "serviceSummary", ignore = true)
+    @Mapping(target = "managerReview", ignore = true)
     @Mapping(source = "startTime", target = "preferredTimeStart")
     @Mapping(source = "endTime", target = "preferredTimeEnd")
     @Mapping(source = "reviewBy.id", target = "reviewById")
@@ -68,6 +71,7 @@ public interface OrderMapper {
     @Mapping(source = "flightCompliance.permitZoneName", target = "permitZoneName")
     @Mapping(source = "flightAreaReview.legalReviewStatus", target = "legalReviewStatus")
     @Mapping(source = "flightAreaReview.flightAreaReviewReason", target = "flightAreaReviewReason")
+    @Mapping(source = "flightAreaReview.monitoringAreaWarning", target = "monitoringAreaWarning")
     @Mapping(source = "flightAreaReview.flightAreaReviewNote", target = "flightAreaReviewNote")
     @Mapping(source = "flightAreaReview.requestedScopeFeasible", target = "requestedScopeFeasible")
     @Mapping(source = "flightAreaReview.flightAreaReviewedBy.id", target = "flightAreaReviewedById")
@@ -82,6 +86,7 @@ public interface OrderMapper {
     @Mapping(source = "deliverables", target = "deliverables")
     @Mapping(target = "checklistItems", ignore = true)
     @Mapping(target = "depositSatisfied", ignore = true)
+    @Mapping(target = "workflow", ignore = true)
     OrderCreateResponse toResponse(Order order);
 
     @Mapping(source = "deliverableType.id", target = "deliverableTypeId")

@@ -33,7 +33,7 @@ public class PricingPolicyInitializer implements ApplicationRunner {
         p.setCurrency("VND"); p.setEffectiveFrom(Instant.now());
         p.setManagerMaxDiscountPercent(new BigDecimal("25")); p.setManagerMaxMarkupPercent(new BigDecimal("25"));
         p.setHighRiskDiscountPercent(new BigDecimal("10")); p.setMinimumPriceRatio(new BigDecimal("0.75"));
-        p.setMinimumPrice(new BigDecimal("100000"));
+        p.setMinimumPrice(new BigDecimal("500000"));
         var rules = new ArrayList<PricingRule>(); int i = 0;
         rules.add(rule(PricingCategory.DISTANCE, "UP_TO_5", "Quãng đường đến 5 km", PricingCalculationType.FIXED, null, "5", "0", null, null, null, i++));
         rules.add(rule(PricingCategory.DISTANCE, "UP_TO_20", "Phụ phí quãng đường từ 5 đến 20 km", PricingCalculationType.PERCENT_OF_BASE, "5", "20", null, "10", null, null, i++));
@@ -57,14 +57,24 @@ public class PricingPolicyInitializer implements ApplicationRunner {
         rules.add(rule(PricingCategory.OUTPUT, "4K_VIDEO", "Mỗi video 4K theo yêu cầu", PricingCalculationType.PER_UNIT, null, null, "150000", null, null, null, i++));
         rules.add(fixed(PricingCategory.OUTPUT, "THERMAL", "Dữ liệu ảnh nhiệt", "500000", i++));
         rules.add(fixed(PricingCategory.OUTPUT, "MULTISPECTRAL", "Dữ liệu đa phổ", "700000", i++));
+        rules.add(fixed(PricingCategory.RESOURCE, "DISPATCH_BASE", "Phí huy động & chuẩn bị đội bay On-Demand", "300000", i++));
         rules.add(fixed(PricingCategory.RESOURCE, "CUSTOM_BASE", "Chi phí cơ sở cho công việc tùy chỉnh", "2000000", i++));
         rules.add(fixed(PricingCategory.RESOURCE, "PILOT", "Nhân sự điều khiển", "800000", i++));
         rules.add(fixed(PricingCategory.RESOURCE, "DRONE", "Thiết bị bay", "600000", i++));
         rules.add(fixed(PricingCategory.RESOURCE, "BATTERY", "Pin thiết bị bay", "100000", i++));
+        rules.add(multiplier(PricingCategory.RESOURCE, "SENSOR_RGB", "Thiết bị camera RGB tiêu chuẩn", "1.0", i++));
+        rules.add(multiplier(PricingCategory.RESOURCE, "SENSOR_ZOOM_RTK", "Thiết bị Zoom / RTK độ chính xác cao", "1.25", i++));
+        rules.add(multiplier(PricingCategory.RESOURCE, "SENSOR_THERMAL", "Cảm biến nhiệt (Thermal / IR)", "1.6", i++));
+        rules.add(multiplier(PricingCategory.RESOURCE, "SENSOR_LIDAR_MULTI", "Cảm biến đa phổ / LiDAR chuyên dụng", "2.0", i++));
         rules.add(multiplier("FLAT", "Địa hình bằng phẳng", "1.0", i++)); rules.add(multiplier("MOUNTAIN", "Điều chỉnh do địa hình đồi núi", "1.2", i++));
         rules.add(multiplier("HIGH_RISE", "Điều chỉnh do khu vực nhà cao tầng", "1.2", i++)); rules.add(multiplier("DAM_RESERVOIR", "Điều chỉnh do khu vực đập hoặc hồ chứa", "1.3", i++));
         rules.add(multiplier("HARD_TO_ACCESS", "Điều chỉnh do khu vực khó tiếp cận", "1.3", i++));
+        rules.add(multiplier("URBAN_OBSTACLE", "Khu vực đô thị / công trình nhiều vật cản", "1.2", i++));
+        rules.add(multiplier("FOREST_MOUNTAIN", "Khu vực rừng cây / địa hình đồi núi", "1.35", i++));
+        rules.add(multiplier("HIGH_VOLTAGE_WATER", "Khu vực hạ tầng năng lượng / mặt nước / điện cao thế", "1.4", i++));
+        rules.add(fixed(PricingCategory.DISCOUNT, "MULTI_OBJECT_CONSOLIDATION", "Ưu đãi gộp thêm đối tượng trong cùng đơn", "150000", i++));
         rules.add(rule(PricingCategory.CONDITION, "URGENT", "Yêu cầu thực hiện khẩn cấp", PricingCalculationType.PERCENT_OF_BASE, null, null, null, "15", null, null, i++));
+        rules.add(rule(PricingCategory.CONDITION, "URGENT_SLA", "Phụ phí đặt bay gấp (< 3 ngày)", PricingCalculationType.PERCENT_OF_BASE, null, null, null, "20", null, null, i++));
         rules.add(fixed(PricingCategory.PERMIT, "REQUIRED", "Chi phí giấy phép hoặc vận hành đặc biệt", "1000000", i++));
         // Starter MEDIA profiles for a fresh installation. They are ordinary policy data: an Admin edits them in a new policy version.
         rules.add(media("DEFAULT", MediaPricingComponent.EXTRA_IMAGE, "0", "10", "10", "50000", i++));
@@ -203,7 +213,10 @@ public class PricingPolicyInitializer implements ApplicationRunner {
         return rule(c, key, description, PricingCalculationType.FIXED, null, null, amount, null, null, null, priority);
     }
     private PricingRule multiplier(String key, String description, String value, int priority) {
-        return rule(PricingCategory.TERRAIN, key, description, PricingCalculationType.MULTIPLIER, null, null, null, null, null, value, priority);
+        return multiplier(PricingCategory.TERRAIN, key, description, value, priority);
+    }
+    private PricingRule multiplier(PricingCategory category, String key, String description, String value, int priority) {
+        return rule(category, key, description, PricingCalculationType.MULTIPLIER, null, null, null, null, null, value, priority);
     }
     private PricingRule rule(PricingCategory c, String key, String description, PricingCalculationType type,
             String min, String max, String fixed, String percent, String unit, String multiplier, int priority) {

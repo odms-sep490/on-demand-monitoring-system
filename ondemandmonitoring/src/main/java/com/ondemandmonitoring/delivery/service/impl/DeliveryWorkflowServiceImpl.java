@@ -619,7 +619,9 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (revisionCases.findByOrderIdAndActiveTrue(orderId).isPresent()) return;
 
         OrderDelivery delivery = deliveries.findByOrderIdForUpdate(orderId).orElse(null);
-        if (delivery == null || delivery.getStatus() != DeliveryStatus.READY_FOR_MANAGER_REVIEW
+        if (delivery == null || (delivery.getStatus() != DeliveryStatus.READY_FOR_MANAGER_REVIEW
+                && delivery.getStatus() != DeliveryStatus.AWAITING_MISSION_PAYMENT
+                && delivery.getStatus() != DeliveryStatus.FINAL_PAYMENT_PENDING)
                 || delivery.getCustomerAcceptedAt() == null || delivery.getCurrentReviewRoundId() == null)
             return;
 
@@ -707,19 +709,22 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         validateDeliveryQuantity(delivery.getOrder(), deliveryItems, publishedBundles,
                 assets.stream().collect(Collectors.toMap(MediaAsset::getId, asset -> asset, (left, right) -> left)));
         Instant handedOverAt = Instant.now();
+        boolean zeroRemaining = isZeroRemainingAfterDeposit(invoice);
         delivery.setStatus(DeliveryStatus.DELIVERED);
         delivery.setOriginalsReleasedAt(handedOverAt);
         delivery.setOriginalsReleasedBy(currentUser.getCurrentUser());
-        if (missionId != null) paymentMilestones.markHandedOver(orderId, missionId, handedOverAt);
+        if (missionId != null && !zeroRemaining) paymentMilestones.markHandedOver(orderId, missionId, handedOverAt);
+        if (zeroRemaining && invoice.getStatus() == InvoiceStatus.ISSUED) {
+            invoice.setStatus(InvoiceStatus.PAID);
+            invoices.save(invoice);
+        }
         Order order = delivery.getOrder();
         if (order.getResultExpiresAt() == null && (missionId == null || allMissionResultsAccepted(orderId))) {
             order.setResultExpiresAt(handedOverAt.plus(order.getDataRetentionDays(), java.time.temporal.ChronoUnit.DAYS));
         }
         if (missionId == null && !completionPolicy.completeIfReady(completionPolicy.lockAggregate(orderId)))
             throw new ApiException(ErrorCode.DELIVERY_NOT_READY);
-        boolean originalsPaid = missionId == null
-                ? isInvoiceFullyPaid(invoice)
-                : paymentMilestones.isPaidForMission(orderId, missionId);
+        boolean originalsPaid = isOriginalsPaid(orderId, missionId, invoice);
         return response(delivery, effective, assets, originalsPaid);
     }
 
@@ -791,9 +796,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         OrderDelivery delivery = scopedDelivery(orderId, missionId, false).orElseThrow();
         List<Mission> effective = scopedMissions(orderId, missionId);
         List<MediaAsset> assets = currentAssets(delivery, effective);
-        boolean originalsPaid = missionId == null
-                ? isInvoiceFullyPaid(invoice(orderId))
-                : paymentMilestones.isPaidForMission(orderId, missionId);
+        boolean originalsPaid = isOriginalsPaid(orderId, missionId, invoice(orderId));
         return response(delivery, effective, assets, originalsPaid);
     }
 
@@ -802,7 +805,7 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         if (isManager()) return;
         assertOwner(orderId);
         Invoice invoice = invoice(orderId);
-        if (!isInvoiceFullyPaid(invoice)) throw new ApiException(ErrorCode.INVOICE_NOT_PAID);
+        if (!isInvoiceSettled(invoice)) throw new ApiException(ErrorCode.INVOICE_NOT_PAID);
         OrderDelivery delivery = deliveries.findByOrderId(orderId).orElseThrow(() -> new ApiException(ErrorCode.DELIVERABLE_NOT_RELEASED));
         if (delivery.getStatus() != DeliveryStatus.DELIVERED || !hasCustomerAcceptedCurrentReview(delivery)
                 || revisionCases.findByOrderIdAndActiveTrue(orderId).isPresent())
@@ -816,14 +819,14 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return missionIds.stream().filter(id -> missions.findByIdWithOrder(id).map(mission -> {
             String orderId = mission.getOrder().getId();
             if (!mission.getOrder().getCustomer().getId().equals(currentUser.getCurrentUserId())) return false;
+            Invoice invoice = invoice(orderId);
             if (mission.getPurpose() == com.ondemandmonitoring.mission.enums.MissionPurpose.REWORK)
                 return deliveries.findCurrentForMissionMedia(id).stream().anyMatch(d ->
                         orderId.equals(d.getOrder().getId())
                             && d.getStatus() == DeliveryStatus.DELIVERED && hasCustomerAcceptedCurrentReview(d)
                             && !hasBlockingCase(orderId, d.getMissionId())
-                            && (d.getMissionId() == null ? isInvoiceFullyPaid(invoice(orderId))
-                                    : paymentMilestones.isPaidForMission(orderId, d.getMissionId())));
-            if (!paymentMilestones.isPaidForMission(orderId, id)) return false;
+                            && isOriginalsPaid(orderId, d.getMissionId(), invoice));
+            if (!isOriginalsPaid(orderId, id, invoice)) return false;
             return deliveries.findByOrderIdIn(List.of(orderId)).stream()
                     .anyMatch(d -> mission.getId().equals(d.getMissionId()) && d.getStatus() == DeliveryStatus.DELIVERED
                             && hasCustomerAcceptedCurrentReview(d) && !hasBlockingCase(orderId, d.getMissionId())
@@ -834,18 +837,17 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     @Override @Transactional(readOnly = true)
     public void requireOriginalAccessForMedia(String orderId, String mediaId) {
         assertOwner(orderId);
+        Invoice invoice = invoice(orderId);
         boolean permitted = deliveries.findCurrentForMedia(mediaId).stream()
                 .filter(d -> orderId.equals(d.getOrder().getId()))
                 .anyMatch(d -> d.getStatus() == DeliveryStatus.DELIVERED
                         && hasCustomerAcceptedCurrentReview(d) && !hasBlockingCase(orderId, d.getMissionId())
-                        && (d.getMissionId() == null
-                                ? isInvoiceFullyPaid(invoice(orderId))
-                                : paymentMilestones.isPaidForMission(orderId, d.getMissionId())));
+                        && isOriginalsPaid(orderId, d.getMissionId(), invoice));
         if (!permitted) {
             var legacy = deliveries.findByOrderId(orderId).orElse(null);
             permitted = legacy != null && legacy.getCurrentReviewRoundId() == null
                     && legacy.getStatus() == DeliveryStatus.DELIVERED && hasCustomerAcceptedCurrentReview(legacy)
-                    && !hasBlockingCase(orderId, null) && isInvoiceFullyPaid(invoice(orderId))
+                    && !hasBlockingCase(orderId, null) && isInvoiceSettled(invoice)
                     && media.findById(mediaId).filter(MediaAsset::isPreviewSelected)
                             .filter(a -> orderId.equals(a.getMission().getOrder().getId())).isPresent();
         }
@@ -1090,8 +1092,34 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
         return invoices.findByOrderId(orderId).orElseThrow(() -> new ApiException(ErrorCode.INVOICE_NOT_FOUND));
     }
     private static boolean isInvoiceFullyPaid(Invoice invoice) {
-        return invoice.getStatus() == InvoiceStatus.PAID && invoice.getRemainingAmount() != null
+        return invoice != null && invoice.getStatus() == InvoiceStatus.PAID
+                && invoice.getTotalAmount() != null && invoice.getTotalAmount().signum() > 0
+                && invoice.getRemainingAmount() != null && invoice.getRemainingAmount().signum() == 0;
+    }
+
+    private static boolean isZeroRemainingAfterDeposit(Invoice invoice) {
+        return invoice != null
+                && invoice.getStatus() != InvoiceStatus.CANCELLED
+                && invoice.getStatus() != InvoiceStatus.REFUNDED
+                && invoice.getStatus() != InvoiceStatus.OVERDUE
+                && invoice.effectiveDepositStatus() == DepositStatus.DEPOSIT_PAID
+                && invoice.getTotalAmount() != null
+                && invoice.getTotalAmount().signum() > 0
+                && invoice.getDepositAmount() != null
+                && invoice.getTotalAmount().compareTo(invoice.getDepositAmount()) <= 0
+                && invoice.getPaidAmount() != null
+                && invoice.getPaidAmount().compareTo(invoice.getTotalAmount()) >= 0
+                && invoice.getRemainingAmount() != null
                 && invoice.getRemainingAmount().signum() == 0;
+    }
+
+    private static boolean isInvoiceSettled(Invoice invoice) {
+        return isInvoiceFullyPaid(invoice) || isZeroRemainingAfterDeposit(invoice);
+    }
+
+    private boolean isOriginalsPaid(String orderId, String missionId, Invoice invoice) {
+        if (missionId == null) return isInvoiceSettled(invoice);
+        return isZeroRemainingAfterDeposit(invoice) || paymentMilestones.isPaidForMission(orderId, missionId);
     }
 
     private boolean ensureHandoverPaymentReady(String orderId, String missionId, Invoice invoice) {
@@ -1105,9 +1133,11 @@ public class DeliveryWorkflowServiceImpl implements IDeliveryWorkflowService {
     }
 
     private boolean isHandoverPaymentReady(String orderId, String missionId, Invoice invoice) {
-        if (missionId == null) return isInvoiceFullyPaid(invoice);
-        return invoice != null && invoice.effectiveDepositStatus()
-                == DepositStatus.DEPOSIT_PAID
+        if (isInvoiceSettled(invoice)) return true;
+        if (missionId == null) return false;
+        return invoice != null
+                && invoice.getTotalAmount() != null && invoice.getTotalAmount().signum() > 0
+                && invoice.effectiveDepositStatus() == DepositStatus.DEPOSIT_PAID
                 && paymentMilestones.isConfiguredForHandover(orderId, missionId);
     }
     private void assertOwner(String orderId) {

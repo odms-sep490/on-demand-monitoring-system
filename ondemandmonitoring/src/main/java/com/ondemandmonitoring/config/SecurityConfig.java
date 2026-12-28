@@ -122,6 +122,7 @@ public class SecurityConfig {
                                         "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; " +
                                         "frame-ancestors 'self';")))
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/orders/capabilities").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/order-policies/**").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/simulation-viewer/simulation_map_top.png",
@@ -161,6 +162,14 @@ public class SecurityConfig {
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        var workflow = new CorsConfiguration(configuration);
+        // CorsConfiguration's copy constructor shares the original header lists.
+        workflow.setAllowedHeaders(configuration.getAllowedHeaders());
+        workflow.setExposedHeaders(configuration.getExposedHeaders());
+        workflow.addAllowedHeader("X-Correlation-ID");
+        workflow.addExposedHeader("X-Correlation-ID");
+        source.registerCorsConfiguration("/api/orders/capabilities", workflow);
+        source.registerCorsConfiguration("/api/orders/*/allowed-actions", workflow);
         source.registerCorsConfiguration("/**", configuration);
         return source;
     }

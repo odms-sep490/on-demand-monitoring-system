@@ -154,6 +154,54 @@ omss:
     expiration-job-delay-ms: ${OMSS_EXPIRATION_JOB_DELAY_MS:60000}
 
 odms:
+  order-v2:
+    enabled: ${ODMS_ORDER_V2_ENABLED:true}
+    review-enabled: ${ODMS_ORDER_V2_REVIEW_ENABLED:true}
+    assignment-enabled: ${ODMS_ORDER_V2_ASSIGNMENT_ENABLED:true}
+    survey-enabled: ${ODMS_ORDER_V2_SURVEY_ENABLED:true}
+    appointment-enabled: ${ODMS_ORDER_V2_APPOINTMENT_ENABLED:true}
+    report-enabled: ${ODMS_ORDER_V2_REPORT_ENABLED:true}
+    supplement-enabled: ${ODMS_ORDER_V2_SUPPLEMENT_ENABLED:true}
+    field-request-enabled: ${ODMS_ORDER_V2_FIELD_REQUEST_ENABLED:true}
+    proposal-enabled: ${ODMS_ORDER_V2_PROPOSAL_ENABLED:true}
+    offer-enabled: ${ODMS_ORDER_V2_OFFER_ENABLED:true}
+    confirmation-enabled: ${ODMS_ORDER_V2_CONFIRMATION_ENABLED:true}
+    offline-confirmation-enabled: ${ODMS_ORDER_V2_OFFLINE_CONFIRMATION_ENABLED:true}
+    rework-enabled: ${ODMS_ORDER_V2_REWORK_ENABLED:true}
+    readiness-enabled: ${ODMS_ORDER_V2_READINESS_ENABLED:true}
+    live-readiness-enabled: ${ODMS_ORDER_V2_LIVE_READINESS_ENABLED:true}
+    closure-enabled: ${ODMS_ORDER_V2_CLOSURE_ENABLED:true}
+    progress-enabled: ${ODMS_ORDER_V2_PROGRESS_ENABLED:true}
+    deadline-enabled: ${ODMS_ORDER_V2_DEADLINE_ENABLED:true}
+    deadline-job-enabled: ${ODMS_ORDER_V2_DEADLINE_JOB_ENABLED:true}
+    notification-enabled: ${ODMS_ORDER_V2_NOTIFICATION_ENABLED:true}
+    files-enabled: ${ODMS_ORDER_V2_FILES_ENABLED:true}
+    preflight-enabled: ${ODMS_ORDER_V2_PREFLIGHT_ENABLED:true}
+    submit-enabled: ${ODMS_ORDER_V2_SUBMIT_ENABLED:true}
+    lifecycle-enabled: ${ODMS_ORDER_V2_LIFECYCLE_ENABLED:true}
+    retention-enabled: ${ODMS_ORDER_V2_RETENTION_ENABLED:true}
+    auto-closure-enabled: ${ODMS_ORDER_V2_AUTO_CLOSURE_ENABLED:true}
+  object-checklists:
+    enabled: ${ODMS_OBJECT_CHECKLISTS_ENABLED:true}
+    draft-enabled: ${ODMS_OBJECT_CHECKLISTS_DRAFT_ENABLED:true}
+    bulk-enabled: ${ODMS_OBJECT_CHECKLISTS_BULK_ENABLED:true}
+    snapshot-sandbox: ${ODMS_OBJECT_CHECKLISTS_SNAPSHOT_SANDBOX:false}
+    poi-enabled: ${ODMS_OBJECT_CHECKLISTS_POI_ENABLED:true}
+    review-enabled: ${ODMS_OBJECT_CHECKLISTS_REVIEW_ENABLED:true}
+    ai-enabled: ${ODMS_OBJECT_CHECKLISTS_AI_ENABLED:true}
+    ai-provider: ${ODMS_OBJECT_CHECKLISTS_AI_PROVIDER:mock}
+    ai-key: ${ODMS_OBJECT_CHECKLISTS_AI_KEY:}
+    ai-model: ${ODMS_OBJECT_CHECKLISTS_AI_MODEL:}
+  object-services:
+    admin-enabled: ${ODMS_OBJECT_SERVICES_ADMIN_ENABLED:true}
+    draft-enabled: ${ODMS_OBJECT_SERVICES_DRAFT_ENABLED:true}
+    read-enabled: ${ODMS_OBJECT_SERVICES_READ_ENABLED:true}
+    review-enabled: ${ODMS_OBJECT_SERVICES_REVIEW_ENABLED:true}
+    submit-enabled: ${ODMS_OBJECT_SERVICES_SUBMIT_ENABLED:false}
+  objects:
+    admin-enabled: ${ODMS_OBJECTS_ADMIN_ENABLED:true}
+    wizard-enabled: ${ODMS_OBJECTS_WIZARD_ENABLED:true}
+    scope-read-enabled: ${ODMS_OBJECTS_SCOPE_READ_ENABLED:true}
   result-retention:
     cleanup:
       enabled: ${ODMS_RESULT_RETENTION_CLEANUP_ENABLED:true}

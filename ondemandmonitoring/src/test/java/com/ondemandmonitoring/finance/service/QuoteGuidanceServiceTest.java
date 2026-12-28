@@ -102,11 +102,15 @@ class QuoteGuidanceServiceTest {
         assertThat(item.getGuidanceUpdatedAt()).isNotNull();
     }
 
-    @Test void confirmMissingSectionsIsRejectedBeforeMutation() {
+    @Test void confirmEmptyGuidanceIsRejectedBeforeMutationAndPartialSucceeds() {
         expect(ErrorCode.CHECKLIST_GUIDANCE_INCOMPLETE,
-                () -> service.saveChecklistGuidance("o1", "i1", request(0, null, List.of("Inspect"), true)));
+                () -> service.saveChecklistGuidance("o1", "i1", request(0, null, List.of(), true)));
         assertThat(item.getGuidanceVersion()).isZero();
         assertThat(item.getCustomGuidance()).isNull();
+
+        service.saveChecklistGuidance("o1", "i1", request(0, null, List.of("Inspect"), true));
+        assertThat(item.isGuidanceReady()).isTrue();
+        assertThat(item.getGuidanceVersion()).isEqualTo(1);
     }
 
     @Test void completeConfirmationSetsCurrentVersionAndEditableResponse() {
@@ -174,9 +178,13 @@ class QuoteGuidanceServiceTest {
 
     @Test void catalogAndUnauthorizedActorCannotEdit() {
         item.setSourceType(OrderChecklistSourceType.CUSTOMER_SELECTED);
-        expect(ErrorCode.CHECKLIST_GUIDANCE_INVALID, () -> service.saveChecklistGuidance("o1", "i1", complete(0, false)));
+        service.saveChecklistGuidance("o1", "i1", request(0, "Optional manager tip", List.of(), true));
+        assertThat(item.isGuidanceReady()).isTrue();
+
+        item.setSourceType(OrderChecklistSourceType.SERVICE_TEMPLATE);
+        expect(ErrorCode.CHECKLIST_GUIDANCE_INVALID, () -> service.saveChecklistGuidance("o1", "i1", complete(1, false)));
         manager.getRole().setCode(RoleCode.CUSTOMER);
-        expect(ErrorCode.ACCESS_DENIED, () -> service.saveChecklistGuidance("o1", "i1", complete(0, false)));
+        expect(ErrorCode.ACCESS_DENIED, () -> service.saveChecklistGuidance("o1", "i1", complete(1, false)));
     }
 
     @Test void adminCanEdit() {
@@ -253,10 +261,13 @@ class QuoteGuidanceServiceTest {
         assertThat(service.getCurrentForCustomer("o1").checklistGuidanceSnapshot()).isNull();
     }
 
-    @Test void legacyUnacceptedCustomQuoteRequiresRebuild() {
+    @Test void unacceptedQuoteWithOptionalGuidanceRequiresSnapshotWhileNoGuidancePasses() {
         order.setCustomer(manager); Quote quote = quote(QuoteStatus.APPROVED); quote.setChecklistGuidanceSnapshot(null);
         when(quotes.findFirstByOrderIdAndStatusInOrderByQuoteVersionDesc("o1", List.of(QuoteStatus.APPROVED, QuoteStatus.ACCEPTED_BY_CUSTOMER)))
                 .thenReturn(Optional.of(quote));
+        assertThat(service.getCurrentForCustomer("o1").checklistGuidanceSnapshot()).isNull();
+
+        confirmed();
         expect(ErrorCode.QUOTE_GUIDANCE_SNAPSHOT_STALE, () -> service.getCurrentForCustomer("o1"));
     }
 

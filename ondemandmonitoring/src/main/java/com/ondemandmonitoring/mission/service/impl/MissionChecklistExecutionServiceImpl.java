@@ -40,6 +40,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
     private final MissionChecklistExecutionMapper mapper;
     private final com.ondemandmonitoring.mission.service.IChecklistEvidenceService evidenceService;
     private final IAcceptedChecklistGuidanceService acceptedGuidance;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ondemandmonitoring.finance.service.impl.ObjectChecklistBridge objectChecklistBridge;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.beans.factory.ObjectProvider<com.ondemandmonitoring.mission.workspace.MissionWorkspaceEvents> workspaceEvents;
 
@@ -77,10 +79,14 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var links = evidenceService.active(missionId);
         var actual = executions.findOrderedByMissionId(missionId);
         var guidance = new MissionChecklistGuidanceContext(acceptedGuidance.findForOrder(mission.getOrder().getId()));
+        var bridgeCtx = objectChecklistBridge == null ? null : objectChecklistBridge.syncAndResolve(mission.getOrder(), false);
         boolean customerSelectionEditable = authorization.canSelectCustomerEvidence(missionId);
         var delegated = inspectionCorrections.delegatedExecutions(missionId);
         var rows = actual.stream().map(e -> {
             var response = evidenceService.enrich(mapper.toResponse(e, guidance), e, links);
+            if (objectChecklistBridge != null && bridgeCtx != null) {
+                objectChecklistBridge.enrichExecution(response, e.getOrderChecklistItem(), bridgeCtx);
+            }
             response.setCustomerSelectionEditable(customerSelectionEditable && e.getAssessmentStatus() == ChecklistAssessmentStatus.COMPLIANT && !delegated.containsKey(e.getId()));
             var replacement=delegated.get(e.getId());
             if(replacement!=null) {
@@ -92,7 +98,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         boolean operational = scope.isMaterialized(mission) && operationalReady(mission, actual, links);
         var quantity = selectedDeliveryQuantity(actual, links, delegated);
         var evidenceQuantity = MissionEvidenceQuantityPolicy.evaluate(actual, links, delegated, evidenceService::active, false);
-        boolean selectionConflict = MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active);
+        boolean selectionConflict = MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active)
+                || supplementalSelectionConflict(mission, links);
         boolean finalReady = !selectionConflict && quantity.ready() && operational && !inspectionCorrections.hasOpen(missionId) && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
         var blockers = new java.util.LinkedHashSet<String>();
         rows.forEach(r -> blockers.addAll(r.getBlockingReasons()));
@@ -233,7 +240,14 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
                         link.setSelectedAt(null);
                     });
             }
-            return evidenceService.enrich(mapper.toResponse(updatedExecution, guidance), updatedExecution, currentEvidence);
+            var enriched = evidenceService.enrich(mapper.toResponse(updatedExecution, guidance), updatedExecution, currentEvidence);
+            if (objectChecklistBridge != null) {
+                objectChecklistBridge.enrichExecution(
+                        enriched,
+                        updatedExecution.getOrderChecklistItem(),
+                        objectChecklistBridge.syncAndResolve(mission.getOrder(), false));
+            }
+            return enriched;
         } catch (org.springframework.dao.DataIntegrityViolationException | org.hibernate.exception.ConstraintViolationException exception) {
             throw new ApiException(ErrorCode.CHECKLIST_EXECUTION_INTEGRITY_INVALID);
         }
@@ -290,6 +304,7 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var links = evidenceService.active(mission.getId());
         var delegated=inspectionCorrections.delegatedExecutions(mission.getId());
         return !MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active)
+                && !supplementalSelectionConflict(mission, links)
                 && selectedDeliveryQuantity(actual, links, delegated).ready()
                 && !inspectionCorrections.hasOpen(mission.getId()) && operationalReady(mission, actual, links)
                 && actual.stream().allMatch(e -> delegated.containsKey(e.getId()) || evidenceService.readyForInspectorApproval(e, links));
@@ -316,7 +331,8 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
             throw new ApiException(ErrorCode.CHECKLIST_NOT_READY,
                     reason == null ? "Selected customer evidence does not satisfy the saved checklist policy." : reason);
         }
-        if (MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active))
+        if (MissionEvidenceQuantityPolicy.customerSelectionConflict(actual, links, delegated, evidenceService::active)
+                || supplementalSelectionConflict(mission, links))
             throw new ApiException(ErrorCode.CUSTOMER_MEDIA_ALREADY_SELECTED);
         if (!selectedDeliveryQuantity(actual, links, delegated).ready())
             throw new ApiException(ErrorCode.ORDER_MEDIA_QUANTITY_NOT_MET);
@@ -329,6 +345,34 @@ public class MissionChecklistExecutionServiceImpl implements IMissionChecklistEx
         var actual = executions.findOrderedByMissionId(mission.getId());
         var links = evidenceService.active(mission.getId());
         return legacyFinalReady(mission, actual, links);
+    }
+
+    private boolean supplementalSelectionConflict(Mission mission,
+            List<com.ondemandmonitoring.mission.domain.MissionChecklistEvidence> childLinks) {
+        var correction = mission.getInspectionCorrection();
+        if (correction == null || correction.getMission() == null) return false;
+        Mission source = correction.getMission();
+        var childItems = executions.findOrderedByMissionId(mission.getId()).stream()
+                .map(MissionChecklistExecution::getOrderChecklistItemId)
+                .collect(java.util.stream.Collectors.toSet());
+        var usedKeys = new java.util.HashSet<String>();
+        for (var link : evidenceService.active(source.getId())) {
+            if (link.getDetachedAt() == null && link.isSelectedForCustomer() && link.getMediaAsset() != null
+                    && !childItems.contains(link.getMissionChecklistExecution().getOrderChecklistItemId())) {
+                usedKeys.add(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset()));
+            }
+        }
+        for (var link : inspectionCorrections.selectedSupplementalEvidence(source.getId())) {
+            if (link.getDetachedAt() == null && link.isSelectedForCustomer() && link.getMediaAsset() != null
+                    && !mission.getId().equals(link.getMissionId())
+                    && !childItems.contains(link.getMissionChecklistExecution().getOrderChecklistItemId())) {
+                usedKeys.add(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset()));
+            }
+        }
+        if (usedKeys.isEmpty()) return false;
+        return childLinks.stream().anyMatch(link ->
+                link.getDetachedAt() == null && link.isSelectedForCustomer() && link.getMediaAsset() != null
+                        && usedKeys.contains(DeliveryMediaQuantityPolicy.contentKey(link.getMediaAsset())));
     }
 
     private DeliveryMediaQuantityPolicy.Summary selectedDeliveryQuantity(

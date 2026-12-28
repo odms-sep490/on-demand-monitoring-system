@@ -106,16 +106,16 @@ class MissionReworkPlanningUpdateTest {
         verifyNoInteractions(resources);
     }
 
-    @Test void editingADraftCannotBypassPermitLeadTime() {
+    @Test void editingADraftWithinSevenDaysSavesWithoutPermitLeadTime() {
         var request = schedule();
         // Keep the one-hour flight within a single local day even when CI runs after 23:00.
         var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
         request.setScheduledStartAt(LocalDate.now(zone).plusDays(6).atTime(9, 0).atZone(zone).toInstant());
         request.setScheduledEndAt(request.getScheduledStartAt().plusSeconds(3600));
-        assertThatThrownBy(() -> service.updateMission("mission", request))
-            .isInstanceOf(ApiException.class).extracting("errorCode").isEqualTo(ErrorCode.MISSION_PERMIT_LEAD_TIME_REQUIRED);
-        verifyNoInteractions(resources);
-        verify(missions, never()).save(any());
+        when(missions.save(mission)).thenReturn(mission);
+        service.updateMission("mission", request);
+        verify(resources).revalidateSchedule(mission, request.getScheduledStartAt(), request.getScheduledEndAt());
+        verify(missions).save(mission);
     }
 
     private MissionUpdateRequest schedule() {

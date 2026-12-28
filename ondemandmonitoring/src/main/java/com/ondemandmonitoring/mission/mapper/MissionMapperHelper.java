@@ -13,6 +13,7 @@ import com.ondemandmonitoring.mission.repository.MissionDeviceAssignmentReposito
 import com.ondemandmonitoring.mission.repository.MissionPlanRepository;
 import com.ondemandmonitoring.mission.repository.MissionStaffAssignmentRepository;
 import com.ondemandmonitoring.order.domain.OrderDeliverable;
+import com.ondemandmonitoring.order.objectservice.OrderServiceReader;
 import com.ondemandmonitoring.order.util.GeoReader;
 import com.ondemandmonitoring.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,9 @@ public class MissionMapperHelper {
     private final MissionStaffAssignmentMapper missionStaffAssignmentMapper;
     private final MissionDeviceAssignmentMapper missionDeviceAssignmentMapper;
     private final UserRepository userRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private OrderServiceReader serviceReader;
 
     @Named("missionLatitude")
     public Double getLatitude(Mission mission) {
@@ -125,6 +129,11 @@ public class MissionMapperHelper {
 
     @AfterMapping
     public void populateResources(Mission mission, @MappingTarget MissionResponse.MissionResponseBuilder response) {
+        if (mission != null && mission.getOrder() != null
+                && OrderServiceReader.multiple(mission.getOrder())
+                && mission.getOrder().getService() == null) {
+            response.serviceName(OrderServiceReader.serviceLabel(mission.getOrder(), serviceReader));
+        }
         // Preserve existing current/history fallback exactly, but resolve it once per DTO.
         var device = getCurrentDeviceAssignment(mission).map(MissionDeviceAssignment::getDevice).orElse(null);
         if (device != null) {

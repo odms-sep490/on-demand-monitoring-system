@@ -104,8 +104,7 @@ public class ServiceCatalogSeedDataInitializer implements ApplicationRunner {
     private List<DeliverableTypeSeed> deliverableSeeds() {
         return List.of(
                 new DeliverableTypeSeed("Ảnh chụp", "IMAGE"),
-                new DeliverableTypeSeed("Video", "VIDEO"),
-                new DeliverableTypeSeed("Báo cáo kết quả", "REPORT")
+                new DeliverableTypeSeed("Video", "VIDEO")
         );
     }
 
@@ -118,10 +117,10 @@ public class ServiceCatalogSeedDataInitializer implements ApplicationRunner {
 
     private int seedServiceDeliverables() {
         Map<String, List<String>> mapping = new LinkedHashMap<>();
-        mapping.put("CONSTRUCTION_MONITORING", List.of("Ảnh chụp", "Video", "Báo cáo kết quả"));
-        mapping.put("FACTORY_INSPECTION", List.of("Ảnh chụp", "Video", "Báo cáo kết quả"));
+        mapping.put("CONSTRUCTION_MONITORING", List.of("Ảnh chụp", "Video"));
+        mapping.put("FACTORY_INSPECTION", List.of("Ảnh chụp", "Video"));
         mapping.put("AREA_MONITORING", List.of("Ảnh chụp", "Video"));
-        mapping.put("FOREST_MONITORING", List.of("Ảnh chụp", "Video", "Báo cáo kết quả"));
+        mapping.put("FOREST_MONITORING", List.of("Ảnh chụp", "Video"));
 
         int count = 0;
         for (Map.Entry<String, List<String>> entry : mapping.entrySet()) {

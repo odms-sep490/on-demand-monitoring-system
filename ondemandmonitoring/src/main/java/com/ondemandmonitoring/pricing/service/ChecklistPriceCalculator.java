@@ -81,7 +81,7 @@ public class ChecklistPriceCalculator {
         BigDecimal base = in.custom() ? customBase(policy, profile) : money(in.catalogBasePrice());
         if (base.signum() < 0) throw new ApiException(ErrorCode.PRICING_CALCULATION_FAILED);
         if (base.signum() > 0) lines.add(new Line(in.custom() ? "CUSTOM_BASE" : "BASE", PricingCategory.CHECKLIST,
-                in.custom() ? "Checklist ngoài danh mục" : "Giá cơ bản checklist", BigDecimal.ONE, base, base, null, null, null, null));
+                in.custom() ? "Đơn giá thực hiện hạng mục" : "Giá cơ bản checklist", BigDecimal.ONE, base, base, null, null, null, null));
 
         if (in.includeDifficulty()) {
             String key = (in.difficulty() == null ? ChecklistDifficulty.BASIC : in.difficulty()).name();
